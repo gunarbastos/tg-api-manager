@@ -1,0 +1,9 @@
+.git
+.env
+.idea
+.vscode
+apps/desktop/src-tauri/target
+dist
+node_modules
+target
+*.log

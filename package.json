@@ -1,0 +1,58 @@
+{
+  "name": "tgam",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "tsc -p apps/api/tsconfig.json && node tools/copy-api-assets.mjs",
+    "build:web": "vite build --config apps/web/vite.config.ts",
+    "start:api": "node dist/api/apps/api/src/server.js",
+    "dev:api": "npm run build:api && npm run start:api",
+    "dev:web": "vite --config apps/web/vite.config.ts --host 0.0.0.0",
+    "dev:up": "node tools/dev.mjs up",
+    "dev:down": "node tools/dev.mjs down",
+    "dev:reset": "node tools/dev.mjs reset",
+    "dev:status": "node tools/dev.mjs status",
+    "dev:ports": "node tools/dev.mjs ports",
+    "task:create": "node tools/task.mjs create",
+    "task:remove": "node tools/task.mjs remove",
+    "desktop:dev": "node tools/tauri.mjs dev",
+    "desktop:build": "node tools/tauri.mjs build",
+    "desktop:check": "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "format": "prettier --write . && cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "format:check": "prettier --check . && cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --fix",
+    "typecheck": "tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test": "node --test",
+    "compose:check": "docker compose --env-file .env.example config --quiet",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run compose:check && npm run desktop:check"
+  },
+  "dependencies": {
+    "fastify": "5.12.8",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "26.6.11",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "less": "4.9.1",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vite": "8.4.0"
+  },
+  "allowScripts": {
+    "fsevents": false
+  }
+}

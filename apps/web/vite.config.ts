@@ -1,0 +1,39 @@
+import { fileURLToPath } from "node:url";
+
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
+
+const webRoot = fileURLToPath(new URL(".", import.meta.url));
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+
+export default defineConfig(({ mode }) => {
+  const environment = { ...loadEnv(mode, repositoryRoot, ""), ...process.env };
+  const port = Number.parseInt(
+    environment.TGAM_WEB_INTERNAL_PORT ?? "5173",
+    10,
+  );
+  const apiTarget =
+    environment.TGAM_API_INTERNAL_URL ?? "http://127.0.0.1:3000";
+
+  return {
+    root: webRoot,
+    envDir: repositoryRoot,
+    plugins: [react()],
+    server: {
+      host: "0.0.0.0",
+      port,
+      strictPort: true,
+      proxy: {
+        "/api": {
+          target: apiTarget,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api/, ""),
+        },
+      },
+    },
+    build: {
+      outDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+      emptyOutDir: true,
+    },
+  };
+});
