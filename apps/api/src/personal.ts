@@ -1,0 +1,119 @@
+import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { PoolClient } from "pg";
+import { field } from "../../../common/api/rest.js";
+import { Problem, conflict, isText, unavailable, uuid } from "./library.js";
+
+export async function loadMaster(directory: string, db: PoolClient) {
+  const path = join(directory, "personal.key");
+  try {
+    const key = await readFile(path);
+    if (key.length !== 32) throw new Error("Invalid personal key");
+    return key;
+  } catch (err) {
+    if (!(err instanceof Error && "code" in err && err.code === "ENOENT"))
+      throw err;
+    if ((await db.query("SELECT 1 FROM personal_values LIMIT 1")).rowCount)
+      throw new Error("Restore the personal key before starting TGAM.");
+    const key = randomBytes(32);
+    await writeFile(path, key, { mode: 0o600, flag: "wx" });
+    return key;
+  }
+}
+interface Personal {
+  key: string;
+  environment: string | null;
+  value: string;
+  revision: number;
+}
+function associated(w: string, user: string, env: string | null, key: string) {
+  return Buffer.from(
+    JSON.stringify([w, user, env?.toLowerCase() ?? null, key]),
+  );
+}
+export async function storeValue(
+  db: PoolClient,
+  master: Buffer,
+  w: string,
+  user: string,
+  input: Personal | null,
+) {
+  if (
+    !input ||
+    !isText(input.key, 256) ||
+    !input.key ||
+    input.key.trim() !== input.key ||
+    !isText(input.value, 65536) ||
+    !Number.isInteger(input.revision) ||
+    input.revision < 0 ||
+    input.revision > 2147483647
+  )
+    throw new Problem("Enter a personal variable name and value.");
+  const { key, environment: env, value, revision } = input;
+  if (
+    env !== null &&
+    (!isText(env, 36) ||
+      !uuid.test(env) ||
+      !(
+        await db.query(
+          "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind='environment'",
+          [w, env],
+        )
+      ).rowCount)
+  )
+    unavailable();
+  const nonce = randomBytes(12),
+    cipher = createCipheriv("aes-256-gcm", master, nonce);
+  cipher.setAAD(associated(w, user, env, key));
+  const sealed = Buffer.concat([
+    nonce,
+    cipher.update(value, "utf8"),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+  const params = [w, user, env, key, sealed];
+  const result =
+    revision === 0
+      ? await db.query(
+          "INSERT INTO personal_values(workspace_id,user_id,environment,key,sealed) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+          params,
+        )
+      : await db.query(
+          "UPDATE personal_values SET sealed=$5,revision=revision+1 WHERE workspace_id=$1 AND user_id=$2 AND environment IS NOT DISTINCT FROM $3 AND key=$4 AND revision=$6",
+          [...params, revision],
+        );
+  if (!result.rowCount) conflict();
+}
+export async function readValues(
+  db: PoolClient,
+  master: Buffer,
+  w: string,
+  user: string,
+  environment: string | null,
+) {
+  const { rows } = await db.query<{
+    key: string;
+    environment: string | null;
+    sealed: Buffer;
+  }>(
+    "SELECT key,environment,sealed FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND (environment IS NULL OR environment=$3) ORDER BY environment NULLS FIRST",
+    [w, user, environment],
+  );
+  return rows.map(({ sealed, environment: env, key }) => {
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      master,
+      sealed.subarray(0, 12),
+    );
+    decipher.setAAD(associated(w, user, env, key));
+    decipher.setAuthTag(sealed.subarray(-16));
+    return field(
+      key,
+      Buffer.concat([
+        decipher.update(sealed.subarray(12, -16)),
+        decipher.final(),
+      ]).toString("utf8"),
+    );
+  });
+}

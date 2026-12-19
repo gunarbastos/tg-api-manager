@@ -1,0 +1,330 @@
+import type { PoolClient } from "pg";
+import {
+  methods,
+  newItem,
+  bodyModes,
+  authModes,
+  lineage,
+  type Field,
+  type Item,
+  type Entry,
+  type Library,
+  type Move,
+} from "../../../common/api/rest.js";
+export class Problem extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+export function unavailable(): never {
+  throw new Problem("Item unavailable.", 404);
+}
+export function conflict(): never {
+  throw new Problem("This item changed. Reload or save a copy.", 409);
+}
+export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+export function isText(s: unknown, max = 8192): s is string {
+  return (
+    typeof s === "string" &&
+    s.length <= max &&
+    !s.includes("\0") &&
+    s.isWellFormed()
+  );
+}
+function validRows(rows: (Field | null)[]) {
+  return (
+    Array.isArray(rows) &&
+    rows.length <= 500 &&
+    rows.every(
+      (r) =>
+        r &&
+        isText(r.key, 256) &&
+        isText(r.value, 65536) &&
+        isText(r.description, 1000) &&
+        typeof r.enabled === "boolean" &&
+        (r.suppress === undefined || typeof r.suppress === "boolean") &&
+        (r.bare === undefined || typeof r.bare === "boolean") &&
+        (r.raw === undefined || isText(r.raw, 65536)),
+    )
+  );
+}
+export function validate(
+  item:
+    | (Omit<Item, "settings" | "request"> & {
+        settings?: Partial<Item["settings"]>;
+        request?: Item["request"];
+      })
+    | null,
+  send = false,
+) {
+  if (
+    !item ||
+    !["workspace", "environment", "collection", "folder", "request"].includes(
+      item.kind,
+    ) ||
+    !isText(item.id, 36) ||
+    (item.id !== "" && !uuid.test(item.id)) ||
+    !Number.isInteger(item.revision) ||
+    !(
+      item.parent === null ||
+      (isText(item.parent, 36) && uuid.test(item.parent))
+    )
+  )
+    throw new Problem("Invalid item.");
+  if (!isText(item.name, 150) || (!send && !item.name.trim()))
+    throw new Problem("Enter a name of up to 150 characters.");
+  if (!isText(item.description, 4000))
+    throw new Problem("Use up to 4,000 characters for the description.");
+  const { settings: s, request: d } = item;
+  const a = s?.auth;
+  if (
+    !s ||
+    !s.variables ||
+    !validRows(s.variables) ||
+    !s.headers ||
+    !validRows(s.headers) ||
+    !a ||
+    !authModes.includes(a.mode) ||
+    !isText(a.key) ||
+    !isText(a.value, 65536) ||
+    typeof a.query !== "boolean"
+  )
+    throw new Problem("Invalid headers, authorization or variables.");
+  if (
+    !d ||
+    !methods.includes(d.method) ||
+    !bodyModes.includes(d.mode) ||
+    !isText(d.base, 32768) ||
+    !isText(d.fragment, 32768) ||
+    !validRows(d.params) ||
+    !validRows(d.form) ||
+    !isText(d.body, 1048576)
+  )
+    throw new Problem("Invalid request definition or body too large.");
+  if (
+    s.variables.some((v) => !v.key.trim() || v.key.trim() !== v.key) ||
+    new Set(s.variables.map((v) => v.key)).size !== s.variables.length
+  )
+    throw new Problem(
+      "Use distinct, nonempty variable names without surrounding spaces.",
+    );
+  if (
+    (item.kind === "workspace" || item.kind === "environment") &&
+    (s.headers.length || a.mode !== "Inherit")
+  )
+    throw new Problem("Only variables are supported at this level.");
+  if (item.kind === "request" && s.variables.length)
+    throw new Problem(
+      "Variables belong to a workspace, collection, folder or environment.",
+    );
+  if (s.headers.some((h) => !h.key.trim() || h.key.trim() !== h.key))
+    throw new Problem("Enter a header name without surrounding spaces.");
+}
+interface Access {
+  owner: boolean;
+  version: number;
+}
+export async function access(
+  db: PoolClient,
+  workspace: string,
+  user: string,
+  write: boolean,
+) {
+  if (!uuid.test(workspace)) unavailable();
+  const {
+    rows: [a],
+  } = await db.query<Access>(
+    `SELECT w.owner_id=m.user_id AS owner,w.rest_version AS version
+ FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
+ WHERE w.id=$1 AND m.user_id=$2 ${write ? "FOR UPDATE OF w,m" : "FOR SHARE OF w,m"}`,
+    [workspace, user],
+  );
+  if (!a) unavailable();
+  return a;
+}
+const columns = "id,parent,kind,name,description,revision";
+export async function entries(db: PoolClient, w: string) {
+  return (
+    await db.query<Entry>(
+      `SELECT ${columns},method,
+       CASE WHEN kind='request' THEN $2::jsonb ELSE settings END AS settings
+       FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
+      [w, newItem("request").settings],
+    )
+  ).rows;
+}
+export async function detail(db: PoolClient, w: string, id: string) {
+  if (!uuid.test(id)) unavailable();
+  const {
+    rows: [row],
+  } = await db.query<Item>(
+    `SELECT ${columns},settings,json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    [w, id],
+  );
+  if (!row) unavailable();
+  return row;
+}
+export async function library(
+  db: PoolClient,
+  w: string,
+  user: string,
+  version: number,
+): Promise<Library> {
+  const personal = await db.query<Library["personal"][number]>(
+    "SELECT id,key,environment,revision FROM personal_values WHERE workspace_id=$1 AND user_id=$2 ORDER BY key",
+    [w, user],
+  );
+  return { entries: await entries(db, w), personal: personal.rows, version };
+}
+function height(tree: Entry[], id: string): number {
+  return tree
+    .filter((e) => e.parent === id && e.kind === "folder")
+    .reduce((h, e) => Math.max(h, 1 + height(tree, e.id)), 1);
+}
+function destination(
+  tree: Entry[],
+  item: Pick<Item, "kind" | "id">,
+  parent: string | null,
+) {
+  if (["collection", "environment", "workspace"].includes(item.kind)) {
+    if (parent !== null) throw new Problem("Invalid destination.");
+    return;
+  }
+  if (!parent) throw new Problem("Select a collection or folder.");
+  if (
+    !tree.some(
+      (e) => e.id === parent && ["collection", "folder"].includes(e.kind),
+    )
+  )
+    unavailable();
+  const path = lineage(tree, parent);
+  if (path.some((e) => e.id === item.id))
+    throw new Problem("Cannot move a folder into itself.");
+  if (item.kind === "folder" && path.length - 1 + height(tree, item.id) > 32)
+    throw new Problem("Folders can nest up to 32 levels.");
+}
+export async function save(
+  db: PoolClient,
+  w: string,
+  user: string,
+  item: Item,
+) {
+  validate(item);
+  const tree = await entries(db, w);
+  const old = tree.find((e) => e.id === item.id);
+  if (item.id && !old) unavailable();
+  if (old && old.revision !== item.revision) conflict();
+  if ((old && old.kind !== item.kind) || (!old && item.kind === "workspace"))
+    throw new Problem("Invalid item type.");
+  destination(tree, item, item.parent);
+  const siblings = tree.filter((e) => e.parent === item.parent);
+  const pos = old && item.parent === old.parent ? null : siblings.length;
+  const d = item.request;
+  const fields = [
+    w,
+    item.parent,
+    item.name.trim(),
+    item.description,
+    item.settings,
+    d.method,
+    d.base,
+    d.fragment,
+    JSON.stringify(d.params),
+    d.mode,
+    d.body,
+    JSON.stringify(d.form),
+    pos,
+  ];
+  const {
+    rows: [row],
+  } = old
+    ? await db.query<{ id: string }>(
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),revision=revision+1 WHERE workspace_id=$1 AND id=$14 RETURNING id`,
+        [...fields, item.id],
+      )
+    : await db.query<{ id: string }>(
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+        [...fields, user, item.kind],
+      );
+  if (!row) unavailable();
+  if (old && old.parent !== item.parent)
+    await reorder(
+      db,
+      w,
+      tree.filter((e) => e.parent === old.parent && e.id !== old.id),
+    );
+  return detail(db, w, row.id);
+}
+async function reorder(db: PoolClient, w: string, items: Entry[]) {
+  await db.query(
+    `UPDATE rest_items i SET position=r.n-1 FROM unnest($2::uuid[]) WITH ORDINALITY AS r(id,n) WHERE i.workspace_id=$1 AND i.id=r.id AND i.position<>r.n-1`,
+    [w, items.map((e) => e.id)],
+  );
+}
+export async function move(
+  db: PoolClient,
+  w: string,
+  id: string,
+  m: Move | null,
+  access: Access,
+) {
+  if (m?.version !== access.version) conflict();
+  const tree = await entries(db, w),
+    old = tree.find((e) => e.id === id);
+  if (!old || ["workspace", "environment"].includes(old.kind)) unavailable();
+  destination(tree, old, m.parent);
+  const siblings = tree.filter((e) => e.parent === m.parent && e.id !== id);
+  const index =
+    m.before === null
+      ? siblings.length
+      : siblings.findIndex(
+          (e) =>
+            e.id === m.before &&
+            (old.kind !== "collection" || e.kind === "collection"),
+        );
+  if (index < 0) throw new Problem("Invalid position.");
+  siblings.splice(index, 0, old);
+  await db.query(
+    "UPDATE rest_items SET parent=$3,revision=revision+1 WHERE workspace_id=$1 AND id=$2",
+    [w, id, m.parent],
+  );
+  if (old.parent !== m.parent)
+    await reorder(
+      db,
+      w,
+      tree.filter((e) => e.parent === old.parent && e.id !== id),
+    );
+  await reorder(db, w, siblings);
+}
+export async function remove(
+  db: PoolClient,
+  w: string,
+  id: string,
+  version: number,
+  access: Access,
+) {
+  if (version !== access.version) conflict();
+  const tree = await entries(db, w),
+    old = tree.find((e) => e.id === id);
+  if (!old || old.kind === "workspace") unavailable();
+  if (
+    !access.owner &&
+    (old.kind === "collection" || tree.some((e) => e.parent === id))
+  )
+    throw new Problem(
+      "Only the owner can delete collections and nonempty folders.",
+      403,
+    );
+  await db.query("DELETE FROM rest_items WHERE workspace_id=$1 AND id=$2", [
+    w,
+    id,
+  ]);
+  await reorder(
+    db,
+    w,
+    tree.filter((e) => e.parent === old.parent && e.id !== id),
+  );
+}

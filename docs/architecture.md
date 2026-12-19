@@ -5,14 +5,14 @@
 TGAM has three deployable applications:
 
 - `api`: a Fastify service that owns authentication, shared state, PostgreSQL
-  access, migrations, and collaboration events.
+  access, migrations, saved revisions and outbound web requests.
 - `web`: a React client built with Vite and styled with Less.
 - `desktop`: a Tauri shell that packages the web client and will connect to a
   selected TGAM server.
 
 Definitions shared across deployables live under `common/`. The first shared
-area is `common/api/`, which contains private TypeScript contracts for HTTP and
-WebSocket messages.
+area is `common/api/`, which contains private TypeScript contracts and shared
+request preparation.
 
 ## Persistence
 
@@ -24,7 +24,7 @@ startup.
 ## Communication
 
 - HTTP with JSON handles commands and reads.
-- WebSockets will carry collaboration and execution events when implemented.
+- The browser polls a workspace version every two seconds while open.
 - Human-readable API documentation lives in `docs/api.md`.
 - No public API documentation endpoint is part of the foundation.
 
@@ -46,7 +46,7 @@ stored parameters. Login limits apply per username and per API process.
 
 PostgreSQL stores only a digest of each random session token. Sessions expire
 after 24 hours. The host-only cookie uses HttpOnly, SameSite=Strict and Secure
-on HTTPS. HTTP is allowed for loopback development. POST checks the exact
+on HTTPS. HTTP is allowed for loopback development. Every mutation checks the exact
 `TGAM_WEB_ORIGIN`, which defaults in Compose to the loopback web URL.
 Development cookie names include the web port to prevent collisions.
 Ports on one host still share a cookie namespace. Use distinct hosts for
@@ -62,13 +62,63 @@ The workspace stores its icon and color independently of its name. Migration
 003 preserves the previous generated colors. Owner-only updates are scoped
 by both workspace and owner IDs in SQL. Members see edits on their next load.
 
+## Saved REST definitions and collaboration
+
+Migration 004 creates a workspace variables record for each existing workspace.
+New workspaces receive one in their creation transaction. Collections, folders,
+requests and environments share an identity and revision model in `rest_items`.
+The parent foreign key includes the workspace ID. The API checks parent kind,
+cycles and subtree depth. Positions order siblings, including mixed folders
+and requests. SQL stores request text directly and keeps ordered rows in JSONB
+arrays. Each record identifies its creator.
+
+Each access checks membership inside a transaction. Shared writes lock the
+workspace and membership rows, check revisions or the tree version and bump
+the workspace version on success. Polls use the same access checks. Tree
+changes refresh clean editors. A modified editor retains its draft and exposes
+reload or a separate copy on conflict. Responses and drafts stay in browser
+memory. A saved request has a stable `/workspaces/:workspace/requests/:id`
+link. Session storage retains the selected environment per user and workspace
+in each browser tab. Local storage keeps each user's orientation, two pane
+ratios, sidebar width and footer height across workspaces on that browser.
+A constrained window temporarily limits the rendered sizes. Only explicit
+changes update the stored preferences.
+
+## Preparing and executing requests
+
+The web client submits the current draft. The API reads its saved parents,
+environment and caller's overrides in a short transaction. It releases the
+database connection before performing network I/O. The TypeScript contracts
+and preparation logic in `common/api/` can also support a future native
+desktop transport.
+
+1. Read enabled variables from the workspace, collection, outer to inner
+   folders, selected environment, global personal overrides and finally that
+   user's selected-environment overrides. Later values win. Substitution
+   uses a single pass. Missing values stop execution.
+2. Resolve enabled headers from collection through folders to request.
+   Match names case-insensitively. Keep repeats at the winning level.
+   A suppression hides an inherited name. The nearest explicit authorization
+   wins, including No Auth. Generated credentials replace matching headers
+   or API key parameters last.
+3. Send HTTP or HTTPS with Node's transport. Check every resolved address
+   against installation policy and connect to a checked IP while retaining
+   the original Host and TLS hostname. Verify certificates. Allow up to five
+   same-origin redirects with renewed checks. Apply one deadline across
+   lookup, redirects and response reading. Client disconnection aborts I/O.
+
+Personal overrides live in a separate table, encrypted using AES-256-GCM
+with a fresh nonce and authenticated workspace, user, environment and key
+identity. The master key lives in the API's private directory. The shared
+version does not change for private writes. Logs omit request and response
+contents. The installation and the intended target must be trusted with any
+credentials used at execution time. See [operations](development.md#outbound-http).
+
 ## Deferred decisions
 
 The following are intentionally deferred until their features are designed:
 
 - User administration, invitations, additional roles and OpenID Connect.
-- Local versus central request execution.
 - Script isolation.
 - Import identity and merge semantics.
-- Collaborative conflict handling.
 - Production deployment and secret delivery.

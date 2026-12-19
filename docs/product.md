@@ -3,7 +3,40 @@
 TG API Manager is a private, self-hosted API workspace intended for personal use
 and possible use by a trusted company team. It is not a public SaaS product.
 
-## Accepted capabilities
+## Core REST in the web client
+
+Each person or organization runs an installation. Workspace membership grants
+access to its shared definitions. Both roles can edit collection contents,
+manage environments, reorder items, duplicate and delete requests and remove
+empty folders. The owner also manages workspace details and can delete
+collections and populated folders.
+
+Use the collection tree to open requests. **New** starts a GET draft. Name it
+and choose a collection or folder to save it. Each open tab keeps an independent
+draft and the latest response. Save explicitly with **Save** or Ctrl/Cmd+S.
+**Send** or Ctrl/Cmd+Enter runs the current draft from the installation's API.
+The TGAM server's DNS, network and trust store determine the result. Tauri will
+send from the user's machine. A separate local agent is outside this milestone.
+
+The editor supports GET, QUERY, POST, PUT, PATCH, DELETE, HEAD and OPTIONS.
+QUERY can carry a body. Set Content-Type explicitly in Headers, including for
+JSON and forms. The URL and Params table stay synchronized. Body modes are
+None, JSON, plain text, XML and URL-encoded form. Formatting JSON is optional.
+Invalid JSON can be saved and sent for debugging. Syntax warnings are
+deferred until syntax highlighting and diagnostics are designed.
+
+Use the layout buttons next to the environment selector to put the response
+on the right or below the request. Drag the dividers to resize Collections,
+the request and response, or the Server and Timeout area. A focused divider
+supports arrow keys, Home and End. Double-click or press Enter to reset it.
+The browser remembers each user's layout across workspaces, with separate
+proportions for each orientation. Narrow editors temporarily stack the panes.
+
+Shared settings apply at send time. Use personal overrides for credentials
+and check the destination and inherited settings before sending. The
+[browser walkthrough](rest-qa.md) includes examples and expected results.
+
+## Longer-term scope
 
 - A web interface and a Tauri desktop interface with selectable servers.
 - Workspaces grouping collections, environments, documentation, and automation.

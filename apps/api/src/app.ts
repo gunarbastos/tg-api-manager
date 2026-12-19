@@ -1,3 +1,5 @@
+import { restRoutes } from "./rest-routes.js";
+import { Problem } from "./library.js";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Pool } from "pg";
@@ -63,6 +65,9 @@ export function buildApp(
   const limiter = loginLimiter();
   app.setErrorHandler(
     (err: Error & { statusCode?: number }, request, reply) => {
+      if (err instanceof Problem) return fail(reply, err.status, err.message);
+      if ("code" in err && err.code === "23505")
+        return fail(reply, 409, "That name is already in use here.");
       if (err.statusCode && err.statusCode < 500)
         return fail(reply, err.statusCode, "Invalid request.");
       request.log.error(
@@ -76,7 +81,7 @@ export function buildApp(
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     if (
-      (request.method === "POST" || request.method === "PATCH") &&
+      !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
       request.headers.origin !== origin.origin
     )
       return fail(reply, 403, "Invalid request origin.");
@@ -263,5 +268,6 @@ export function buildApp(
       }
     },
   );
+  restRoutes(app, pool, (r) => session.current(r), setup.master);
   return app;
 }

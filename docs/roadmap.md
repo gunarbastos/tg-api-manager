@@ -5,8 +5,14 @@ have settled designs.
 
 1. **Foundation** — repository, isolated development environments, bootable
    deployables, documentation, and automated checks.
-2. **Core REST workflow** — accounts, workspaces, collections, requests,
-   environments, variable resolution, and execution.
+2. **Core REST workflow**
+   - **2.1** Local accounts, workspace appearance and membership.
+   - **2.2** Web collections, folders, REST definitions including `QUERY`,
+     inherited headers and authentication, environments, personal overrides,
+     backend execution and collaboration on saved changes.
+   - **2.3** Tauri server selection, authentication and native HTTP execution
+     on the user's machine against the same definitions.
+   - **2.4** OAuth 2.0 support within Core REST.
 3. **Safe scripting** — pre-request and post-request scripts with controlled
    environment access.
 4. **Interchange** — OpenAPI, Postman, and Requestly import/export with merge
@@ -17,3 +23,8 @@ have settled designs.
 7. **Documentation** — internal/external content and publication workflows.
 8. **Visual modeling** — research and validate the API-diagram concept before
    committing to a storage or editing model.
+
+Later design work includes multipart and binary uploads, advanced editing,
+persistent drafts and response history, a recycle bin, cross-workspace moves,
+presence, character-level collaboration and automatic merging. Local agents
+can be reconsidered if the deployment model changes.

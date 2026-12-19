@@ -24,7 +24,7 @@ The web development server proxies `/api/health` to this endpoint.
 ## Local accounts and workspaces
 
 The web client uses the same origin for all calls. Vite removes the `/api`
-prefix before forwarding requests. POST and PATCH requests must carry the configured
+prefix before forwarding requests. POST, PATCH and DELETE requests must carry the configured
 web Origin and use JSON. The browser manages the session cookie. Responses
 are marked `no-store`. The shared TypeScript types live in `common/api/`.
 
@@ -60,3 +60,55 @@ its displayed values. Clients omitting appearance at creation receive `box`
 and `#84adff`. PATCH preserves omitted fields. An empty description clears
 it. Empty updates, unknown fields and invalid values return 400. Only the
 owner can edit. A member or nonmember attempting to edit receives 404.
+
+## Workspace REST client
+
+Paths below are relative to `/workspaces/:workspace/rest`. Every call checks
+the session and membership. The browser also supplies `X-TGAM-User` with the
+current user ID to detect account changes. See `common/api/rest.ts` for field
+types. All writes accept JSON, including DELETE.
+
+| Method | Suffix            | Input                                   | Success                                                   |
+| ------ | ----------------- | --------------------------------------- | --------------------------------------------------------- |
+| GET    | `?since=N`        | Optional last shared version            | 200 with `Library`, or only `{ version }` when unchanged  |
+| GET    | `/items/:id`      | Scoped ID                               | 200 with the complete `Item`                              |
+| POST   | `/items`          | Complete `Item`                         | 200 with saved ID, name and revision in the returned item |
+| POST   | `/items/:id/move` | `{ parent, before, version }`           | 204 after reordering                                      |
+| DELETE | `/items/:id`      | `{ version }`                           | 204 after atomic deletion                                 |
+| POST   | `/personal`       | `{ key, value, environment, revision }` | 204 after encryption                                      |
+| DELETE | `/personal/:id`   | `{ revision }`                          | 204 for the caller's override                             |
+| POST   | `/execute`        | `{ item, environment, timeout }`        | 200 with `{ status, elapsed, bytes, headers, body }`      |
+
+Use `newItem` for creation with an empty ID and revision zero. Saving an
+existing ID requires its current revision. Collection and environment names
+are unique per workspace, folder names per parent, all case-insensitive.
+Request names may repeat. Names allow 150 characters and descriptions 4,000.
+A null parent denotes the root. A null `before` appends. Collections and
+folders can contain requests and up to 32 levels of folders. Moving retains
+the ID. Duplicate by saving a fresh copy of the saved item. The workspace
+variables item has the workspace ID and cannot be created or removed manually.
+
+The library carries ordered entries and parent settings. Fetch full request
+details before editing because request entries omit their definitions and
+use empty settings. Personal metadata includes IDs, keys, environment IDs
+and revisions only. Null environment means all environments for an override
+and no active environment for execution. Use revision zero to create a
+personal override. Refresh without `since` after editing private data.
+
+Execute accepts unsaved or incomplete drafts, subject to preparation checks.
+The timeout is an integer from 1 to 300 seconds. Disconnecting cancels the
+outbound operation. Results include elapsed milliseconds, body bytes, ordered
+header pairs and UTF-8 text. Target HTTP errors appear in the result's
+`status`. A TGAM error uses the outer HTTP status and `{ error }`.
+
+- 400 covers invalid definitions, unresolved variables, invalid URLs and managed headers.
+- 401 indicates missing or changed authentication. 403 covers origin, deletion and outbound restrictions.
+- 404 covers unknown or inaccessible resources. 409 covers duplicate names and stale revisions or versions.
+- 413 indicates a payload over the route limit. Item saves, execution and personal writes accept up to 2 MiB each.
+- 502 indicates transport failure, excessive redirects or a response over 2 MiB. 504 indicates timeout.
+
+Field arrays allow 500 rows each. Prepared requests allow a 32,768-character
+URL, approximately 64 KiB of headers and 1 MiB of body. Preparation also
+bounds template expansion. The transport manages Host, Connection,
+Content-Length, Accept-Encoding, Keep-Alive, Proxy-* headers, Upgrade, Expect,
+TE, Trailer and Transfer-Encoding.

@@ -15,3 +15,8 @@ The project uses semantic version numbers when versions are published.
 - Private workspace creation, membership-based lists and bookmarkable workspace links.
 - Resettable development fixtures and PostgreSQL integration tests.
 - Workspace icon and color picker, custom hex colors and owner-only editing of workspace details.
+- Workspace collections, ordered folders and bookmarkable requests with tabbed editing, explicit saves and conflict handling.
+- REST execution through the TGAM backend, including QUERY with a body, response inspection, cancellation, timeouts and administrator-controlled destinations.
+- Inherited headers and authorization, environment selection, shared variables and encrypted personal overrides.
+- Development echo service, sample requests, upgrade and integration tests, and a browser QA guide.
+- Side-by-side and stacked request/response views, resizable panes and per-user layout preferences in the browser.

@@ -1,4 +1,6 @@
 const paths = {
+  side: "M3 4h18v16H3z M12 4v16",
+  stack: "M3 4h18v16H3z M3 12h18",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   box: "m12 2 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5",
   edit: "M4 16 16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1z M14 6l3 3 M13 20h8",

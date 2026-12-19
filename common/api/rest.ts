@@ -1,0 +1,139 @@
+export const methods = [
+  "GET",
+  "QUERY",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+] as const;
+export const bodyModes = ["None", "JSON", "Text", "XML", "Form"] as const;
+export const authModes = [
+  "Inherit",
+  "No Auth",
+  "Bearer token",
+  "Basic",
+  "API key",
+] as const;
+export type Method = (typeof methods)[number];
+export type Kind =
+  "collection" | "folder" | "request" | "environment" | "workspace";
+export interface Field {
+  key: string;
+  value: string;
+  enabled: boolean;
+  description: string;
+  bare?: boolean;
+  suppress?: boolean;
+  raw?: string;
+}
+export function field(key = "", value = ""): Field {
+  return { key, value, enabled: true, description: "" };
+}
+export interface Authorization {
+  mode: (typeof authModes)[number];
+  key: string;
+  value: string;
+  query: boolean;
+}
+export interface Settings {
+  variables: Field[];
+  headers: Field[];
+  auth: Authorization;
+}
+export interface Definition {
+  method: Method;
+  base: string;
+  fragment: string;
+  params: Field[];
+  mode: (typeof bodyModes)[number];
+  body: string;
+  form: Field[];
+}
+export interface Item {
+  id: string;
+  parent: string | null;
+  kind: Kind;
+  name: string;
+  description: string;
+  revision: number;
+  settings: Settings;
+  request: Definition;
+}
+export type Entry = Omit<Item, "request"> & { method: Method };
+export interface Library {
+  entries: Entry[];
+  version: number;
+  personal: {
+    id: string;
+    key: string;
+    environment: string | null;
+    revision: number;
+  }[];
+}
+export interface Move {
+  parent: string | null;
+  before: string | null;
+  version: number;
+}
+export interface Execution {
+  item: Item;
+  environment: string | null;
+  timeout: number;
+}
+export interface Result {
+  status: number;
+  elapsed: number;
+  bytes: number;
+  headers: [string, string][];
+  body: string;
+}
+export function newItem(
+  kind: Kind,
+  parent: string | null = null,
+  name = "",
+): Item {
+  return {
+    kind,
+    parent,
+    name,
+    description: "",
+    id: "",
+    revision: 0,
+    settings: {
+      variables: [],
+      headers: [],
+      auth: {
+        mode: kind === "collection" ? "No Auth" : "Inherit",
+        key: "",
+        value: "",
+        query: false,
+      },
+    },
+    request: {
+      method: "GET",
+      base: "",
+      fragment: "",
+      params: [],
+      mode: "None",
+      body: "",
+      form: [],
+    },
+  };
+}
+export function lineage(entries: Entry[], parent: string | null) {
+  const chain: Entry[] = [];
+  while (parent) {
+    const next = entries.find((e) => e.id === parent);
+    if (
+      !next ||
+      !["folder", "collection"].includes(next.kind) ||
+      chain.includes(next)
+    )
+      throw new Error("Destination unavailable.");
+    chain.unshift(next);
+    parent = next.parent;
+  }
+  return chain;
+}

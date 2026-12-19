@@ -60,6 +60,10 @@ export async function createWorkspace(
     "INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1, $2)",
     [row.id, ownerId],
   );
+  await db.query(
+    "INSERT INTO rest_items(id,workspace_id,kind,name,creator) VALUES ($1,$1,'workspace','Workspace variables',$2)",
+    [row.id, ownerId],
+  );
   return row.id;
 }
 

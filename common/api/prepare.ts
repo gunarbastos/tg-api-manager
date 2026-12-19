@@ -1,0 +1,173 @@
+import {
+  field,
+  type Field,
+  type Definition,
+  type Entry,
+  type Item,
+  type Method,
+} from "./rest.js";
+
+function decode(s: string) {
+  try {
+    return decodeURIComponent(s.replaceAll("+", " "));
+  } catch {
+    return s;
+  }
+}
+function parts(raw: string) {
+  const i = raw.indexOf("=");
+  return {
+    key: decode(i < 0 ? raw : raw.slice(0, i)),
+    value: i < 0 ? "" : decode(raw.slice(i + 1)),
+    bare: i < 0,
+  };
+}
+export function encoded(row: Field) {
+  if (row.raw !== undefined) {
+    const p = parts(row.raw);
+    if (row.key === p.key && row.value === p.value && row.bare === p.bare)
+      return row.raw;
+  }
+  const escape = (s: string) =>
+    encodeURIComponent(s.toWellFormed()).replace(
+      /%7B%7B(.*?)%7D%7D/gi,
+      (_, key: string) => "{{" + decode(key) + "}}",
+    );
+  return (
+    escape(row.key) + (row.bare && !row.value ? "" : "=" + escape(row.value))
+  );
+}
+export function urlText(d: Definition) {
+  const params = d.params
+    .filter((p) => p.enabled && (p.key || p.value || p.raw !== undefined))
+    .map(encoded);
+  return d.base + (params.length ? "?" + params.join("&") : "") + d.fragment;
+}
+// Keep the original spelling of untouched pairs and metadata for duplicate keys.
+export function editUrl(d: Definition, url: string): Definition {
+  const hash = url.indexOf("#");
+  const fragment = hash < 0 ? "" : url.slice(hash);
+  const address = hash < 0 ? url : url.slice(0, hash);
+  const split = address.indexOf("?");
+  const base = split < 0 ? address : address.slice(0, split);
+  const previous = d.params.filter((p) => p.enabled);
+  const params: Field[] = (
+    split < 0 ? [] : address.slice(split + 1).split("&")
+  ).map((raw) => {
+    const p = parts(raw);
+    let index = previous.findIndex((row) => encoded(row) === raw);
+    if (index < 0) index = previous.findIndex((row) => p.key === row.key);
+    const prior = index < 0 ? undefined : previous.splice(index, 1)[0];
+    return { ...field(), ...p, description: prior?.description ?? "", raw };
+  });
+  d.params.forEach((row, i) => {
+    if (!row.enabled) params.splice(i, 0, row);
+  });
+  return { ...d, base, fragment, params };
+}
+export function effective(chain: (Entry | Item)[]) {
+  let headers: { row: Field; source: string }[] = [];
+  let auth: { config: Item["settings"]["auth"]; source: string } | undefined;
+  for (const item of chain) {
+    const source = item.name || "Untitled";
+    const enabled = item.settings.headers.filter((h) => h.enabled && h.key);
+    const replaced = new Set(enabled.map((h) => h.key.toLowerCase()));
+    headers = headers.filter((h) => !replaced.has(h.row.key.toLowerCase()));
+    headers.push(
+      ...enabled.filter((h) => !h.suppress).map((row) => ({ source, row })),
+    );
+    if (item.settings.auth.mode !== "Inherit")
+      auth = { source, config: item.settings.auth };
+  }
+  return { headers, auth };
+}
+export class PreparationError extends Error {}
+export interface Prepared {
+  address: string;
+  method: Method;
+  body: string;
+  headers: [string, string][];
+}
+export function prepare(
+  item: Item,
+  parents: Entry[],
+  variables: Field[],
+  personal: Field[],
+): Prepared {
+  const d = item.request;
+  const values = new Map<string, string>();
+  for (const f of [
+    ...parents.flatMap((p) => p.settings.variables),
+    ...variables,
+    ...personal,
+  ])
+    if (f.enabled && f.key) values.set(f.key, f.value);
+  // Bound expansion while replacing. A small template can repeat a large value.
+  let remaining = 2097152;
+  function charge(size: number) {
+    remaining -= size;
+    if (remaining < 0)
+      throw new PreparationError("Prepared request exceeds the size limit.");
+  }
+  const substitute = (s: string, escape = false) => {
+    charge(s.length);
+    return s.replace(/\{\{([^{}]+)\}\}/g, (_: string, name: string) => {
+      const v = values.get(name.trim());
+      if (v === undefined)
+        throw new PreparationError("Missing variable: " + name);
+      const value = escape ? encodeURIComponent(v.toWellFormed()) : v;
+      charge(Math.max(0, value.length - _.length));
+      return value;
+    });
+  };
+  const params = d.params
+    .filter((p) => p.enabled && (p.key || p.value || p.raw !== undefined))
+    .map((p) => substitute(encoded(p), true));
+  const { headers, auth } = effective([...parents, item]);
+  const pairs: [string, string][] = headers.map(({ row }) => [
+    substitute(row.key),
+    substitute(row.value),
+  ]);
+  const a = auth?.config;
+  if (a && a.mode !== "No Auth" && a.mode !== "Inherit") {
+    const value = substitute(a.value);
+    const key = a.mode === "API key" ? substitute(a.key) : "Authorization";
+    if (!key || !value)
+      throw new PreparationError("Complete the authorization fields.");
+    if (a.mode === "API key" && a.query) {
+      const keep = params.filter((p) => parts(p).key !== key);
+      params.splice(
+        0,
+        params.length,
+        ...keep,
+        encodeURIComponent(key.toWellFormed()) +
+          "=" +
+          encodeURIComponent(value.toWellFormed()),
+      );
+    } else {
+      for (let i = pairs.length - 1; i >= 0; i--)
+        if (pairs[i]?.[0].toLowerCase() === key.toLowerCase())
+          pairs.splice(i, 1);
+      let credential = value;
+      if (a.mode === "Basic") {
+        const bytes = new TextEncoder().encode(substitute(a.key) + ":" + value);
+        credential =
+          "Basic " +
+          btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""));
+      }
+      if (a.mode === "Bearer token") credential = "Bearer " + value;
+      pairs.push([key, credential]);
+    }
+  }
+  const address =
+    substitute(d.base) + (params.length ? "?" + params.join("&") : "");
+  let body = "";
+  if (d.mode === "Form") {
+    const data = new URLSearchParams();
+    for (const f of d.form)
+      if (f.enabled && f.key)
+        data.append(substitute(f.key), substitute(f.value));
+    body = data.toString();
+  } else if (d.mode !== "None") body = substitute(d.body);
+  return { address, method: d.method, headers: pairs, body };
+}

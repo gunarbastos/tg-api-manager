@@ -1,0 +1,689 @@
+@edge: #34373e;
+@panel: #1b1d21;
+@hint: #a2a7b2;
+@link: #94b5ff;
+.studio {
+  .workspace-layout {
+    height: calc(100dvh - 54px);
+  }
+  .split {
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  .splitter {
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    user-select: none;
+    cursor: row-resize;
+    &::after {
+      content: "";
+      background: @edge;
+      height: 1px;
+      width: 100%;
+    }
+    &[aria-orientation="vertical"] {
+      cursor: col-resize;
+      &::after {
+        width: 1px;
+        height: 100%;
+      }
+    }
+    &:hover::after,
+    &:focus-visible::after,
+    &:active::after {
+      background: @link;
+      box-shadow: 0 0 0 1px fade(@link, 35%);
+    }
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+  .workspace-layout > .splitter {
+    background: linear-gradient(to right, @panel 50%, transparent 50%);
+  }
+  .layouts {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    padding: 0 5px;
+    border-right: 1px solid @edge;
+    button[aria-pressed="true"] {
+      background: #23314c;
+      color: @link;
+    }
+  }
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+  button {
+    min-height: 32px;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  select {
+    background: @panel;
+    color: inherit;
+    border: 1px solid @edge;
+    border-radius: 5px;
+    min-height: 34px;
+    padding: 0 8px;
+    max-width: 100%;
+    color-scheme: dark;
+  }
+  label select {
+    display: block;
+    margin-top: 6px;
+    width: 100%;
+  }
+  small,
+  .note {
+    color: @hint;
+  }
+  .note {
+    font-size: 12px;
+    margin: 12px 0;
+  }
+  .note button {
+    display: inline-flex;
+  }
+  .icon {
+    padding: 4px;
+    min-height: 27px;
+  }
+  .icon svg,
+  .mini svg,
+  .tool svg,
+  .crumb svg,
+  .tree-link svg {
+    width: 15px;
+    height: 15px;
+  }
+  .icon:hover,
+  .mini:hover,
+  .tool:hover,
+  .tree-row:hover,
+  .rename:hover {
+    background: #282c34;
+  }
+  .tool,
+  .mini,
+  .tree-link,
+  .options button,
+  .tabs button,
+  .open-tab button,
+  .rename {
+    background: none;
+    border: 0;
+    padding: 3px 6px;
+    justify-content: flex-start;
+    gap: 6px;
+    text-align: left;
+  }
+  .mini {
+    color: @link;
+    font-size: 12px;
+    min-height: 27px;
+  }
+  .danger,
+  .bad {
+    color: #ff9399;
+  }
+  .destroy {
+    background: #af3349;
+    border-color: #d74862;
+  }
+  .good {
+    color: #70d7a7;
+  }
+  aside {
+    background: @panel;
+    overflow: auto;
+    padding: 6px 10px;
+  }
+  aside > .line {
+    padding: 3px 4px;
+  }
+  aside input {
+    padding: 7px 9px;
+    border-color: @edge;
+    margin-bottom: 10px;
+  }
+  .tree-row {
+    display: flex;
+    align-items: center;
+    border-radius: 5px;
+    min-height: 32px;
+  }
+  .tree-row[data-active="true"] {
+    background: #23314c;
+    box-shadow: inset 2px 0 @link;
+  }
+  .tree-row:has(.tree-link strong) {
+    padding-inline-start: 24px;
+  }
+  .tree-link {
+    min-width: 0;
+    flex: 1;
+    font-size: 12px;
+    gap: 8px;
+  }
+  .tree-link span,
+  .open-tab span,
+  .rename {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tree-link svg,
+  .crumb svg,
+  .tool svg {
+    color: @hint;
+  }
+  .tree-link strong {
+    min-width: 48px;
+    text-align: right;
+  }
+  strong {
+    font:
+      700 11px ui-monospace,
+      monospace;
+  }
+  .GET {
+    color: #70d7a7;
+  }
+  .QUERY {
+    color: #56d7c7;
+  }
+  .POST {
+    color: #ffbe5c;
+  }
+  .PATCH {
+    color: #c198ff;
+  }
+  .DELETE {
+    color: #ff8f89;
+  }
+  .PUT {
+    color: #84baff;
+  }
+  .HEAD {
+    color: #69cfff;
+  }
+  .OPTIONS {
+    color: #ec93ff;
+  }
+  .dots {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+  .options {
+    background: #22252a;
+    border: 1px solid #414651;
+    border-radius: 6px;
+    margin: 3px 3px 5px 15px;
+    padding: 3px;
+    box-shadow: 0 5px 14px #0002;
+  }
+  .options button {
+    padding: 4px 10px;
+    width: 100%;
+  }
+  .options button:hover {
+    background: @edge;
+  }
+  .subhead {
+    border-top: 1px solid @edge;
+    margin: 15px 0 3px;
+    padding-top: 10px;
+  }
+  .tool {
+    width: 100%;
+    font-size: 12px;
+    gap: 10px;
+  }
+  .work {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+  .overview {
+    padding: 32px;
+    overflow: auto;
+  }
+  .overview .detail {
+    max-width: 880px;
+    margin: auto;
+  }
+  .tabstrip,
+  .open-tabs,
+  .open-tab,
+  .command,
+  .address,
+  .tabs,
+  .crumb,
+  .execution,
+  .value-cell,
+  .conflict,
+  .actions {
+    display: flex;
+    align-items: center;
+  }
+  .tabstrip {
+    border-bottom: 1px solid @edge;
+    justify-content: space-between;
+    background: @panel;
+    flex: none;
+  }
+  .tabstrip select {
+    font-size: 12px;
+    max-width: 35%;
+    margin: 0 6px;
+    min-height: 28px;
+    background: none;
+    border: 0;
+  }
+  .open-tabs {
+    overflow: auto;
+    scrollbar-width: thin;
+    min-height: 39px;
+  }
+  .open-tab {
+    border-right: 1px solid @edge;
+    color: @hint;
+    padding: 0 3px;
+  }
+  .open-tab[data-active="true"] {
+    color: white;
+    background: #131518;
+    box-shadow: inset 0 2px #497df9;
+  }
+  .open-tab button:first-child {
+    height: 39px;
+    font-size: 12px;
+  }
+  .open-tab span {
+    max-width: 166px;
+  }
+  .editor {
+    padding: 0 17px;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    > :is(.crumb, .conflict, fieldset) {
+      flex: none;
+    }
+    min-height: 0;
+    flex: 1;
+  }
+  .crumb {
+    min-height: 50px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .crumb small {
+    overflow-wrap: anywhere;
+  }
+  .rename {
+    max-width: 100%;
+    white-space: normal;
+    font-weight: 550;
+  }
+  .rename:disabled {
+    opacity: 1;
+  }
+  .save {
+    margin-left: auto;
+  }
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+  }
+  .metadata {
+    display: flex;
+    align-items: end;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+  }
+  .metadata label {
+    flex: 1;
+    min-width: min(180px, 100%);
+    margin: 0;
+    color: #c0c6cf;
+    font-size: 12px;
+  }
+  .metadata input,
+  .metadata select {
+    height: 34px;
+    color: white;
+  }
+  .command {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .command button {
+    min-height: 37px;
+    padding: 0 17px;
+  }
+  .address {
+    border: 1px solid #424650;
+    border-radius: 6px;
+    min-height: 37px;
+    flex: 1;
+    min-width: min(245px, 100%);
+    background: #111316;
+  }
+  .address:focus-within {
+    border-color: #497df9;
+  }
+  .address select {
+    font:
+      700 13px ui-monospace,
+      monospace;
+    width: 102px;
+    background: none;
+    border: none;
+    border-radius: 0;
+    min-height: 26px;
+    border-right: 1px solid @edge;
+  }
+  option {
+    background: @panel;
+  }
+  .address input,
+  .pair input:not([type="checkbox"]) {
+    font:
+      13px/1.4 ui-monospace,
+      monospace;
+    background: none;
+    margin: 0;
+    border: 0;
+    min-width: 0;
+    border-radius: 2px;
+    padding: 8px;
+    outline-offset: -2px;
+  }
+  .tabs {
+    gap: 14px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid @edge;
+    margin-top: 6px;
+  }
+  .tabs button {
+    font-size: 12px;
+    color: @hint;
+    padding: 11px 1px 9px;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+  }
+  .tabs button[aria-pressed="true"] {
+    border-color: #497df9;
+    color: white;
+  }
+  .tabs .mini {
+    margin-left: auto;
+    color: @link;
+  }
+  .surface {
+    flex: 1;
+  }
+  .configuration > fieldset,
+  .response {
+    display: flex;
+    flex-direction: column;
+    > * {
+      flex: none;
+    }
+  }
+  .configuration > fieldset {
+    min-height: 100%;
+  }
+  .configuration > fieldset:has(.payload) {
+    height: 100%;
+  }
+  .configuration,
+  .response {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 3px 5px;
+    container-type: inline-size;
+  }
+  h3 {
+    font-weight: 550;
+    font-size: 12px;
+    margin: 18px 0 8px;
+  }
+  .pairs {
+    border: 1px solid @edge;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .pair,
+  .effective {
+    display: grid;
+    grid-template-columns:
+      33px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr)
+      30px;
+    align-items: center;
+    background: @panel;
+    min-height: 34px;
+  }
+  .pair + .pair,
+  .effective + .effective,
+  .add-row {
+    border-top: 1px solid @edge;
+  }
+  .pair > input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    margin: auto;
+    accent-color: #497df9;
+  }
+  .pair input:not([type="checkbox"]) {
+    font-size: 12px;
+  }
+  .pair input:focus {
+    outline-color: #497df9;
+    background: #141619;
+  }
+  .pair .mini {
+    font-size: 11px;
+  }
+  .muted {
+    opacity: 0.66;
+  }
+  .effective {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) 140px;
+    font-size: 12px;
+  }
+  .effective > span,
+  .effective > small,
+  .effective > code,
+  .heading > span {
+    padding: 8px;
+  }
+  .actions {
+    justify-content: flex-end;
+  }
+  .heading {
+    background: #24272d;
+    color: #c3c9d4;
+    font-size: 12px;
+  }
+  .add-row {
+    width: 100%;
+    border-radius: 0;
+    min-height: 34px;
+    color: @hint;
+  }
+  .narrow {
+    max-width: 430px;
+  }
+  .body-mode {
+    margin: 16px 0 10px;
+  }
+  .payload,
+  pre {
+    font:
+      13px/1.65 ui-monospace,
+      monospace;
+    tab-size: 2;
+  }
+  .configuration .payload {
+    flex: 1;
+    min-height: 42px;
+    margin: 0;
+    resize: none;
+  }
+  .response {
+    padding-top: 10px;
+  }
+  .response pre {
+    background: @panel;
+    border: 1px solid @edge;
+    border-radius: 5px;
+    padding: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    flex: 1;
+    margin: 10px 0 0;
+    min-height: 42px;
+    overflow: auto;
+  }
+  .execution {
+    min-height: 0;
+    overflow: auto;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 4px 3px;
+    [role="alert"] {
+      flex: 1;
+      min-width: 0;
+      max-height: 100%;
+      overflow: auto;
+      line-height: 16px;
+      min-height: 32px;
+      display: grid;
+      align-content: safe center;
+    }
+  }
+  .execution label,
+  .execution small {
+    min-height: 32px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    color: @hint;
+    font-size: 12px;
+  }
+  .execution input {
+    margin: 0;
+    width: 66px;
+    padding: 4px;
+  }
+  .notice {
+    position: absolute;
+    bottom: 8px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #391e28;
+    border: 1px solid #743645;
+    border-radius: 6px;
+    padding: 5px 10px;
+    box-shadow: 0 3px 12px #0004;
+    max-height: 100px;
+    overflow: auto;
+  }
+  .notice:empty {
+    display: none;
+  }
+  .conflict {
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 0 0 10px;
+  }
+  dialog {
+    max-height: 90dvh;
+    overflow: auto;
+  }
+  dialog footer {
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+  .override {
+    border-bottom: 1px solid @edge;
+    margin: 4px 0;
+  }
+  @container (max-width:510px) {
+    .pair {
+      grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr) 30px;
+    }
+    .pair > input:nth-child(4) {
+      grid-row: 2;
+      grid-column: 2/4;
+    }
+    .heading.pair span:nth-child(4) {
+      display: none;
+    }
+    .effective {
+      grid-template-columns: 1fr 1fr;
+    }
+    .effective.heading span:nth-child(3) {
+      display: none;
+    }
+    .tabs {
+      gap: 8px;
+    }
+  }
+  @media (max-width: 720px) {
+    .workspace-layout {
+      display: block;
+      height: auto;
+      > .splitter {
+        display: none;
+      }
+    }
+    .work {
+      height: calc(100dvh - 54px);
+    }
+    aside {
+      max-height: 32dvh;
+      border-bottom: 1px solid @edge;
+    }
+    .editor {
+      padding: 0 10px;
+    }
+    .overview {
+      padding: 12px;
+    }
+    .notice {
+      position: fixed;
+    }
+    .open-tab span {
+      max-width: 100px;
+    }
+  }
+}

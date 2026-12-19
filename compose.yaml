@@ -30,6 +30,10 @@ services:
       TGAM_ENV: ${TGAM_ENV:-production}
       TGAM_FIXTURE: ${TGAM_FIXTURE:-empty}
       TGAM_PRIVATE_DIR: /var/lib/tgam
+      TGAM_ALLOW_PUBLIC: ${TGAM_ALLOW_PUBLIC:-true}
+      TGAM_PRIVATE_TARGETS: ${TGAM_PRIVATE_TARGETS:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - api-private:/var/lib/tgam
     healthcheck:

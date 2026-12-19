@@ -29,6 +29,14 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: apiTarget,
           changeOrigin: true,
+          configure(proxy) {
+            // Propagate Cancel to the backend even after uploading the draft.
+            proxy.on("proxyReq", (outgoing, _request, response) => {
+              response.once("close", () => {
+                if (!response.writableEnded) outgoing.destroy();
+              });
+            });
+          },
           rewrite: (path) => path.replace(/^\/api/, ""),
         },
       },

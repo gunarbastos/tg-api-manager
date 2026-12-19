@@ -3,8 +3,11 @@
 Tio Gunny's API Manager (TGAM) is a private, self-hosted API workspace for the
 parts of Postman and Requestly that this project actually needs.
 
-The web client supports first-run setup, local sign-in and workspace
-creation, selection and owner-only editing. Request execution and desktop sign-in are still planned.
+The web client supports local accounts, shared workspaces, collections and a
+REST editor with first-class `QUERY` support. Send a draft through the TGAM API
+using inherited headers, authorization and environment variables. See the
+[browser walkthrough](docs/rest-qa.md) and [outbound configuration](docs/development.md#outbound-http).
+Desktop server selection, sign-in and native execution are planned next.
 
 ## Repository layout
 

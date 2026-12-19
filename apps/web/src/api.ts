@@ -50,7 +50,7 @@ export async function load() {
     const { user } = await api<AuthResponse>("/auth/me");
     const { workspaces } = await api<WorkspaceList>("/workspaces");
     let current;
-    const path = window.location.pathname;
+    const path = window.location.pathname.replace(/\/requests\/[^/]+$/, "");
     if (/^\/workspaces\/[a-f0-9-]+$/i.test(path)) {
       try {
         current = (await api<WorkspaceResponse>(path)).workspace;
@@ -76,6 +76,7 @@ export type Page = Awaited<ReturnType<typeof load>>;
 
 const channel = new BroadcastChannel("tgam-auth");
 channel.onmessage = () => {
+  window.dispatchEvent(new Event("tgam-reset"));
   window.location.reload();
 };
 export function authChanged() {

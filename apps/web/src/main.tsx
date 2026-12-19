@@ -1,3 +1,5 @@
+import { Client } from "./client";
+import { LibraryView } from "./library";
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Workspace } from "../../../common/api/index.js";
@@ -13,6 +15,7 @@ const app = createRoot(root);
 
 function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   const { user, home } = page;
+  const [client] = useState(() => new Client(page.current?.id ?? "", user.id));
   const [current, setCurrent] = useState(page.current);
   const [workspaces, setWorkspaces] = useState(page.workspaces);
   function edited(saved: Workspace) {
@@ -32,7 +35,9 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   const [error, setError] = useState("");
   function create() {
     switcher.current?.hidePopover();
-    setDialog("create");
+    client.guard(client.tabs, () => {
+      setDialog("create");
+    });
   }
   async function signOut() {
     try {
@@ -106,7 +111,9 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           </div>
           <button
             onClick={() => {
-              void signOut();
+              client.guard(client.tabs, () => {
+                void signOut();
+              });
             }}
           >
             <Icon name="exit" />
@@ -115,7 +122,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           {error && <div role="alert">{error}</div>}
         </div>
       </header>
-      <main className="content">
+      <div className={current ? "" : "content"}>
         {home ? (
           <>
             <div className="line">
@@ -155,44 +162,52 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           </>
         ) : (
           <>
-            <a className="back" href="/">
-              <Icon name="back" />
-              All workspaces
-            </a>
+            {!current && (
+              <a className="back" href="/">
+                <Icon name="back" />
+                All workspaces
+              </a>
+            )}
             {current ? (
-              <section className="detail">
-                <div className="line">
-                  <div className="title">
-                    <Badge workspace={current} />
-                    <h1>{current.name}</h1>
-                  </div>
-                  {current.role === "owner" && (
-                    <button
-                      onClick={() => {
-                        setDialog(current);
-                      }}
-                    >
-                      <Icon name="edit" />
-                      Edit workspace
-                    </button>
-                  )}
-                </div>
-                {current.description && <p>{current.description}</p>}
-                <dl>
-                  <dt>Owner</dt>
-                  <dd>@{current.owner.username}</dd>
-                  <dt>Your role</dt>
-                  <dd>
-                    <span className="role">{current.role}</span>
-                  </dd>
-                </dl>
-              </section>
+              <LibraryView
+                c={client}
+                owner={current.role === "owner"}
+                overview={
+                  <section className="detail">
+                    <div className="line">
+                      <div className="title">
+                        <Badge workspace={current} />
+                        <h1>{current.name}</h1>
+                      </div>
+                      {current.role === "owner" && (
+                        <button
+                          onClick={() => {
+                            setDialog(current);
+                          }}
+                        >
+                          <Icon name="edit" />
+                          Edit workspace
+                        </button>
+                      )}
+                    </div>
+                    {current.description && <p>{current.description}</p>}
+                    <dl>
+                      <dt>Owner</dt>
+                      <dd>@{current.owner.username}</dd>
+                      <dt>Your role</dt>
+                      <dd>
+                        <span className="role">{current.role}</span>
+                      </dd>
+                    </dl>
+                  </section>
+                }
+              />
             ) : (
               <h1>Workspace unavailable</h1>
             )}
           </>
         )}
-      </main>
+      </div>
       {dialog && (
         <WorkspaceDialog
           onSaved={edited}

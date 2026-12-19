@@ -1,3 +1,11 @@
+import { once } from "node:events";
+import { echoService } from "../fixture.js";
+import {
+  newItem,
+  type Library,
+  type Item,
+  type Result,
+} from "../../../../common/api/rest.js";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -56,7 +64,7 @@ async function instance(t: TestContext, fixture = "empty") {
       headers: { cookie, origin: source },
     });
   }
-  return { db, dir, get, post, patch };
+  return { db, dir, get, post, patch, app, origin };
 }
 
 function cookieOf(response: { headers: Record<string, unknown> }) {
@@ -136,8 +144,9 @@ void test("one-time setup, origin, authentication, revocation and expiry", async
   assert.equal((await post("/auth/login", login)).statusCode, 429);
 });
 
-void test("fixture access, direct links, concurrent duplicate names and owner scope", async (t) => {
-  const { dir, get, post, patch, db } = await instance(t, "multi-user");
+async function members(t: TestContext) {
+  const stack = await instance(t, "multi-user");
+  const { dir, get, post } = stack;
   const contents = await readFile(join(dir, "fixture-users"), "utf8");
   const accounts = new Map(
     contents
@@ -158,11 +167,18 @@ void test("fixture access, direct links, concurrent duplicate names and owner sc
   );
   const list = async (cookie?: string) =>
     (await get("/workspaces", cookie)).json<WorkspaceList>().workspaces;
+  assert.ok(alice && bob && charlie);
+  return { ...stack, alice, bob, charlie, login, list };
+}
+
+void test("fixture access, direct links, concurrent duplicate names and owner scope", async (t) => {
+  const { alice, bob, charlie, get, post, patch, login, list, db } =
+    await members(t);
   assert.equal((await get("/workspaces")).statusCode, 401);
   assert.equal((await post("/workspaces", { name: "test" })).statusCode, 401);
   const a = await list(alice);
   const b = await list(bob);
-  assert.equal(a.length, 2);
+  assert.equal(a.length, 3);
   assert.equal(b.length, 2);
   assert.deepEqual(await list(charlie), []);
   const shared = b.find((w) => w.role === "member");
@@ -315,6 +331,15 @@ void test("appearance migration preserves original colors including supplementar
     );
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     await migrate("003_workspace_appearance.sql");
+    await migrate("004_rest.sql");
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM workspaces w JOIN rest_items r ON r.id=w.id AND r.creator=w.owner_id AND r.kind='workspace' JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=w.owner_id",
+        )
+      ).rowCount,
+      names.length,
+    );
     const { rows } = await client.query<{
       name: string;
       color: string;
@@ -334,4 +359,288 @@ void test("appearance migration preserves original colors including supplementar
     await client.query("ROLLBACK");
     await client.end();
   }
+});
+
+async function sharedFixture(t: TestContext) {
+  const stack = await members(t);
+  const { app, origin, list, alice, bob, get, post } = stack;
+  const workspace = (await list(bob)).find((w) => w.role === "member");
+  assert.ok(workspace);
+  const path = "/workspaces/" + workspace.id + "/rest";
+  const library = async (cookie = alice) =>
+    (await get(path, cookie)).json<Library>();
+  const version = async () => (await library()).version;
+  const save = async (item: Item, cookie = bob) => {
+    const res = await post(path + "/items", item, cookie);
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json<Item>();
+  };
+  const remove = (
+    url: string,
+    payload: object,
+    cookie: string,
+    source = origin,
+  ) =>
+    app.inject({
+      method: "DELETE",
+      url: path + url,
+      headers: { cookie, origin: source },
+      payload,
+    });
+  return { ...stack, library, version, path, remove, save };
+}
+
+void test("workspace scoping, concurrent saves, movement, ordering, cycles and owner-only cascades", async (t) => {
+  const {
+    alice,
+    bob,
+    charlie,
+    get,
+    post,
+    list,
+    library,
+    path,
+    save,
+    remove,
+    version,
+    db,
+  } = await sharedFixture(t);
+  const empty = (await list(alice)).find((w) => w.name === "Empty Workspace");
+  assert.ok(empty);
+  const other = "/workspaces/" + empty.id + "/rest";
+  assert.deepEqual(
+    (await get(other, alice)).json<Library>().entries.map((e) => e.kind),
+    ["workspace"],
+  );
+  assert.equal((await get(path)).statusCode, 401);
+  assert.equal((await get(path + "?since=0", charlie)).statusCode, 404);
+  const root = await save(newItem("collection", null, "  Team  "));
+  assert.equal(root.name, "Team");
+  assert.equal(
+    (await post(path + "/items", newItem("collection", null, "team"), alice))
+      .statusCode,
+    409,
+  );
+  const folder = await save(newItem("folder", root.id, "Nested"));
+  assert.equal(
+    (await post(path + "/items", newItem("folder", root.id, "NESTED"), alice))
+      .statusCode,
+    409,
+  );
+  const child = await save(newItem("folder", folder.id, "child"));
+  const request = await save(newItem("request", root.id, "one"));
+  const second = await save(newItem("request", root.id, "one"));
+  const url = "/items/" + request.id;
+  assert.equal((await get(other + url, alice)).statusCode, 404);
+  assert.equal(
+    (await post(other + "/items", newItem("request", root.id, "bad"), alice))
+      .statusCode,
+    404,
+  );
+  assert.equal((await get(path + url, charlie)).statusCode, 404);
+  assert.equal((await post(path + "/items", request, charlie)).statusCode, 404);
+  const writes = await Promise.all([
+    post(path + "/items", { ...request, name: "Alice" }, alice),
+    post(path + "/items", { ...request, name: "Bob" }, bob),
+  ]);
+  assert.deepEqual(writes.map((r) => r.statusCode).sort(), [200, 409]);
+  const v = await version();
+  assert.deepEqual((await get(path + "?since=" + String(v), bob)).json(), {
+    version: v,
+  });
+  const move = (
+    id: string,
+    parent: string,
+    before: string | null,
+    version: number,
+  ) => post(path + "/items/" + id + "/move", { parent, before, version }, bob);
+  assert.equal((await move(folder.id, child.id, null, v)).statusCode, 400);
+  assert.equal((await move(second.id, root.id, folder.id, v)).statusCode, 204);
+  assert.deepEqual(
+    (await library()).entries
+      .filter((e) => e.parent === root.id)
+      .map((e) => e.id),
+    [second.id, folder.id, request.id],
+  );
+  assert.equal((await move(request.id, folder.id, null, v)).statusCode, 409);
+  const target = await save(newItem("collection", null, "Another"));
+  assert.equal(
+    (await move(request.id, target.id, null, await version())).statusCode,
+    204,
+  );
+  assert.equal((await get(path + url, alice)).json<Item>().parent, target.id);
+  assert.equal(
+    (
+      await remove(
+        url,
+        { version: await version() },
+        bob,
+        "https://other.invalid",
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (await remove(url, { version: await version() }, bob)).statusCode,
+    204,
+  );
+  assert.equal(
+    (await remove("/items/" + target.id, { version: await version() }, bob))
+      .statusCode,
+    403,
+  );
+  const nested = "/items/" + folder.id;
+  assert.equal(
+    (await remove(nested, { version: await version() }, bob)).statusCode,
+    403,
+  );
+  assert.equal((await remove(nested, { version: v }, alice)).statusCode, 409);
+  assert.equal(
+    (await remove(nested, { version: await version() }, alice)).statusCode,
+    204,
+  );
+  assert.equal((await get(path + "/items/" + child.id, bob)).statusCode, 404);
+  const vacant = await save(newItem("folder", root.id, "vacant"));
+  assert.equal(
+    (await remove("/items/" + vacant.id, { version: await version() }, bob))
+      .statusCode,
+    204,
+  );
+  let parent = root.id;
+  for (let i = 0; i < 32; i++)
+    parent = (await save(newItem("folder", parent, "level"))).id;
+  assert.equal(
+    (await post(path + "/items", newItem("folder", parent, "too deep"), bob))
+      .statusCode,
+    400,
+  );
+  await save(newItem("request", parent, "allowed"));
+  await db.query(
+    "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=(SELECT id FROM users WHERE username='bob')",
+    [path.split("/")[2]],
+  );
+  assert.equal(
+    (await get(path + "?since=" + String(await version()), bob)).statusCode,
+    404,
+  );
+});
+
+void test("encrypted personal overrides survive a restart, isolate users and resolve only at execution", async (t) => {
+  const {
+    alice,
+    bob,
+    charlie,
+    library,
+    path,
+    get,
+    post,
+    db,
+    dir,
+    origin,
+    remove,
+  } = await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const original = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    if (original === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = original;
+    server.close();
+  });
+  const tree = await library();
+  const id = tree.entries.find((e) => e.name === "Find products")?.id;
+  const environment = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(id && environment);
+  const item = (await get(path + "/items/" + id, alice)).json<Item>();
+  item.request.base = "http://" + authority + "/echo";
+  const draft = { item, environment, timeout: 3 };
+  const personal = {
+    environment: environment.toUpperCase(),
+    key: "token",
+    value: "fictional-alice-value",
+    revision: 0,
+  };
+  assert.equal(
+    (await post(path + "/personal", personal, alice)).statusCode,
+    204,
+  );
+  assert.equal(
+    (await post(path + "/personal", personal, alice)).statusCode,
+    409,
+  );
+  assert.equal(
+    (await post(path + "/personal", personal, charlie)).statusCode,
+    404,
+  );
+  const mine = (await library()).personal[0];
+  assert.ok(mine);
+  assert.equal((await library(bob)).personal.length, 0);
+  assert.equal((await get(path, alice)).body.includes(personal.value), false);
+  assert.equal(
+    (await remove("/personal/" + mine.id, { revision: mine.revision }, bob))
+      .statusCode,
+    409,
+  );
+  const values = await db.query<{ sealed: Buffer }>(
+    "SELECT sealed FROM personal_values",
+  );
+  assert.equal(values.rows[0]?.sealed.includes(personal.value), false);
+  const restart = buildApp(
+    db,
+    new URL(origin),
+    await provision(db, dir, "multi-user", true),
+  );
+  t.after(async () => {
+    await restart.close();
+  });
+  const send = async (cookie: string, env: string | null) => {
+    const response = await restart.inject({
+      method: "POST",
+      url: path + "/execute",
+      payload: { ...draft, environment: env },
+      headers: { cookie, origin },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const result = response.json<Result>();
+    assert.equal(result.status, 200);
+    const echoed = JSON.parse(result.body) as {
+      method: string;
+      headers: Record<string, string>;
+      body: string;
+    };
+    assert.equal(echoed.method, "QUERY");
+    assert.equal(echoed.body, item.request.body);
+    assert.equal(echoed.headers["content-type"], "application/json");
+    assert.equal(echoed.headers["x-client"], "tgam-web");
+    assert.equal(echoed.headers["x-region"], "south");
+    assert.equal(echoed.headers["x-debug"], undefined);
+    assert.equal(echoed.headers.cookie, undefined);
+    return echoed.headers.authorization;
+  };
+  assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  assert.equal(await send(bob, environment), "Bearer example-token");
+  assert.equal(await send(alice, null), "Bearer demo-only");
+  assert.equal((await post(path + "/execute", draft, charlie)).statusCode, 404);
+  assert.equal(
+    (await post(path + "/execute", draft, alice, "https://other.invalid"))
+      .statusCode,
+    403,
+  );
+  assert.equal(
+    (await remove("/personal/" + mine.id, { revision: mine.revision }, alice))
+      .statusCode,
+    204,
+  );
+  assert.equal(await send(alice, environment), "Bearer example-token");
+  item.request.base = "{{unknown}}/echo";
+  assert.match(
+    (await post(path + "/execute", draft, alice)).body,
+    /Missing variable: unknown/,
+  );
+  item.request.base = "http://169.254.169.254/";
+  assert.equal((await post(path + "/execute", draft, alice)).statusCode, 403);
 });

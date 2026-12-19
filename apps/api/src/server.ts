@@ -1,3 +1,4 @@
+import { echoService } from "./fixture.js";
 import pg from "pg";
 import { buildApp } from "./app.js";
 import { runMigrations } from "./database/migrate.js";
@@ -26,6 +27,15 @@ async function start(): Promise<void> {
   app.addHook("onClose", async () => {
     await pool.end();
   });
+  if (
+    process.env.TGAM_ENV === "development" &&
+    process.env.TGAM_FIXTURE === "multi-user"
+  ) {
+    const echo = echoService().listen(9081, "127.0.0.1");
+    app.addHook("onClose", () => {
+      echo.close();
+    });
+  }
   await app.listen({ host, port });
 }
 
