@@ -23,6 +23,8 @@ export default defineConfig(({ mode }) => {
       host: "0.0.0.0",
       port,
       strictPort: true,
+      // Keep native API state outside the development server's file roots.
+      fs: { allow: [webRoot, "../../common", "../../node_modules"] },
       proxy: {
         "/api": {
           target: apiTarget,

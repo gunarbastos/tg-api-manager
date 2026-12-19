@@ -1,5 +1,6 @@
 .git
 .env
+.tgam-private/
 .idea
 .vscode
 apps/desktop/src-tauri/target

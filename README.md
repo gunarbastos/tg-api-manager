@@ -3,9 +3,8 @@
 Tio Gunny's API Manager (TGAM) is a private, self-hosted API workspace for the
 parts of Postman and Requestly that this project actually needs.
 
-The project is currently at foundation stage (`0.0.1`). The repository proves
-the development workflow and deployment boundaries; product features will be
-implemented incrementally.
+The web client supports first-run setup, local sign-in and workspace
+creation, selection and owner-only editing. Request execution and desktop sign-in are still planned.
 
 ## Repository layout
 
@@ -35,6 +34,13 @@ npm ci
 npm run dev:up
 ```
 
+On a fresh installation, retrieve the one-time setup key locally. Open the
+web URL and create the first account. The key is consumed on success.
+
+```bash
+docker compose exec api cat /var/lib/tgam/setup-key
+```
+
 The default endpoints are:
 
 - Web: <http://127.0.0.1:5173>
@@ -49,12 +55,6 @@ npm run check
 
 See [the development guide](docs/development.md) for isolated task worktrees,
 database reset behavior, and the complete command reference.
-
-## Status
-
-TGAM is not yet a usable API client. The current milestone provides a bootable
-PostgreSQL/API/web stack, a buildable desktop shell, documented project scope,
-and repeatable development tooling.
 
 ## License
 

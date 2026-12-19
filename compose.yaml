@@ -26,6 +26,12 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       TGAM_API_HOST: 0.0.0.0
       TGAM_API_PORT: 3000
+      TGAM_WEB_ORIGIN: ${TGAM_WEB_ORIGIN:-http://127.0.0.1:${WEB_PORT}}
+      TGAM_ENV: ${TGAM_ENV:-production}
+      TGAM_FIXTURE: ${TGAM_FIXTURE:-empty}
+      TGAM_PRIVATE_DIR: /var/lib/tgam
+    volumes:
+      - api-private:/var/lib/tgam
     healthcheck:
       test:
         [
@@ -55,3 +61,4 @@ services:
 
 volumes:
   postgres-data:
+  api-private:

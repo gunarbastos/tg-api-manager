@@ -38,6 +38,7 @@ jobs:
         run: |
           curl --fail http://127.0.0.1:3000/health
           curl --fail http://127.0.0.1:5173
+          docker compose --env-file .env.example exec -T api node --test dist/api/apps/api/src/tests/stack.test.js
       - name: Show logs on failure
         if: failure()
         run: docker compose --env-file .env.example logs

@@ -1,0 +1,267 @@
+import { timingSafeEqual } from "node:crypto";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import type { Pool } from "pg";
+import type {
+  ApiError,
+  AuthResponse,
+  CreateWorkspaceRequest,
+  HealthResponse,
+  LoginRequest,
+  SetupRequest,
+  SetupStatus,
+  User,
+  UpdateWorkspaceRequest,
+  WorkspaceList,
+  WorkspaceResponse,
+} from "../../../common/api/index.js";
+import { transaction } from "./database/transaction.js";
+import { verifyPassword } from "./password.js";
+import { addUser, needsSetup, type provision } from "./provision.js";
+import { digest, loginLimiter, sessions } from "./session.js";
+import {
+  createWorkspace,
+  visibleWorkspaces,
+  validateFields,
+  updateWorkspace,
+} from "./workspaces.js";
+
+const workspaceId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function fail(reply: FastifyReply, status: number, error: string) {
+  return reply.code(status).send({ error } satisfies ApiError);
+}
+
+function validText(value: unknown, max: number) {
+  return (
+    typeof value === "string" &&
+    !!value.trim() &&
+    Array.from(value.trim()).length <= max &&
+    !value.includes("\0")
+  );
+}
+
+function validLogin(body: LoginRequest | undefined): body is LoginRequest {
+  return (
+    validText(body?.username, 64) &&
+    typeof body?.password === "string" &&
+    Array.from(body.password).length <= 128
+  );
+}
+
+export function buildApp(
+  pool: Pool,
+  origin: URL,
+  setup: Awaited<ReturnType<typeof provision>>,
+  logger = false,
+) {
+  const app = Fastify({
+    logger,
+    bodyLimit: 16384,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
+  });
+  const session = sessions(pool, origin);
+  const limiter = loginLimiter();
+  app.setErrorHandler(
+    (err: Error & { statusCode?: number }, request, reply) => {
+      if (err.statusCode && err.statusCode < 500)
+        return fail(reply, err.statusCode, "Invalid request.");
+      request.log.error(
+        { name: err.name, route: request.routeOptions.url },
+        "Request failed",
+      );
+      return fail(reply, 500, "Something went wrong. Try again.");
+    },
+  );
+
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (
+      (request.method === "POST" || request.method === "PATCH") &&
+      request.headers.origin !== origin.origin
+    )
+      return fail(reply, 403, "Invalid request origin.");
+  });
+
+  app.get("/health", async (): Promise<HealthResponse> => {
+    await pool.query("SELECT 1");
+    return {
+      status: "ok",
+      service: "tgam-api",
+      database: "ok",
+      version: "0.0.1",
+      timestamp: new Date().toISOString(),
+    };
+  });
+
+  app.get("/setup", async (): Promise<SetupStatus> => ({
+    required: await needsSetup(pool),
+  }));
+
+  app.post<{ Body: SetupRequest | null }>("/setup", async (request, reply) => {
+    const body = request.body;
+    if (!setup.key || !(await needsSetup(pool)))
+      return fail(reply, 409, "Setup is already complete.");
+    if (
+      typeof body?.setupKey !== "string" ||
+      !timingSafeEqual(digest(body.setupKey.trim()), digest(setup.key))
+    )
+      return fail(reply, 403, "Invalid setup key.");
+    if (!validLogin(body) || !validText(body.displayName, 100))
+      return fail(reply, 400, "Enter a username and display name.");
+    if (Array.from(body.password).length < 15)
+      return fail(reply, 400, "Use 15 to 128 characters for your password.");
+    if (body.password !== body.confirmPassword)
+      return fail(reply, 400, "Passwords do not match.");
+    const result = await transaction(pool, async (db) => {
+      await db.query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE");
+      if (!(await needsSetup(db))) return undefined;
+      const user = await addUser(db, body);
+      return { user, cookie: await session.create(db, user.id, request) };
+    });
+    if (!result) return fail(reply, 409, "Setup is already complete.");
+    setup.key = undefined;
+    await setup.clear().catch(() => {
+      request.log.warn("Could not remove consumed setup key");
+    });
+    return reply
+      .code(201)
+      .header("Set-Cookie", result.cookie)
+      .send({ user: result.user } satisfies AuthResponse);
+  });
+
+  app.post<{ Body: LoginRequest }>("/auth/login", async (request, reply) => {
+    const body = request.body;
+    if (!validLogin(body))
+      return fail(reply, 400, "Enter a valid username and password.");
+    const name = body.username.trim().toLowerCase();
+    if (!limiter.enter(name))
+      return fail(reply, 429, "Too many attempts. Try again in a minute.");
+    let success = false;
+    try {
+      const {
+        rows: [row],
+      } = await pool.query<User & { password_hash: string }>(
+        `
+        SELECT id,username,display_name AS "displayName",password_hash FROM users WHERE lower(username)=lower($1)`,
+        [body.username.trim()],
+      );
+      const verified = await verifyPassword(body.password, row?.password_hash);
+      if (!row || !verified)
+        return await fail(reply, 401, "Incorrect username or password.");
+      const user: User = {
+        id: row.id,
+        username: row.username,
+        displayName: row.displayName,
+      };
+      const cookie = await transaction(pool, (db) =>
+        session.create(db, user.id, request),
+      );
+      success = true;
+      return await reply
+        .header("Set-Cookie", cookie)
+        .send({ user } satisfies AuthResponse);
+    } finally {
+      limiter.leave(name, success);
+    }
+  });
+
+  app.post("/auth/logout", async (request, reply) => {
+    return reply
+      .header("Set-Cookie", await session.destroy(request))
+      .code(204)
+      .send();
+  });
+
+  async function authenticated(request: FastifyRequest, reply: FastifyReply) {
+    const user = await session.current(request);
+    if (!user) await fail(reply, 401, "Sign in to continue.");
+    return user;
+  }
+  app.get("/auth/me", async (request, reply) => {
+    const user = await authenticated(request, reply);
+    if (!user) return;
+    return { user } satisfies AuthResponse;
+  });
+  app.get("/workspaces", async (request, reply) => {
+    const user = await authenticated(request, reply);
+    if (!user) return;
+    return {
+      workspaces: await visibleWorkspaces(pool, user.id),
+    } satisfies WorkspaceList;
+  });
+  app.get<{ Params: { id: string } }>(
+    "/workspaces/:id",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      const { id } = request.params;
+      const [workspace] = workspaceId.test(id)
+        ? await visibleWorkspaces(pool, user.id, id)
+        : [];
+      if (!workspace) return fail(reply, 404, "Workspace unavailable.");
+      return { workspace } satisfies WorkspaceResponse;
+    },
+  );
+  app.post<{ Body: CreateWorkspaceRequest | null }>(
+    "/workspaces",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      const body = request.body;
+      if (!body?.name) return fail(reply, 400, "Enter a workspace name.");
+      const error = validateFields(body);
+      if (error) return fail(reply, 400, error);
+      const workspace = await transaction(pool, async (db) => {
+        const id = await createWorkspace(db, user.id, body);
+        if (!id) return undefined;
+        return (await visibleWorkspaces(db, user.id, id))[0];
+      });
+      if (!workspace)
+        return fail(reply, 409, "You already own a workspace with this name.");
+      return reply.code(201).send({ workspace } satisfies WorkspaceResponse);
+    },
+  );
+  app.patch<{ Params: { id: string }; Body: UpdateWorkspaceRequest | null }>(
+    "/workspaces/:id",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      const { id } = request.params;
+      if (!workspaceId.test(id))
+        return fail(reply, 404, "Workspace unavailable.");
+      const body = request.body;
+      if (
+        !body ||
+        !Object.keys(body).length ||
+        Object.keys(body).some(
+          (key) => !["name", "description", "icon", "color"].includes(key),
+        )
+      )
+        return fail(reply, 400, "Invalid workspace fields.");
+      const error = validateFields(body);
+      if (error) return fail(reply, 400, error);
+      try {
+        const workspace = await transaction(pool, (db) =>
+          updateWorkspace(db, user.id, id, body),
+        );
+        if (!workspace) return await fail(reply, 404, "Workspace unavailable.");
+        return { workspace } satisfies WorkspaceResponse;
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          "code" in err &&
+          err.code === "23505" &&
+          "constraint" in err &&
+          err.constraint === "workspace_owner_name"
+        )
+          return fail(
+            reply,
+            409,
+            "You already own a workspace with this name.",
+          );
+        throw err;
+      }
+    },
+  );
+  return app;
+}

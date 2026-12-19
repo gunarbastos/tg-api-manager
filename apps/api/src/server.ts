@@ -1,41 +1,36 @@
-import Fastify from "fastify";
 import pg from "pg";
-
-import type { HealthResponse } from "../../../common/api/index.js";
-
+import { buildApp } from "./app.js";
 import { runMigrations } from "./database/migrate.js";
+import { provision } from "./provision.js";
 
-const { Pool } = pg;
 const port = Number.parseInt(process.env.TGAM_API_PORT ?? "3000", 10);
 const host = process.env.TGAM_API_HOST ?? "0.0.0.0";
 const databaseUrl =
   process.env.DATABASE_URL ?? "postgresql://tgam:tgam@127.0.0.1:5432/tgam";
-
-const pool = new Pool({ connectionString: databaseUrl });
-const app = Fastify({ logger: true });
-
-app.get("/health", async (): Promise<HealthResponse> => {
-  await pool.query("SELECT 1");
-
-  return {
-    status: "ok",
-    service: "tgam-api",
-    database: "ok",
-    version: "0.0.1",
-    timestamp: new Date().toISOString(),
-  };
-});
-
-app.addHook("onClose", async () => {
-  await pool.end();
-});
+const pool = new pg.Pool({ connectionString: databaseUrl });
 
 async function start(): Promise<void> {
   await runMigrations(pool);
+  const setup = await provision(
+    pool,
+    process.env.TGAM_PRIVATE_DIR ?? ".tgam-private",
+    process.env.TGAM_FIXTURE ?? "empty",
+    process.env.TGAM_ENV === "development",
+  );
+  const app = buildApp(
+    pool,
+    new URL(process.env.TGAM_WEB_ORIGIN ?? "http://127.0.0.1:5173"),
+    setup,
+    true,
+  );
+  app.addHook("onClose", async () => {
+    await pool.end();
+  });
   await app.listen({ host, port });
 }
 
-start().catch((error: unknown) => {
-  app.log.error(error);
+start().catch(async (error: unknown) => {
+  console.error(error instanceof Error ? error.message : "API startup failed");
+  await pool.end();
   process.exitCode = 1;
 });
