@@ -1,4 +1,5 @@
 mod oauth;
+mod scripts;
 mod storage;
 mod transport;
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ struct Session {
     warning: String,
     workspaces: HashSet<String>,
     oauth: oauth::Slots,
+    scripts: HashMap<String, scripts::Worker>,
     tasks: HashMap<String, Cancel>,
 }
 impl Drop for Session {
@@ -300,7 +302,13 @@ fn route(method: &str, path: &str) -> bool {
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
             ("GET", [])
-            | ("POST", ["items" | "personal" | "execute" | "oauth" | "oauth-config"]) => true,
+            | (
+                "POST",
+                [
+                    "items" | "personal" | "scripts" | "variables" | "execute" | "oauth"
+                    | "oauth-config",
+                ],
+            ) => true,
             ("DELETE", ["oauth-config"]) => true,
             ("GET" | "DELETE", ["items", v])
             | ("POST", ["items", v, "move"] | ["tls", v])
@@ -318,6 +326,9 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     let execution = path.ends_with("/execute");
     if !route(method, path) {
         return Err("Invalid API operation.".into());
+    }
+    if path.ends_with("/scripts") {
+        return scripts::phase(d, label, data, cancel);
     }
     let server = text(data, "server");
     let (url, token, user) = {
@@ -365,6 +376,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
     {
         s.oauth.clear();
+        s.scripts.clear();
         s.user.clear();
         s.workspaces.clear();
         s.key = None;
@@ -438,6 +450,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         if s.user != account {
             s.workspaces.clear();
             s.oauth.clear();
+            s.scripts.clear();
             s.user = account.into();
             s.key = match store.key(server, account) {
                 Ok(k) => Some(k),
@@ -493,6 +506,12 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .prune_oauth(workspace, valid)?;
         }
     }
+    s.scripts.retain(|key, worker| {
+        !worker.expired()
+            && key
+                .split_once(':')
+                .is_some_and(|(w, _)| s.workspaces.contains(w))
+    });
     if oauth_action {
         drop(lock);
         return oauth::run(d, label, data, &data_out, None, &cancel);
@@ -510,7 +529,14 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         if data_out.get("oauth").is_some() {
             return oauth::run(d, label, data, &data_out, Some(request), &cancel);
         }
-        let result = transport::execute(request, body["timeout"].as_u64().unwrap_or(0), &cancel)?;
+        let result = scripts::transfer(
+            request,
+            body,
+            &data_out,
+            &cancel,
+            &[],
+            scripts::reserve(d, label, data)?,
+        )?;
         return Ok(json!({"status":200,"data":result}));
     }
     Ok(json!({"status":status,"data":data_out,"warning":s.warning}))

@@ -936,15 +936,14 @@ pub fn run(
                 .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
             req.headers
                 .push(("Authorization".into(), format!("Bearer {}", secrets[0])));
-            let mut res = transport::execute(req, input["timeout"].as_u64().unwrap_or(0), cancel)?;
-            for secret in secrets.iter().filter(|s| !s.is_empty()) {
-                res.body = res.body.replace(secret, "[redacted]");
-                for (k, v) in &mut res.headers {
-                    *k = k.replace(secret, "[redacted]");
-                    *v = v.replace(secret, "[redacted]")
-                }
-            }
-            json!(res)
+            crate::scripts::transfer(
+                req,
+                input,
+                prepared,
+                cancel,
+                &secrets,
+                crate::scripts::reserve(d, label, data)?,
+            )?
         }
     };
     Ok(json!({"status":200,"data":value}))

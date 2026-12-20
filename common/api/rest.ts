@@ -38,7 +38,14 @@ export interface Authorization {
   value: string;
   query: boolean;
 }
+export type Phase = "pre" | "post";
+export interface Hook {
+  code: string;
+  enabled: boolean;
+  inheritance: Record<string, boolean>;
+}
 export interface Settings {
+  scripts?: Partial<Record<Phase, Hook>>;
   familiar?: string[];
   variables: Field[];
   headers: Field[];
@@ -65,6 +72,7 @@ export interface Item {
 }
 export type Entry = Omit<Item, "request"> & { method: Method };
 export interface Library {
+  workspaceName?: string;
   oauth?: import("./oauth.js").OAuth[];
   entries: Entry[];
   version: number;
@@ -81,6 +89,7 @@ export interface Move {
   version: number;
 }
 export interface TlsSettings {
+  scriptTimeout?: number;
   verify: boolean;
   overrides: Record<string, boolean>;
 }
@@ -99,6 +108,14 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  script?: {
+    id: string;
+    hooks: boolean;
+    version: number;
+    shared: Field[];
+    temporary: Field[];
+    literal: boolean;
+  };
   confirmed?: string;
   verify?: boolean;
   item: Item;
@@ -107,6 +124,8 @@ export interface Execution {
 }
 export interface Result {
   status: number;
+  statusText?: string;
+  url?: string;
   elapsed: number;
   bytes: number;
   headers: [string, string][];

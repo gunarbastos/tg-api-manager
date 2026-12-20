@@ -22,6 +22,9 @@ You can use the same instructions in a browser or in the Linux executable.
    method QUERY, the original books filter, JSON Content-Type and X-Region
    south. Both `executionHost` and `issuedBy` should be `desktop` in Tauri
    and `server` in the browser. The echoed authorization is redacted.
+   The inherited OAuth selection still applies after the pre-request script.
+   Check `x-script-host` against `executionHost` and **Results** for the
+   passing post-response test.
 5. Choose **Refresh** and send again. Expect the generation to increase by
    one. **Details** requires an explicit reveal. It hides the token again
    after 30 seconds. Copy only disposable tokens to a trusted clipboard.

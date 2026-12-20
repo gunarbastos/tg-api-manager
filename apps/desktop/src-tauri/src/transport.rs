@@ -31,6 +31,9 @@ pub struct Request {
 #[derive(Serialize, Debug)]
 pub struct Response {
     pub status: u32,
+    #[serde(rename = "statusText")]
+    pub status_text: String,
+    pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
     pub elapsed: u128,
@@ -46,6 +49,7 @@ impl Response {
 }
 #[derive(Default)]
 struct Sink {
+    status_text: String,
     headers: Vec<(String, String)>,
     buffer: Vec<u8>,
     limit: usize,
@@ -69,6 +73,12 @@ impl Handler for Sink {
         }
         if data.starts_with(b"HTTP/") {
             self.headers.clear();
+            self.status_text = String::from_utf8_lossy(data)
+                .trim()
+                .splitn(3, ' ')
+                .nth(2)
+                .unwrap_or("")
+                .to_owned();
         } else if let Some(i) = data.iter().position(|b| *b == b':') {
             self.headers.push((
                 String::from_utf8_lossy(&data[..i]).into_owned(),
@@ -297,6 +307,8 @@ fn once(
     }
     Ok(Response {
         status,
+        status_text: std::mem::take(&mut sink.status_text),
+        url: url.to_string(),
         headers: std::mem::take(&mut sink.headers),
         bytes: sink.buffer.len(),
         body: String::from_utf8_lossy(&sink.buffer).into_owned(),
@@ -330,7 +342,7 @@ pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
         32 * MIB,
     )
 }
-pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
+pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
     if !(1..=300).contains(&seconds)
         || !matches!(
             req.method.as_str(),
@@ -340,6 +352,12 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
     {
         return Err("Invalid method, timeout or body size.".into());
     }
+    parse(&req.address)?;
+    headers(req)?;
+    Ok(())
+}
+pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
+    validate(&req, seconds)?;
     let mut url = parse(&req.address)?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(seconds);

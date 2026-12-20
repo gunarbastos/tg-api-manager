@@ -234,10 +234,18 @@ function issued(
 export function mask(response: Result, values: string[]) {
   for (const secret of values)
     if (secret) {
-      response.body = response.body.replaceAll(secret, "[redacted]");
+      const replacement = secret.length < 10 ? "*" : "[redacted]";
+      if (response.statusText)
+        response.statusText = response.statusText.replaceAll(
+          secret,
+          replacement,
+        );
+      if (response.url)
+        response.url = response.url.replaceAll(secret, replacement);
+      response.body = response.body.replaceAll(secret, replacement);
       response.headers = response.headers.map(([k, v]) => [
-        k.replaceAll(secret, "[redacted]"),
-        v.replaceAll(secret, "[redacted]"),
+        k.replaceAll(secret, replacement),
+        v.replaceAll(secret, replacement),
       ]);
     }
   return response;

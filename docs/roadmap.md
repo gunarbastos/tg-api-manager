@@ -13,11 +13,13 @@ have settled designs.
    - **2.3** Complete. Tauri desktop for x86-64 Linux and Windows, server
      profiles, authentication, native QUERY, workspace tabs, encrypted
      recovery and history. Both clients support personal TLS policy.
-   - **2.4** In QA. OAuth 2.0 for target APIs with PKCE, client credentials,
+   - **2.4** Complete. OAuth 2.0 for target APIs with PKCE, client credentials,
      device authorization, inherited configurations, private credentials,
      refresh, revocation and a local test provider.
-3. **Safe scripting** — pre-request and post-request scripts with controlled
-   environment access.
+3. **Safe scripting** — In QA. JavaScript on both execution hosts, inherited
+   phases, temporary request changes, response inspection, tests and scoped
+   variables. See the [Scripting Lab](scripting-qa.md) and
+   [provisional decisions](scripting-decisions.md).
 4. **Interchange** — OpenAPI, Postman, and Requestly import/export with merge
    previews and explicit conflict handling.
 5. **SOAP** — envelopes, WSDL-assisted workflows, authentication, and tests.

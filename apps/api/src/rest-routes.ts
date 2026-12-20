@@ -1,4 +1,7 @@
 import type { OAuth, OAuthCommand, Plan } from "../../../common/api/oauth.js";
+import { commitVariables, scriptWorkers } from "./scripts.js";
+import type { Change, PhaseInput } from "../../../common/api/scripts.js";
+import { validRows } from "./library.js";
 import { effective } from "../../../common/api/prepare.js";
 import { configure, resolveOAuth, fingerprint } from "./oauth-config.js";
 import { mask, oauthService } from "./oauth.js";
@@ -72,6 +75,35 @@ export function restRoutes(
       return result;
     });
   }
+  const workers = scriptWorkers();
+  app.addHook("onClose", () => {
+    workers.clear();
+  });
+  app.post<{ Params: Params; Body: PhaseInput }>(
+    path + "/scripts",
+    { bodyLimit: 16 * 1024 * 1024 },
+    async (req, reply) => {
+      const session = await binding(req);
+      if (!session || desktop(req))
+        throw new Problem("Wrong script client.", 403);
+      const w = await scoped(req, "read", (c) => Promise.resolve(c.w));
+      const abort = new AbortController();
+      reply.raw.once("close", () => {
+        if (!reply.raw.writableEnded) abort.abort();
+      });
+      return workers.phase(session, w, req.body, abort.signal);
+    },
+  );
+  app.post<{ Params: Params; Body: Change[] }>(
+    path + "/variables",
+    large,
+    async (req, reply) => {
+      await scoped(req, "write", async ({ db, w }) => {
+        await commitVariables(db, w, req.body);
+      });
+      return reply.code(204).send();
+    },
+  );
   const oauth = oauthService(app, pool, master);
   async function context(
     req: FastifyRequest<{
@@ -156,7 +188,7 @@ export function restRoutes(
   ): Promise<TlsSettings> {
     const { rows } = await db.query<TlsSettings>(
       `
-      SELECT verify_tls AS verify, COALESCE((SELECT json_object_agg(item_id,verify)
+      SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", COALESCE((SELECT json_object_agg(item_id,verify)
         FROM personal_tls WHERE workspace_id=$1 AND user_id=$2),'{}'::json) AS overrides
       FROM users WHERE id=$2`,
       [w, user],
@@ -278,79 +310,133 @@ export function restRoutes(
         reply.raw.once("close", () => {
           if (!reply.raw.writableEnded) abort.abort();
         });
-        const prepared = await scoped(req, "read", async ({ db, w, user }) => {
-          if (
-            !req.body ||
-            !Number.isInteger(req.body.timeout) ||
-            req.body.timeout < 1 ||
-            req.body.timeout > 300
-          )
-            throw new Problem("Set the timeout to 1–300 seconds.");
-          const { item, environment, verify } = req.body;
-          if (verify !== undefined && typeof verify !== "boolean")
-            throw new Problem("Invalid TLS setting.");
-          validate(item, true);
-          const tree = await entries(db, w);
-          if (
-            item.kind !== "request" ||
-            (item.id &&
-              !tree.some((e) => e.id === item.id && e.kind === "request"))
-          )
-            unavailable();
-          const env = tree.find(
-            (e) => e.kind === "environment" && e.id === environment,
-          );
-          const workspace = tree.find((e) => e.kind === "workspace");
-          if (
-            !workspace ||
-            (!env && environment !== null) ||
-            (item.parent &&
-              !tree.some(
-                (e) =>
-                  e.id === item.parent &&
-                  ["folder", "collection"].includes(e.kind),
-              ))
-          )
-            unavailable();
-          const personal = await readValues(db, master, w, user, environment);
-          try {
-            const parents = [workspace, ...lineage(tree, item.parent)];
-            return {
-              ...(effective([...parents, item]).auth?.config.mode ===
-              "OAuth 2.0"
-                ? {
-                    oauth: await resolveOAuth(
-                      db,
-                      w,
-                      item,
-                      environment,
-                      native,
-                      origin,
-                      tree,
-                    ),
-                  }
-                : {}),
-              ...tlsPolicy(await tls(db, w, user), parents, verify),
-              ...prepare(
-                item,
-                parents,
-                env?.settings.variables ?? [],
-                personal,
-              ),
-            };
-          } catch (err) {
-            if (err instanceof Problem) throw err;
-            throw new Problem(
-              err instanceof PreparationError
-                ? err.message
-                : "Could not prepare the request.",
+        const sensitive = new Set<string>();
+        const prepared = await scoped(
+          req,
+          "read",
+          async ({ db, w, user, rights }) => {
+            if (
+              !req.body ||
+              !Number.isInteger(req.body.timeout) ||
+              req.body.timeout < 1 ||
+              req.body.timeout > 300
+            )
+              throw new Problem("Set the timeout to 1–300 seconds.");
+            const { item, environment, verify, script } = req.body;
+            if (script) {
+              if (
+                !uuid.test(script.id) ||
+                !validRows(script.temporary) ||
+                !Array.isArray(script.shared) ||
+                script.shared.length > 18000 ||
+                typeof script.hooks !== "boolean" ||
+                typeof script.literal !== "boolean"
+              )
+                throw new Problem("Invalid script values.");
+              for (let i = 0; i < script.shared.length; i += 500)
+                if (!validRows(script.shared.slice(i, i + 500)))
+                  throw new Problem("Invalid shared variables.");
+              if (script.version !== rights.version)
+                throw new Problem(
+                  "Workspace changed during preparation. Review and send again.",
+                  409,
+                );
+            }
+            if (verify !== undefined && typeof verify !== "boolean")
+              throw new Problem("Invalid TLS setting.");
+            validate(item, true);
+            const tree = await entries(db, w);
+            if (
+              item.kind !== "request" ||
+              (item.id &&
+                !tree.some((e) => e.id === item.id && e.kind === "request"))
+            )
+              unavailable();
+            const env = tree.find(
+              (e) => e.kind === "environment" && e.id === environment,
             );
-          }
-        });
+            const workspace = tree.find((e) => e.kind === "workspace");
+            if (
+              !workspace ||
+              (!env && environment !== null) ||
+              (item.parent &&
+                !tree.some(
+                  (e) =>
+                    e.id === item.parent &&
+                    ["folder", "collection"].includes(e.kind),
+                ))
+            )
+              unavailable();
+            const personal = await readValues(db, master, w, user, environment);
+            try {
+              const parents = [workspace, ...lineage(tree, item.parent)];
+              return {
+                ...(effective([...parents, item]).auth?.config.mode ===
+                "OAuth 2.0"
+                  ? {
+                      oauth: await resolveOAuth(
+                        db,
+                        w,
+                        item,
+                        environment,
+                        native,
+                        origin,
+                        tree,
+                      ),
+                    }
+                  : {}),
+                ...tlsPolicy(await tls(db, w, user), parents, verify),
+                ...prepare(
+                  item,
+                  script?.hooks ? [] : parents,
+                  script?.shared ?? env?.settings.variables ?? [],
+                  script ? [...personal, ...script.temporary] : personal,
+                  script?.literal,
+                  script?.hooks
+                    ? (key, value) => {
+                        if (
+                          value &&
+                          personal.some(
+                            (f) => f.key === key && f.value === value,
+                          )
+                        )
+                          sensitive.add(value);
+                      }
+                    : undefined,
+                ),
+              };
+            } catch (err) {
+              if (err instanceof Problem) throw err;
+              throw new Problem(
+                err instanceof PreparationError
+                  ? err.message
+                  : "Could not prepare the request.",
+              );
+            }
+          },
+        );
+        if (req.body?.script?.hooks) {
+          const auth = req.body.item.settings.auth;
+          for (const [key, value] of prepared.headers)
+            if (
+              key.toLowerCase() === "authorization" ||
+              (auth.mode === "API key" &&
+                key.toLowerCase() === auth.key.toLowerCase())
+            )
+              sensitive.add(value);
+          for (const value of [...sensitive])
+            if (value) {
+              const encoded = encodeURIComponent(value.toWellFormed());
+              sensitive.add(encoded);
+              sensitive.add(encoded.replaceAll("%20", "+"));
+            }
+        }
         if (native) {
           if (prepared.oauth && req.headers["x-tgam-oauth"] !== "1")
             throw new Problem("Upgrade the desktop client for OAuth.");
-          return prepared;
+          return req.body?.script
+            ? { ...prepared, redact: [...sensitive] }
+            : prepared;
         }
         let values: string[] = [];
         if (prepared.oauth) {
@@ -364,17 +450,45 @@ export function restRoutes(
           if ("confirm" in auth) return auth;
           values = auth.values;
         }
-        return mask(
-          await execute(
+        const script = req.body?.script;
+        const capture = script?.hooks
+          ? workers.reserve(
+              (await binding(req)) ?? "",
+              req.params.workspace.toLowerCase(),
+              script.id,
+            )
+          : undefined;
+        const start = performance.now();
+        try {
+          const original = await execute(
             prepared,
             req.body?.timeout ?? 30,
             abort.signal,
             undefined,
             prepared.verify,
-          ),
-          values,
-        );
+          );
+          capture?.(original);
+          // mask replaces headers and strings on the presentation copy.
+          const response = mask({ ...original }, [...values, ...sensitive]);
+          if (!req.body?.script?.hooks) delete response.url;
+          return response;
+        } catch (e) {
+          if (
+            req.body?.script?.hooks &&
+            e instanceof Problem &&
+            e.status !== 400 &&
+            e.status !== 499
+          )
+            return {
+              transport: e.message,
+              elapsed: Math.round(performance.now() - start),
+            };
+          throw e;
+        }
       },
     );
-  return oauth.logout;
+  return (session: string) => {
+    workers.clear(session);
+    oauth.logout(session);
+  };
 }

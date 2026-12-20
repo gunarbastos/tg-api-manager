@@ -236,3 +236,32 @@ For a separate recovery test set `primary.recovery` to `draft`, terminate
 the app after the draft marker and relaunch with `restore` using the same
 profile and credential service. The restored marker checks the edited URL,
 remembered account and layout.
+
+## Scripting build
+
+Use an x86-64 Linux build host for this milestone, including Windows
+cross-compilation. `npm run scripts:bundle` verifies SHA-256 pins for
+QuickJS-NG 0.18.0 and WASI SDK 35.0 with `tools/build-engine.sh`. The first
+build needs Bash, curl, sha256sum, gzip, tar and access to GitHub releases
+and codeload. Source and SDK stay in the ignored worktree-local
+`.tgam-private/engine` cache. The script compiles the core and bridge as a
+Wasm reactor and Vite bundles `common/api/guest.ts` separately. The Rust
+host embeds both outputs under `dist/scripts`. Rebuild after guest edits.
+The standalone clients need no installed JavaScript runtime or engine files.
+
+`npm run scripts:build` also builds the locked Wasmi 2.0.6 server worker.
+Use `npm run build` for a direct API build including this worker. The
+TypeScript-only `build:api` remains sufficient for the desktop echo fixture.
+Run `npm run scripts:bundle` before standalone Cargo commands in a fresh
+worktree. The npm desktop build and dev wrappers do this automatically.
+See [engine notices](../common/engine/NOTICES.txt). The API image builds the
+worker in a Rust stage and copies the executable into the Node image.
+
+CI uses Ubuntu 24.04 x64, Node 26, stable Rust, rustfmt, Clippy and Tauri
+system libraries. `npm run check` exercises the compiled worker in addition
+to TypeScript, web, Compose and native checks. The separate stack job uses
+`.env.example` and temporary test schemas. No GUI or real OAuth provider
+is needed in CI. Run the browser and isolated WebView checks sequentially
+against a fresh multi-user task with its desktop echo running. Both use the
+same fixture user. The [Scripting Lab](scripting-qa.md) is seeded once with
+the REST and OAuth examples. An existing user's data is never reseeded.

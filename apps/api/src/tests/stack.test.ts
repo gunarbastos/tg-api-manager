@@ -7,13 +7,14 @@ import type {
 import { once } from "node:events";
 import { echoService } from "../fixture.js";
 import {
+  field,
   newItem,
   type Library,
   type Item,
   type Result,
 } from "../../../../common/api/rest.js";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -343,6 +344,7 @@ void test("appearance migration preserves original colors including supplementar
     );
     await migrate("005_desktop.sql");
     await migrate("006_oauth.sql");
+    await migrate("007_scripts.sql");
     assert.equal(
       (
         await client.query(
@@ -641,6 +643,77 @@ void test("encrypted personal overrides survive a restart, isolate users and res
     return echoed.headers.authorization;
   };
   assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  const scripted = structuredClone(item);
+  scripted.request.params.push(field("private", "{{token}}"));
+  scripted.settings.auth = {
+    mode: "Bearer token",
+    value: "{{token}}",
+    query: false,
+    key: "",
+  };
+  const execution = randomUUID();
+  scripted.settings.scripts = {
+    post: {
+      enabled: true,
+      inheritance: {},
+      code: `
+    const data=tgam.response.json();
+    tgam.assert(data.headers.authorization==="Bearer "+data.url.split("=")[1]);
+    tgam.assert(tgam.variables.get("token")===undefined);
+    tgam.session.set("extracted",data.headers.authorization);
+  `,
+    },
+  };
+  const begin = await post(
+    path + "/scripts",
+    {
+      id: execution,
+      seconds: 5,
+      start: {
+        id: execution,
+        parents: [],
+        item: scripted,
+        environment: null,
+        session: [],
+        oauth: [],
+        personal: ["token"],
+        verify: true,
+        timeout: 3,
+      },
+    },
+    alice,
+  );
+  assert.equal(begin.statusCode, 200);
+  const masked = await post(
+    path + "/execute",
+    {
+      ...draft,
+      item: scripted,
+      script: {
+        id: execution,
+        hooks: true,
+        shared: [],
+        temporary: [],
+        literal: false,
+        version: (await library()).version,
+      },
+    },
+    alice,
+  );
+  assert.equal(masked.statusCode, 200);
+  assert.ok(!masked.body.includes(personal.value));
+  assert.match(masked.json<Result>().url ?? "", /redacted/);
+  const finish = {
+    id: execution,
+    seconds: 5,
+    end: { error: null, response: masked.json<Result>() },
+  };
+  assert.equal((await post(path + "/scripts", finish, bob)).statusCode, 409);
+  const done = await post(path + "/scripts", finish, alice);
+  assert.deepEqual(done.json<{ session: unknown }>().session, [
+    ["extracted", "Bearer " + personal.value],
+  ]);
+  assert.equal((await post(path + "/scripts", finish, alice)).statusCode, 409);
   assert.equal(await send(bob, environment), "Bearer example-token");
   assert.equal(await send(alice, null), "Bearer demo-only");
   assert.equal((await post(path + "/execute", draft, charlie)).statusCode, 404);
@@ -750,7 +823,7 @@ void test("desktop preparation, private TLS policy, session rotation and browser
   assert.equal(result.body, item.request.body);
   assert.deepEqual(
     (await get(path + "?settings=1", bob)).json<{ tls: object }>().tls,
-    { verify: true, overrides: {} },
+    { verify: true, overrides: {}, scriptTimeout: 5 },
   );
   assert.equal(
     (await send(path + "/prepare", { ...draft, verify: false })).json<{
@@ -1096,4 +1169,222 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
     ).statusCode,
     400,
   );
+});
+
+void test("script workers stay bound to web session, workspace and phase deadline", async (t) => {
+  const { alice, bob, charlie, path, post } = await sharedFixture(t);
+  const item = newItem("request", null, "worker");
+  const start = (code: string) => {
+    const id = randomUUID();
+    item.settings.scripts = {
+      pre: { code, enabled: true, inheritance: {} },
+      post: { code: "console.log(tgam.run.x)", enabled: true, inheritance: {} },
+    };
+    return {
+      id,
+      seconds: 1,
+      start: {
+        id,
+        parents: [],
+        item,
+        session: [],
+        oauth: [],
+        environment: null,
+        personal: [],
+        verify: true,
+        timeout: 30,
+        location: "desktop",
+      },
+    };
+  };
+  const url = path + "/scripts";
+  assert.equal(
+    (await post("/settings", { verify: true, scriptTimeout: 61 }, alice))
+      .statusCode,
+    400,
+  );
+  assert.equal(
+    (await post("/settings", { verify: true, scriptTimeout: 2 }, alice))
+      .statusCode,
+    204,
+  );
+  const first = start(
+    'console.log(tgam.execution.location);tgam.run.x="first"',
+  );
+  assert.equal((await post(url, first, charlie)).statusCode, 404);
+  const pre = await post(url, first, alice);
+  assert.equal(pre.statusCode, 200, pre.body);
+  assert.match(pre.body, /"message":"server"/);
+  const end = {
+    id: first.id,
+    seconds: 1,
+    end: {
+      error: {
+        type: "timeout",
+        code: "TIMEOUT",
+        message: "Timed out",
+        elapsed: 1000,
+      },
+    },
+  };
+  assert.equal((await post(url, end, bob)).statusCode, 409);
+  assert.match((await post(url, end, alice)).body, /"message":"first"/);
+  assert.equal((await post(url, end, alice)).statusCode, 409);
+  const stuck = await post(url, start("while(true){}"), alice);
+  assert.match(stuck.body, /timed out/);
+  const next = start('console.log("alive")');
+  assert.match((await post(url, next, alice)).body, /alive/);
+  await post(url, { id: next.id }, alice);
+  assert.equal(
+    (await post(url, { ...end, id: next.id }, alice)).statusCode,
+    409,
+  );
+});
+
+void test("shared script writes merge independent keys and roll back conflicting sets", async (t) => {
+  const { alice, bob, charlie, library, save, path, post } =
+    await sharedFixture(t);
+  const a = await save(newItem("collection", null, "State"));
+  const b = await save(newItem("environment", null, "Scope"));
+  const write = (id: string, key: string, value: string) => ({
+    id,
+    key,
+    before: null,
+    after: field(key, value),
+  });
+  const url = path + "/variables";
+  const left = write(a.id, "a", "one"),
+    right = write(a.id, "a", "two");
+  assert.equal((await post(url, [left], charlie)).statusCode, 404);
+  const race = await Promise.all([
+    post(url, [left], alice),
+    post(url, [right], bob),
+  ]);
+  assert.deepEqual(race.map((r) => r.statusCode).sort(), [204, 409]);
+  const losing = race[0].statusCode === 204 ? right : left;
+  assert.equal(
+    (await post(url, [write(b.id, "rollback", "x"), losing], bob)).statusCode,
+    409,
+  );
+  assert.equal(
+    (await post(url, [write(a.id, "b", "three")], alice)).statusCode,
+    204,
+  );
+  const tree = await library(bob);
+  assert.deepEqual(
+    tree.entries.find((e) => e.id === b.id)?.settings.variables,
+    [],
+  );
+  assert.deepEqual(
+    tree.entries
+      .find((e) => e.id === a.id)
+      ?.settings.variables.map((f) => f.key),
+    ["a", "b"],
+  );
+});
+
+void test("target JWT survives masking collisions, shared extraction and later QUERY authentication", async (t) => {
+  const { alice, library, path, post } = await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const previous = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    server.close();
+    if (previous === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = previous;
+  });
+  const tree = await library();
+  const env = tree.entries.find((e) => e.kind === "environment");
+  assert.ok(env);
+  const item = newItem("request", null, "Login");
+  item.request.base = "http://" + authority + "/auth-check";
+  // A one-character credential deliberately collides with the ID and token.
+  item.settings.auth = {
+    mode: "API key",
+    key: "X-Demo",
+    value: "1",
+    query: false,
+  };
+  item.settings.scripts = {
+    post: {
+      enabled: true,
+      inheritance: {},
+      code: `
+    const data=tgam.response.json();
+    tgam.assert(data.id===123);
+    tgam.assert(tgam.response.headers.get("Authorization")==="Bearer "+data.token);
+    tgam.assert(tgam.response.headers.getAll("Set-Cookie").length===2);
+    tgam.environment.set("labJwt",data.token);
+    tgam.request.pass("token received");
+  `,
+    },
+  };
+  const id = randomUUID();
+  const begin = await post(
+    path + "/scripts",
+    {
+      id,
+      seconds: 5,
+      start: {
+        id,
+        item,
+        parents: [],
+        environment: env,
+        personal: [],
+        session: [],
+        oauth: [],
+        timeout: 3,
+        verify: true,
+      },
+    },
+    alice,
+  );
+  assert.equal(begin.statusCode, 200);
+  const draft = { item, environment: env.id, timeout: 3 };
+  const result = await post(
+    path + "/execute",
+    {
+      ...draft,
+      script: {
+        id,
+        hooks: true,
+        version: tree.version,
+        shared: [],
+        temporary: [],
+        literal: false,
+      },
+    },
+    alice,
+  );
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json<Result>().status, 401);
+  assert.match(result.json<Result>().body, /\*23/);
+  const finished = await post(
+    path + "/scripts",
+    { id, seconds: 5, end: { error: null } },
+    alice,
+  );
+  const output = finished.json<{
+    changes: object[];
+    verdict: { status: string };
+  }>();
+  assert.equal(output.verdict.status, "success");
+  assert.equal(
+    (await post(path + "/variables", output.changes, alice)).statusCode,
+    204,
+  );
+  item.request.method = "QUERY";
+  item.settings.auth = {
+    mode: "Bearer token",
+    value: "{{labJwt}}",
+    key: "",
+    query: false,
+  };
+  delete item.settings.scripts;
+  const authenticated = await post(path + "/execute", draft, alice);
+  assert.equal(authenticated.json<Result>().status, 200);
 });

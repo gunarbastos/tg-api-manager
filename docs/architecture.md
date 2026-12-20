@@ -219,13 +219,13 @@ A 401 or 403 is a target response. TGAM never retries on that basis.
 Run one API process per installation and one desktop process per profile.
 Multiple replicas would require shared attempt state and distributed locking.
 
-Only explicit reveal or copy returns access token text to React. Exact
+The OAuth grant store returns access token text to React only on explicit reveal or copy. Exact
 reflections of known credentials in response headers and body are masked
 before display and history. Transformed or unrelated secrets can still
 appear. Protect clipboard, logs, browser history, profiles and backups.
 A compromised installation can read server credentials and influence
 prepared requests. Local storage alone cannot make a hostile installation
-safe. Future scripts, exports and documentation should carry public references
+safe. Scripts, future exports and documentation should carry public references
 only. Automated runs need an explicit principal and renewal policy.
 
 The implementation follows [OAuth security BCP](https://www.rfc-editor.org/rfc/rfc9700),
@@ -244,3 +244,77 @@ The following are intentionally deferred until their features are designed:
 - Script isolation.
 - Import identity and merge semantics.
 - Production deployment and secret delivery.
+
+## Safe scripting
+
+React edits source as part of each item. The client coordinator in
+`apps/web/src/send.ts` snapshots the current request, execution options and
+environment, obtains fresh ancestor definitions, then runs both phases
+around the existing HTTP and OAuth paths. It uses a single AbortController
+for the Send. A changed environment affects subsequent Sends. A pending
+OAuth confirmation can be cancelled. Closing the request, losing access
+or locking the session aborts outstanding work. Losing connectivity can
+leave a remote outcome uncertain. TGAM never retries the target on its own.
+
+| Responsibility                               | Browser                                                     | Desktop                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Editing, orchestration, session map, report  | React and TypeScript                                        | Same code in the WebView                                                                                               |
+| JavaScript worker                            | Rust child of the API, bound to session, workspace and Send | Same executable with `--script-worker` in a child of Tauri, bound to window, account, installation, workspace and Send |
+| Final substitution and credential references | API                                                         | API preparation, private values handled in Rust                                                                        |
+| OAuth and HTTP                               | Backend grants and checked server transport                 | Separate encrypted grants and native libcurl                                                                           |
+| Post-response                                | API passes the original response directly to its worker     | Rust retains the original for the local worker. No automatic response upload                                           |
+| Shared variable changes                      | Transaction through the API                                 | Same transaction, only explicit shared changes                                                                         |
+
+The common guest is bundled separately from the UI. Wasmi interprets a
+fixed Wasm module containing QuickJS-NG. Only this guest compiles workspace
+source. No arbitrary Wasm, bytecode or host plugin is loaded. The host
+supplies a clock, empty environment and stubs which reject descriptor and
+poll operations. Process exit traps. Module loading, OS APIs, JS networking,
+Tauri commands and browser globals are absent. No host evaluation of source
+or response content is needed. The worker uses cleared environment and
+bounded line-oriented JSON through pipes. Treat output as data. Independently
+validate request, authorization, settings and variable writes on the host.
+
+A process survives only for one Send so JavaScript state can span HTTP.
+Each phase has a fresh computation budget and a wall deadline including
+worker startup and message processing. The wait for the target or consent
+does not consume the phase deadline. Memory is capped at 64 MiB for the
+module with 54 MiB for the JS heap. There are independent stack, transfer,
+diagnostic and concurrency limits. Cancellation and deadlines kill a
+nonresponsive worker. The backend expires abandoned workers after ten
+minutes. Desktop prunes expired workers on subsequent activity. A terminated
+worker can lose diagnostics. The OS trusts the native host. Only the embedded Wasm module runs in Wasmi.
+
+Trust is granted through workspace collaboration. A teammate's changed
+script can run on the next Send. Scripts can choose the destination, turn
+off target TLS, trigger authorization and copy response data to shared
+variables. Review inherited source, use disposable credentials and bypass
+scripts for a one-off comparison. Personal overrides resolve during final
+preparation. The guest receives personal key metadata. Each transport binds
+the original target response to the waiting worker before masking a separate
+copy for display and history. The post-response script receives every target
+header and the original text, including any reflected credentials. Script
+output and explicit writes can disclose those credentials. Masking display
+data cannot detect every transformation and can alter unrelated text.
+
+The script verdict is independent of HTTP status and test counts. A retry
+is an explicit post-response directive, limited to one extra transfer by
+the coordinator, worker supervisors and engine protocol. Pre-request runs
+once. The same interpreter retains local values and closures. The original
+template is prepared again using staged values. Target policy, TLS, OAuth
+confirmation and cancellation still apply. Each post-response invocation
+has its own deadline. Only the final staged changes are committed. The
+report keeps the first status and timing. History uses the final display
+response. No target operation is rolled back.
+
+No database rewrite is needed for old items. Optional script fields use the
+existing revisioned JSON settings. Existing encrypted history and recovery
+keep their original formats. They can include source with the draft and
+response data with history. Live workers, console reports and session maps
+are excluded. A session key is scoped to the workspace tab and environment.
+Host preparation receives only referenced temporary substitutions. The web
+worker also receives the tab's selected session map for script reads.
+Shared writes use a workspace lock and per-key comparison. Session updates
+are serialized locally after validation and any shared commit. No distributed
+transaction can undo HTTP or guarantee local acknowledgement after a lost
+connection.

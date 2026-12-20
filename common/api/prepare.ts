@@ -93,6 +93,8 @@ export function prepare(
   parents: Entry[],
   variables: Field[],
   personal: Field[],
+  literal = false,
+  used?: (key: string, value: string) => void,
 ): Prepared {
   const d = item.request;
   const values = new Map<string, string>();
@@ -115,6 +117,7 @@ export function prepare(
       const v = values.get(name.trim());
       if (v === undefined)
         throw new PreparationError("Missing variable: " + name);
+      used?.(name.trim(), v);
       const value = escape ? encodeURIComponent(v.toWellFormed()) : v;
       charge(Math.max(0, value.length - _.length));
       return value;
@@ -169,8 +172,49 @@ export function prepare(
     const data = new URLSearchParams();
     for (const f of d.form)
       if (f.enabled && f.key)
-        data.append(substitute(f.key), substitute(f.value));
+        data.append(
+          literal ? f.key : substitute(f.key),
+          literal ? f.value : substitute(f.value),
+        );
     body = data.toString();
-  } else if (d.mode !== "None") body = substitute(d.body);
+  } else if (d.mode !== "None") body = literal ? d.body : substitute(d.body);
   return { address, method: d.method, headers: pairs, body };
+}
+
+// Only values referenced by the active template belong in the preparation call.
+// In particular an unrelated desktop session variable must never leave the device.
+export function referencedTemporary(
+  item: Item,
+  parents: Entry[],
+  literal: boolean,
+  rows: Field[],
+) {
+  const keys = new Set<string>();
+  function scan(s: string) {
+    for (const match of s.matchAll(/\{\{([^{}]+)\}\}/g))
+      if (match[1]) keys.add(match[1].trim());
+  }
+  const d = item.request;
+  scan(d.base);
+  for (const row of d.params) if (row.enabled) scan(encoded(row));
+  const { headers, auth } = effective([...parents, item]);
+  for (const { row } of headers) {
+    scan(row.key);
+    scan(row.value);
+  }
+  const a = auth?.config;
+  if (a && ["Basic", "API key", "Bearer token"].includes(a.mode)) {
+    if (a.mode !== "Bearer token") scan(a.key);
+    scan(a.value);
+  }
+  if (!literal && d.mode !== "None") {
+    if (d.mode === "Form") {
+      for (const row of d.form)
+        if (row.enabled && row.key) {
+          scan(row.key);
+          scan(row.value);
+        }
+    } else scan(d.body);
+  }
+  return rows.filter((row) => keys.has(row.key));
 }

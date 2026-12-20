@@ -31,6 +31,9 @@ const child = spawn(
   process.env.CHROMIUM ?? "chromium",
   [
     "--headless",
+    "--disable-popup-blocking",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
     "--disable-gpu",
     "--window-size=1360,860",
     "--remote-debugging-pipe",
@@ -157,7 +160,7 @@ try {
       );
     if (result.value === "pass") {
       console.log(
-        "Browser QUERY, OAuth (when configured), headers, environment, cancellation and timeout verified on server",
+        "Browser scripts, QUERY, OAuth (when configured), headers, environment, cancellation and timeout verified on server",
       );
       await command("Network.clearBrowserCookies");
       resume = true;
@@ -169,9 +172,13 @@ try {
   }
 } finally {
   clearInterval(watch);
-  if (child.pid && child.exitCode === null) {
+  // A distribution wrapper may own the child PID while Chromium holds the pipe.
+  if (sessionId && child.exitCode === null && !child.signalCode)
+    await command("Browser.close", {}, null).catch(() => undefined);
+  if (child.pid && child.exitCode === null && !child.signalCode) {
+    const exited = once(child, "exit");
     child.kill();
-    await once(child, "exit");
+    await exited;
   }
   await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }

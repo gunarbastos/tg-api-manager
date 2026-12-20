@@ -13,13 +13,19 @@ prepared request directly from the user's machine. See the
 for target APIs. Try the [local OAuth Playground](docs/oauth-qa.md) without
 registering an external client.
 
+Write JavaScript before and after a Send with inherited scripts, scoped
+variables and named tests. Try the [Scripting Lab](docs/scripting-qa.md).
+The full reference is available in [English](docs/scripting-en-US.md)
+and [Português do Brasil](docs/scripting-pt-BR.md).
+
 ## Repository layout
 
 ```text
 apps/api/       Fastify backend
 apps/web/       React web client
 apps/desktop/   Tauri, native HTTP transport and encrypted local storage
-common/api/     API contracts shared by the clients and backend
+common/api/     Shared contracts, request preparation and guest library
+common/engine/  Isolated scripting host for the server and desktop
 docs/           Project documentation
 tools/          Development and task-isolation tooling
 ```
@@ -33,6 +39,8 @@ Requirements:
 - Docker with Docker Compose
 - Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 - OpenSSL CLI for self-signed loopback tests on Linux
+- For host builds and checks, an x86-64 Linux build host with Bash, curl,
+  sha256sum and tar for the [pinned scripting build](docs/development.md#scripting-build)
 
 Create the worktree-local configuration and start the stack:
 

@@ -11,6 +11,7 @@ export default tseslint.config(
       ".tgam-private/**",
       "node_modules/**",
       "target/**",
+      "common/engine/target/**",
     ],
   },
   {

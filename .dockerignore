@@ -7,6 +7,7 @@ apps/desktop/src-tauri/target
 dist
 node_modules
 target
+common/engine/target
 *.log
 
 .env.*

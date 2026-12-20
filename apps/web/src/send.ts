@@ -1,0 +1,341 @@
+import { referencedTemporary } from "../../../common/api/prepare";
+import type { Client, Tab } from "./client";
+import { desktop, RequestError } from "./platform";
+import {
+  type Result,
+  type Execution,
+  type Library,
+  type TlsSettings,
+  tlsPolicy,
+  lineage,
+  field,
+} from "../../../common/api/rest";
+import {
+  mergeSession,
+  scriptChain,
+  type Program,
+  type PhaseInput,
+  type Outcome,
+  type Report,
+  type TransferFailure,
+} from "../../../common/api/scripts";
+import type { Confirmation } from "../../../common/api/oauth";
+
+type Failure = { transport: string; elapsed: number };
+function failure(r: Failure): TransferFailure {
+  const message = r.transport;
+  const type = /timed out/i.test(message)
+    ? "timeout"
+    : /certificate|ssl/i.test(message) && !/check the server/i.test(message)
+      ? "tls"
+      : /ENOTFOUND|EAI_AGAIN|DNS|resolve/i.test(message)
+        ? "dns"
+        : /redirect/i.test(message)
+          ? "redirect"
+          : /exceeds/i.test(message)
+            ? "limit"
+            : /blocked|prohibited/i.test(message)
+              ? "policy"
+              : "connection";
+  return {
+    message,
+    type,
+    code: /ECONNREFUSED|refused/i.test(message)
+      ? "CONNECTION_REFUSED"
+      : type.toUpperCase(),
+    elapsed: r.elapsed,
+  };
+}
+
+export async function send(
+  c: Client,
+  t: Tab,
+  controller: AbortController,
+  skip: boolean,
+) {
+  const { signal } = controller,
+    id = crypto.randomUUID(),
+    started = Math.round(performance.now());
+  const item = t.item,
+    environment = c.environment,
+    initialTimeout = t.timeout,
+    initialVerify = t.verify,
+    displayedPolicy = c.tls;
+  const sessions = c.sessions;
+  const session = sessions.get(environment) ?? [];
+  const now = () => Math.round(performance.now());
+  const report: Report = { phase: "Preparing", events: [] };
+  // Fetch a single up-to-date snapshot, including personal key metadata, before running shared code.
+  const snapshot = await c.call<Library & { tls: TlsSettings }>(
+    "?settings=1",
+    undefined,
+    "GET",
+    signal,
+  );
+  signal.throwIfAborted();
+  const env =
+    snapshot.entries.find(
+      (e) => e.id === environment && e.kind === "environment",
+    ) ?? null;
+  const root = snapshot.entries.find((e) => e.kind === "workspace");
+  if (
+    !root ||
+    (!env && environment) ||
+    (item.parent && !snapshot.entries.some((e) => e.id === item.parent))
+  )
+    throw new RequestError(
+      409,
+      "Request context changed. Review and send again.",
+    );
+  const parents = [
+    { ...root, name: snapshot.workspaceName ?? root.name },
+    ...lineage(snapshot.entries, item.parent),
+  ];
+  const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
+  const program: Program = {
+    id,
+    item,
+    location: desktop ? "desktop" : "server",
+    parents,
+    environment: env,
+    timeout: initialTimeout,
+    verify,
+    session,
+    oauth: (snapshot.oauth ?? []).map(({ name, id }) => ({ name, id })),
+    personal: snapshot.personal
+      .filter((p) => !p.environment || p.environment === environment)
+      .map((p) => p.key),
+  };
+  const scripted =
+    !skip &&
+    (["pre", "post"] as const).some((k) =>
+      scriptChain([...parents, item], k).some((s) => s.active),
+    );
+  const seconds = snapshot.tls.scriptTimeout ?? 5;
+  function update() {
+    if (scripted) c.patch(t, { report: { ...report } });
+  }
+  let cleanup = false;
+  async function phase(input: PhaseInput) {
+    const key = input.start ? "pre" : "post";
+    report.phase = key === "pre" ? "Pre-request" : "Post-response";
+    update();
+    const time = now();
+    try {
+      const out = await c.call<Outcome>("/scripts", input, "POST", signal);
+      signal.throwIfAborted();
+      if (Array.isArray(out.events)) {
+        for (const event of out.events) {
+          if (
+            Object.is(event, null) ||
+            typeof event.message !== "string" ||
+            typeof event.source !== "string" ||
+            event.phase !== key ||
+            !["pass", "fail", "log", "warn", "done", "error"].includes(
+              event.kind,
+            ) ||
+            report.events.length >= 3000
+          )
+            throw new RequestError(400, "Invalid script report.");
+          report.events.push(event);
+        }
+      }
+      if (typeof out.failure === "string")
+        throw new RequestError(400, out.failure);
+      if (
+        !Array.isArray(out.events) ||
+        !Array.isArray(out.session) ||
+        out.session.length > 500 ||
+        out.session.some(
+          (row) =>
+            !Array.isArray(row) ||
+            !Object.is(row.length, 2) ||
+            typeof row[0] !== "string" ||
+            !row[0] ||
+            row[0].trim() !== row[0] ||
+            row[0].length > 256 ||
+            JSON.stringify(row[1]).length > 65536,
+        ) ||
+        !Array.isArray(out.changes) ||
+        out.changes.some(
+          (change) =>
+            Object.is(change, null) ||
+            !(
+              parents.some((p) => p.id === change.id) ||
+              (env && env.id === change.id)
+            ),
+        )
+      )
+        throw new RequestError(400, "Invalid script output.");
+      return out;
+    } finally {
+      report[key] = (report[key] ?? 0) + now() - time;
+      update();
+    }
+  }
+  const request: Execution = {
+    item,
+    environment,
+    timeout: initialTimeout,
+    verify,
+  };
+  try {
+    if (scripted) {
+      cleanup = true;
+      const pre = await phase({ id, seconds, start: program });
+      if (typeof pre.verify !== "boolean" || !Number.isInteger(pre.timeout))
+        throw new RequestError(400, "Invalid script settings.");
+      request.verify = pre.verify;
+      request.timeout = pre.timeout;
+      report.verify = pre.verify;
+      request.item = {
+        ...item,
+        request: pre.request,
+        settings: { ...item.settings, auth: pre.auth, headers: pre.headers },
+      };
+      request.script = {
+        id,
+        hooks: true,
+        version: snapshot.version,
+        shared: pre.shared,
+        temporary: pre.temporary,
+        literal: pre.literal,
+      };
+    } else if (session.length) {
+      request.script = {
+        id,
+        hooks: false,
+        version: snapshot.version,
+        shared: [...parents, ...(env ? [env] : [])].flatMap(
+          (e) => e.settings.variables,
+        ),
+        temporary: session.map(([k, v]) =>
+          field(k, typeof v === "string" ? v : JSON.stringify(v)),
+        ),
+        literal: false,
+      };
+    }
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      signal.throwIfAborted();
+      if (request.script) {
+        const overlay = request.script;
+        overlay.temporary = referencedTemporary(
+          request.item,
+          overlay.hooks ? [] : parents,
+          overlay.literal,
+          overlay.temporary,
+        );
+        if (!overlay.hooks && !overlay.temporary.length) delete request.script;
+      }
+      report.phase = attempt === 1 ? "Sending" : "Retrying";
+      update();
+      const execute = (confirmed?: string) =>
+        c.call<Result | Confirmation | Failure>(
+          "/execute",
+          { ...request, confirmed },
+          "POST",
+          signal,
+        );
+      let result = await execute();
+      if ("confirm" in result) {
+        const message = result.confirm;
+        const accepted = await new Promise<boolean>((finish) => {
+          if (signal.aborted || c.environment !== environment) {
+            finish(false);
+            return;
+          }
+          signal.addEventListener(
+            "abort",
+            () => {
+              finish(false);
+            },
+            { once: true },
+          );
+          c.patch(t, { confirm: { message, finish } });
+        });
+        c.patch(t, { confirm: undefined });
+        if (!accepted) {
+          controller.abort();
+          throw new RequestError(400, "Request cancelled.");
+        }
+        result = await execute(result.stamp);
+        if ("confirm" in result)
+          throw new RequestError(
+            409,
+            "Destination or token changed. Review and send again.",
+          );
+      }
+      signal.throwIfAborted();
+      report.http = (report.http ?? 0) + result.elapsed;
+      const error = "transport" in result ? failure(result) : null;
+      const response = "transport" in result ? null : result;
+      if (response && !scripted) delete response.url;
+      c.patch(t, { result: response, failure: error?.message ?? "" });
+      if (scripted) {
+        // Only the execution host has the original response. Never feed the
+        // presentation copy back to a script or upload a desktop response.
+        const out = await phase({ id, seconds, end: { error } });
+        if (
+          !out.verdict ||
+          !["success", "failure"].includes(out.verdict.status) ||
+          typeof out.verdict.reason !== "string" ||
+          out.verdict.reason.length > 4000 ||
+          typeof out.retry !== "boolean"
+        ) {
+          throw new RequestError(400, "Invalid request outcome.");
+        }
+        if (out.retry) {
+          if (
+            attempt !== 1 ||
+            !request.script?.hooks ||
+            !Array.isArray(out.shared) ||
+            !Array.isArray(out.temporary)
+          )
+            throw new RequestError(400, "Invalid script retry.");
+          const status = response
+            ? "HTTP " + String(response.status)
+            : (error?.message ?? "Transport error");
+          report.firstAttempt = {
+            status,
+            elapsed: result.elapsed,
+            reason: out.verdict.reason,
+          };
+          report.events.push({
+            phase: "post",
+            source: "TGAM",
+            kind: "log",
+            message: status + " · Retrying once at script request",
+          });
+          request.script.shared = out.shared;
+          request.script.temporary = out.temporary;
+          continue;
+        }
+        report.verdict = out.verdict;
+        cleanup = false;
+        report.phase = "Applying variables";
+        update();
+        await c.commit(async () => {
+          signal.throwIfAborted();
+          if (sessions !== c.sessions)
+            throw new RequestError(409, "Session ended.");
+          const current = sessions.get(environment) ?? [];
+          const next = mergeSession(session, out.session, current);
+          if (out.changes.length)
+            await c.call("/variables", out.changes, "POST", signal);
+          signal.throwIfAborted();
+          sessions.set(environment, next);
+        });
+        if (out.changes.length)
+          void c.refresh().catch(() => {
+            c.report("Variables saved. Refresh to reload them.");
+          });
+      }
+      break;
+    }
+  } finally {
+    if (cleanup) void c.call("/scripts", { id }).catch(() => undefined);
+    report.total = now() - started;
+    report.phase = signal.aborted ? "Cancelled" : "Finished";
+    update();
+  }
+}

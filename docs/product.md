@@ -37,6 +37,25 @@ Shared settings apply at send time. Use personal overrides for credentials
 and check the destination and inherited settings before sending. The
 [browser walkthrough](rest-qa.md) includes examples and expected results.
 
+## Safe scripting
+
+Choose **Scripts** in **Workspace variables**, a collection, a folder or a
+request. Inspect the inherited sources before sending. Each phase runs from
+the workspace down to the request. Shared code runs as part of an intentional
+Send, including subsequent edits by collaborators. Use **Send without scripts**
+to bypass it once. The workspace is a trust boundary. Use personal credential
+references and review destinations before sending with real access.
+
+The pre-request phase can modify the outgoing request for one Send. The
+post-response phase can inspect a response or transport error, record named
+tests and extract values. Scripts receive the full target response even
+when the displayed copy masks credentials. They can classify a request as
+successful or failed independently of its HTTP status and explicitly retry
+the same request once with updated variables. Session values stay in the workspace tab for the
+selected environment. Changes to shared variables are visible to collaborators.
+Read the library in [English](scripting-en-US.md) or
+[Português do Brasil](scripting-pt-BR.md) and try the [local examples](scripting-qa.md).
+
 ## OAuth for target APIs
 
 Open **Authorization** on a collection, folder or request and choose
@@ -86,8 +105,6 @@ normal exit is opt-in. See [desktop behavior and checks](desktop-qa.md).
 
 - Workspaces grouping collections, environments, documentation, and automation.
 - REST and SOAP request execution.
-- Pre-request and post-request scripts that can read and update environment
-  variables.
 - Automation plans supporting chained and conditional execution and, later,
   isolated stress execution.
 - Internal and external documentation.

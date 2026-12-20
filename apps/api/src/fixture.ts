@@ -150,7 +150,86 @@ export async function examples(db: PoolClient, w: string, user: string) {
         base: "{{provider}}/protected/" + suffix,
         method: suffix === "401" ? "POST" : "QUERY",
       };
+      if (suffix === "products")
+        request.settings.scripts = {
+          pre: exampleScript(
+            'tgam.run.sent = Date.now();\ntgam.request.headers.set("X-Script-Host", tgam.execution.location);',
+          ),
+          post: exampleScript(
+            'tgam.test("One OAuth QUERY", () => {\n  tgam.expect(tgam.response.json().method).toBe("QUERY");\n  tgam.expect(tgam.run.sent).toBeDefined();\n});',
+          ),
+        };
       await save(db, w, user, request);
     }
+  }
+
+  function exampleScript(code: string) {
+    return { code, enabled: true, inheritance: {} };
+  }
+  const scripts = newItem("collection", null, "Scripting Lab");
+  scripts.settings.variables = [field("lab", base)];
+  scripts.settings.headers = [field("Content-Type", "application/json")];
+  scripts.settings.scripts = {
+    pre: exampleScript(`tgam.run.trace = "lab-" + Date.now();
+tgam.request.headers.set("X-Trace", tgam.run.trace);
+console.log("Running on", tgam.execution.location);`),
+  };
+  const lab = await save(db, w, user, scripts);
+  for (const [name, path, method, pre, post] of [
+    [
+      "1 · Create a product",
+      "products",
+      "POST",
+      'tgam.request.body.setJson({ name: "Book", trace: tgam.run.trace });',
+      `const data = tgam.response.json();
+tgam.test("Generated request value", () => {
+  tgam.expect(JSON.parse(data.body).trace).toBe(tgam.run.trace);
+});
+tgam.session.set("productId", data.id);
+console.log("Saved product", data.id);`,
+    ],
+    [
+      "2 · Find that product",
+      "products/{{productId}}",
+      "QUERY",
+      'tgam.request.body.setJson({ id: tgam.session.get("productId") });',
+      `const data = tgam.response.json();
+tgam.test("Reused product ID", () => {
+  tgam.expect(data.url).toBe("/products/" + tgam.session.get("productId"));
+  tgam.expect(data.method).toBe("QUERY");
+});`,
+    ],
+    [
+      "3 · Expected rejection",
+      "error",
+      "POST",
+      `tgam.request.body.setRaw('{"unfinished":');`,
+      `tgam.test("Expected validation failure", () => tgam.expect(tgam.response.status).toBe(422));
+tgam.test("Deliberate failure", () => tgam.expect(tgam.response.ok).toBe(true));`,
+    ],
+    [
+      "4 · Timeout",
+      "slow",
+      "GET",
+      "tgam.request.timeout = 1;",
+      'tgam.test("Deadline", () => tgam.expect(tgam.error.type).toBe("timeout"));',
+    ],
+    [
+      "5 · Shared variable",
+      "echo",
+      "GET",
+      'if (!tgam.environment) throw new Error("Select Development first");',
+      'tgam.environment.set("lastTrace", tgam.run.trace);',
+    ],
+    ["6 · Cancel a loop", "echo", "GET", "while (true) {}", ""],
+  ] as const) {
+    const req = newItem("request", lab.id, name);
+    req.request.method = method;
+    req.request.base = "{{lab}}/" + path;
+    req.settings.scripts = {
+      pre: exampleScript(pre),
+      post: exampleScript(post),
+    };
+    await save(db, w, user, req);
   }
 }

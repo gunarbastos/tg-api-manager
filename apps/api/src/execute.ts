@@ -129,6 +129,8 @@ function sendOnce(
           rows.push([res.rawHeaders[i] ?? "", res.rawHeaders[i + 1] ?? ""]);
         resolve({
           status: res.statusCode ?? 0,
+          statusText: res.statusMessage ?? "",
+          url: url.href,
           body: Buffer.concat(chunks).toString("utf8"),
           headers: rows,
           elapsed: 0,

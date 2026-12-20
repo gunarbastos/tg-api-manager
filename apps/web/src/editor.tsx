@@ -1,3 +1,4 @@
+import { Scripts, ReportView, SendControls } from "./scripts";
 import { OAuthPanel, Familiar } from "./oauth";
 import { Modal } from "./controls";
 import { desktop } from "./platform";
@@ -159,6 +160,7 @@ export function Editor({
     : container
       ? ["Headers", "Authorization", "Variables", "Settings"]
       : ["Variables"];
+  if (item.kind !== "environment") tabs.push("Scripts");
   return (
     <div className="editor">
       {t.confirm && (
@@ -293,14 +295,7 @@ export function Editor({
             {t.running ? (
               <button onClick={() => t.running?.abort()}>Cancel</button>
             ) : (
-              <button
-                className="primary"
-                onClick={() => {
-                  void c.send(t);
-                }}
-              >
-                Send
-              </button>
+              <SendControls c={c} t={t} />
             )}
             <button
               disabled={!t.modified}
@@ -317,7 +312,7 @@ export function Editor({
         kind="footer"
         preferences={preferences}
         className="surface"
-        stacked={!!t.result && mode === "stack"}
+        stacked={!!(t.result || t.report) && mode === "stack"}
       >
         <Split className="panels" kind={mode} preferences={preferences}>
           <section className="configuration">
@@ -335,6 +330,9 @@ export function Editor({
                   </button>
                 ))}
               </div>
+              {t.pane === "Scripts" && (
+                <Scripts key={t.key} t={t} c={c} parents={parents} />
+              )}
               {t.pane === "Params" && (
                 <>
                   <h3>Query parameters</h3>
@@ -415,9 +413,14 @@ export function Editor({
               )}
             </fieldset>
           </section>
-          {request && t.result && (
-            <ResponseView key={t.key} result={t.result} />
-          )}
+          {request &&
+            (t.result ? (
+              <ResponseView key={t.key} result={t.result} report={t.report} />
+            ) : t.report ? (
+              <section className="response">
+                <ReportView report={t.report} />
+              </section>
+            ) : null)}
         </Split>
         {request && (
           <div className="execution">
@@ -438,7 +441,12 @@ export function Editor({
             </label>
             {tls}
             <span role="alert">{t.failure}</span>
-            {t.running && <small>Sending…</small>}
+            {t.running && <small>{t.report?.phase ?? "Sending"}…</small>}
+            {t.report?.verify === false && (
+              <small className="tls-off">
+                ⚠ Sent with TLS verification off
+              </small>
+            )}
           </div>
         )}
       </Split>

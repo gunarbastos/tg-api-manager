@@ -37,6 +37,30 @@ export function echoService(
         res.end();
         return;
       }
+      if (path === "/auth-check") {
+        const denied = req.url?.endsWith("?denied") === true;
+        const token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxMjMifQ.";
+        const ok = !denied && req.headers.authorization === "Bearer " + token;
+        res.writeHead(ok ? 200 : 401, {
+          "Content-Type": "application/json",
+          "Set-Cookie": ["lab=alpha", "lab=beta"],
+          Authorization: "Bearer " + token,
+        });
+        res.end(
+          JSON.stringify({
+            executionHost,
+            method: req.method,
+            id: 123,
+            message: denied
+              ? "access denied"
+              : ok
+                ? "accepted"
+                : "token expired",
+            ...(denied ? {} : { token }),
+          }),
+        );
+        return;
+      }
       const respond = () => {
         res.writeHead(path === "/error" ? 422 : 200, {
           "Content-Type": "application/json",
@@ -44,6 +68,9 @@ export function echoService(
         });
         res.end(
           JSON.stringify({
+            ...(path === "/products" && req.method === "POST"
+              ? { id: 42 }
+              : {}),
             executionHost,
             method: req.method,
             url: req.url,

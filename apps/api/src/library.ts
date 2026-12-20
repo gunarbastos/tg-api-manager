@@ -120,6 +120,32 @@ export function validate(
     throw new Problem(
       "Variables belong to a workspace, collection, folder or environment.",
     );
+  if (s.scripts !== undefined) {
+    if (
+      Object.is(s.scripts, null) ||
+      typeof s.scripts !== "object" ||
+      Array.isArray(s.scripts) ||
+      item.kind === "environment"
+    )
+      throw new Problem("Invalid script location.");
+    for (const [phase, hook] of Object.entries(s.scripts)) {
+      if (
+        !["pre", "post"].includes(phase) ||
+        Object.is(hook, null) ||
+        !isText(hook.code, 131072) ||
+        typeof hook.enabled !== "boolean" ||
+        Object.is(hook.inheritance, null) ||
+        typeof hook.inheritance !== "object" ||
+        Array.isArray(hook.inheritance) ||
+        Object.entries(hook.inheritance).some(
+          ([id, v]) => !uuid.test(id) || typeof v !== "boolean",
+        )
+      )
+        throw new Problem(
+          "Invalid script. Limit each phase to 131072 characters.",
+        );
+    }
+  }
   if (
     a.mode === "OAuth 2.0" &&
     (a.value ||
@@ -203,6 +229,13 @@ export async function library(
   ).rows;
   return {
     entries: await entries(db, w),
+    workspaceName:
+      (
+        await db.query<{ name: string }>(
+          "SELECT name FROM workspaces WHERE id=$1",
+          [w],
+        )
+      ).rows[0]?.name ?? "Workspace",
     personal: personal.rows,
     version,
     oauth: oauth.map((row) => row.data),

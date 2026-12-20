@@ -279,13 +279,15 @@ export function Servers({
 
 export function Settings({ close }: { close: () => void }) {
   const [p, update] = useState({ ...preferences });
+  const [seconds, setSeconds] = useState(5);
   const [verify, setVerify] = useState<boolean>();
   const [choice, select] = useState("");
   const [error, report] = useState("");
   useEffect(() => {
-    void api<{ verify: boolean }>("/settings")
+    void api<{ verify: boolean; scriptTimeout?: number }>("/settings")
       .then((v) => {
         setVerify(v.verify);
+        setSeconds(v.scriptTimeout ?? 5);
       })
       .catch((e: unknown) => {
         report(errorMessage(e));
@@ -298,7 +300,7 @@ export function Settings({ close }: { close: () => void }) {
   async function save() {
     try {
       if (verify === undefined) return;
-      await api("/settings", { verify });
+      await api("/settings", { verify, scriptTimeout: seconds });
       if (desktop) {
         await profiles("choice", { choice });
         if (platform.access) await local("settings", p);
@@ -333,6 +335,19 @@ export function Settings({ close }: { close: () => void }) {
         }}
       >
         <h2>Settings</h2>
+        <label>
+          Script timeout per phase (s)
+          <input
+            type="number"
+            min="1"
+            max="60"
+            required
+            value={seconds || ""}
+            onChange={(e) => {
+              setSeconds(Number(e.target.value));
+            }}
+          />
+        </label>
         <label className="check">
           <input
             type="checkbox"

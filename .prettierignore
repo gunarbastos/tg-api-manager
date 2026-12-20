@@ -2,6 +2,7 @@
 node_modules
 dist
 target
+common/engine/target
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen
 package-lock.json

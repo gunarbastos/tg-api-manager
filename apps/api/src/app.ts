@@ -192,7 +192,7 @@ export function buildApp(
   app.post("/auth/logout", async (request, reply) => {
     const binding = await session.binding(request);
     const header = await session.destroy(request);
-    if (binding) cancelOAuth(binding);
+    if (binding) endRestSession(binding);
     return reply.header(header.name, header.value).code(204).send();
   });
 
@@ -206,24 +206,30 @@ export function buildApp(
     const user = await authenticated(request, reply);
     if (user)
       return (
-        await pool.query<{ verify: boolean }>(
-          "SELECT verify_tls AS verify FROM users WHERE id=$1",
+        await pool.query<{ verify: boolean; scriptTimeout: number }>(
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout" FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
     return undefined;
   });
-  app.post<{ Body: { verify: boolean } | null }>(
+  app.post<{ Body: { verify: boolean; scriptTimeout?: number } | null }>(
     "/settings",
     async (request, reply) => {
       const user = await authenticated(request, reply);
       if (!user) return;
       if (typeof request.body?.verify !== "boolean")
         throw new Problem("Invalid TLS setting.");
-      await pool.query("UPDATE users SET verify_tls=$1 WHERE id=$2", [
-        request.body.verify,
-        user.id,
-      ]);
+      const seconds = request.body.scriptTimeout;
+      if (
+        seconds !== undefined &&
+        (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
+      )
+        throw new Problem("Script timeout must be 1–60 seconds.");
+      await pool.query(
+        "UPDATE users SET verify_tls=$1,script_timeout=COALESCE($3,script_timeout) WHERE id=$2",
+        [request.body.verify, user.id, seconds ?? null],
+      );
       return reply.code(204).send();
     },
   );
@@ -319,7 +325,7 @@ export function buildApp(
       }
     },
   );
-  const cancelOAuth = restRoutes(
+  const endRestSession = restRoutes(
     app,
     pool,
     (r) => session.current(r),

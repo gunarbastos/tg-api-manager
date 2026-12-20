@@ -210,6 +210,7 @@ export class Session {
         });
       for (const c of this.clients) {
         c.show(null);
+        c.sessions = new Map();
         for (const t of c.tabs) {
           t.running?.abort();
           c.cancelAuthorization(t);

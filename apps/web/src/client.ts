@@ -11,7 +11,6 @@ import type { TlsSettings } from "../../../common/api/rest";
 import {
   newItem,
   lineage,
-  tlsPolicy,
   type Item,
   type Library,
   type Kind,
@@ -20,8 +19,11 @@ import {
   type Move,
 } from "../../../common/api/rest";
 import { RequestError, errorMessage } from "./api";
-import type { OAuthStatus, Confirmation } from "../../../common/api/oauth";
+import type { Rows, Report } from "../../../common/api/scripts";
+import { send } from "./send";
+import type { OAuthStatus } from "../../../common/api/oauth";
 export interface Tab {
+  report?: Report | undefined;
   oauth?: { controller: AbortController; status?: OAuthStatus } | undefined;
   oauthMessage?: string | undefined;
   oauthVersion?: number;
@@ -244,7 +246,15 @@ export class Client {
       this.user,
     );
   }
+  sessions = new Map<string | null, Rows>();
+  private committing = Promise.resolve();
+  commit(fn: () => Promise<void> | void) {
+    const next = this.committing.then(fn);
+    this.committing = next.catch(() => undefined);
+    return next;
+  }
   reset = () => {
+    this.sessions = new Map();
     this.generation++;
     for (const t of this.tabs) {
       t.running?.abort();
@@ -637,64 +647,24 @@ export class Client {
   private locked() {
     return platform.locked;
   }
-  async send(t: Tab) {
+  async send(t: Tab, skip = false) {
     if (t.running) return;
     if (this.locked() || t.historical) return;
     const item = t.item,
       environment = this.environment,
       time = Date.now();
     const running = new AbortController();
-    this.patch(t, { running, failure: "", result: null });
+    this.patch(t, { running, failure: "", result: null, report: undefined });
     try {
-      // Pin the displayed policy for this send, even if another device updates it mid-flight.
-      const parents =
-        item.parent && this.library.entries.some((e) => e.id === item.parent)
-          ? lineage(this.library.entries, item.parent)
-          : [];
-      const { verify } = tlsPolicy(this.tls, parents, t.verify);
-      const execute = (confirmed?: string) =>
-        this.call<Result | Confirmation>(
-          "/execute",
-          { item, environment, timeout: t.timeout, verify, confirmed },
-          "POST",
-          running.signal,
-        );
-      let result = await execute();
-      if ("confirm" in result) {
-        const message = result.confirm;
-        const accepted = await new Promise<boolean>((finish) => {
-          if (running.signal.aborted || this.environment !== environment) {
-            finish(false);
-            return;
-          }
-          running.signal.addEventListener(
-            "abort",
-            () => {
-              finish(false);
-            },
-            { once: true },
-          );
-          this.patch(t, { confirm: { message, finish } });
-        });
-        this.patch(t, { confirm: undefined });
-        if (!accepted) {
-          running.abort();
-          return;
-        }
-        result = await execute(result.stamp);
-        if ("confirm" in result)
-          throw new RequestError(
-            409,
-            "Destination or token changed. Review and send again.",
-          );
-      }
-      if (!running.signal.aborted) this.patch(t, { result });
-      else this.patch(t, { failure: "Request cancelled." });
+      await send(this, t, running, skip);
     } catch (err) {
+      const message = running.signal.aborted
+        ? "Request cancelled."
+        : err instanceof Error
+          ? err.message
+          : errorMessage(err);
       this.patch(t, {
-        failure: running.signal.aborted
-          ? "Request cancelled."
-          : errorMessage(err),
+        failure: [t.failure, message].filter(Boolean).join(" · "),
       });
     } finally {
       this.patch(t, { running: null, oauthVersion: (t.oauthVersion ?? 0) + 1 });
@@ -716,7 +686,13 @@ export class Client {
         try {
           await local(
             "append",
-            { item, environment, time, result, failure: t.failure },
+            {
+              item,
+              environment,
+              time,
+              result,
+              failure: t.report ? "" : t.failure,
+            },
             this.workspace,
           );
           this.historyVersion++;

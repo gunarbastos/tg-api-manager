@@ -137,9 +137,9 @@ from proxy logs.
   24 hours since its last rotation receives a replacement token or cookie.
   The old digest is valid for one minute to accommodate in-flight requests.
   Logout invalidates both immediately. Expiry never slides.
-- `GET /settings` returns `{ verify }`. `POST /settings` accepts the same
-  boolean and returns 204. The default is true. Add `settings=1` to a
-  library read to include `tls: { verify, overrides }` even at an unchanged
+- `GET /settings` returns `{ verify, scriptTimeout }`. `POST /settings` accepts
+  `verify` and optional `scriptTimeout` and returns 204. TLS defaults to true. Add `settings=1` to a
+  library read to include `tls: { verify, overrides, scriptTimeout }` even at an unchanged
   workspace revision. `POST /workspaces/:workspace/rest/tls/:id` accepts
   `{ verify: boolean | null }` for a folder or collection. Null clears a
   personal override. Neither operation changes the shared definition.
@@ -180,3 +180,51 @@ collections and folders only.
   After user confirmation, resubmit with `confirmed` set to this stamp.
   The execution service checks the policy again. An actual target response,
   including 401, ends the send.
+
+## Safe scripting
+
+`GET /settings` and `?settings=1` on the REST library include the personal
+`scriptTimeout` alongside the TLS settings. `POST /settings` accepts it as an
+optional integer from 1 to 60 seconds. Migration 007 defaults existing users
+to 5 seconds. The library also returns `workspaceName`.
+
+The shared types are in `common/api/rest.ts` and `common/api/scripts.ts`.
+Revisioned item settings can include `scripts.pre` and `scripts.post`. Each
+is a `{ code, enabled, inheritance }` object. Source is limited to 131,072
+characters. Inheritance maps ancestor UUIDs to boolean overrides. Absent
+phases are empty. Environments supply variables only.
+
+Under `/workspaces/:workspace/rest`, membership and normal session and origin
+checks apply. A Send uses the following operations.
+
+1. Read the current library with settings. Resolve active scripts using saved
+   ancestors and the request draft.
+2. `POST /scripts` accepts `{ id, seconds, start }` for the browser. The
+   program carries the draft, parent entries, selected environment, personal
+   keys, named OAuth choices, session rows and initial execution settings.
+   The server sets the execution location and owns the worker. Desktop
+   intercepts this operation in Rust. The backend rejects desktop calls to it.
+3. `POST /execute` or desktop `POST /prepare` accepts an optional `script`
+   overlay. It contains the worker `id`, `hooks`, `version`, `shared`, `temporary` and `literal`.
+   With hooks, the request includes the effective headers and authentication.
+   With session substitution alone, parent inheritance still applies.
+   A changed workspace version returns 409. A confirmation repeats preparation
+   with the same pre-request output. The native preparation response can
+   contain private redaction values and must stay in Rust.
+4. A scripted result adds `url` and `statusText`. A target transport failure
+   may instead return `{ transport, elapsed }` for post-response handling.
+   The host keeps the original response on that Send before masking the UI
+   copy. `POST /scripts` with `{ id, seconds, end: { error } }` requests the
+   post-response phase. Use null for error on HTTP responses. The host supplies
+   the original response. A client-supplied response is ignored. Either phase
+   returns events and a failure or staged output. Post-response adds a
+   `verdict` with `status` (success or failure) and `reason`. Only an explicit
+   `retry: true` keeps the worker for one further transfer and post-response
+   phase. Reuse the worker ID with updated staged substitutions.
+   `{ id }` alone releases an abandoned worker. Phase messages allow 16 MiB.
+5. `POST /variables` accepts up to 2,000 `{ id, key, before, after }` changes
+   within 2 MiB. Each value is a complete field or null for absence. A
+   workspace transaction checks the current fields and validates all affected
+   owners. Identical writes are idempotent. A conflict rejects the batch
+   with 409. Success returns 204 and advances the library version.
+   Session-only changes stay outside this API.

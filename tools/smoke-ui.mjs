@@ -128,6 +128,196 @@ export async function smoke({
     data.headers.origin
   )
     throw Error("Wrong wire result");
+  if (!recovery) {
+    const openLab = async (name) => {
+      await click('.tree-link[title="' + name + '"]');
+      await wait(() => el(".crumb .rename")?.textContent.includes(name), name);
+    };
+    const runLab = async (name) => {
+      await openLab(name);
+      button("Send").click();
+      await wait(() => button("Send") && el(".response"), name + " completed");
+      if (el(".execution [role=alert]")?.textContent)
+        throw Error(
+          "Lab failure: " + el(".execution [role=alert]").textContent,
+        );
+      const result = JSON.parse(el(".response pre").textContent);
+      if (result.executionHost !== expected) throw Error("Wrong lab transport");
+      return result;
+    };
+    const created = await runLab("1 · Create a product");
+    if (created.id !== 42 || !created.headers["x-trace"]?.startsWith("lab-"))
+      throw Error("Create failed");
+    await click(".response .tabs button:nth-child(4)");
+    await wait(
+      () =>
+        el(".script-report")?.textContent.includes("Running on " + expected) &&
+        el(".script-event.pass"),
+      "pre and post reports",
+    );
+    button("Scripts").click();
+    await wait(
+      () =>
+        el('[aria-label="Pre-request script"]')?.value.includes("setJson") &&
+        el(".script-parent"),
+      "inherited collection script",
+    );
+    if (el(".script-parent details").getBoundingClientRect().width < 100)
+      throw Error("Inherited script control is squeezed");
+    button("Post-response").click();
+    await wait(
+      () =>
+        el('[aria-label="Post-response script"]')?.value.includes("productId"),
+      "post script source",
+    );
+    button("Session variables").click();
+    await wait(
+      () => el('[aria-label="Session JSON"]')?.value.includes("42"),
+      "session inspector",
+    );
+    await click("dialog footer button:nth-child(2)");
+    const found = await runLab("2 · Find that product");
+    if (
+      found.url !== "/products/42" ||
+      found.method !== "QUERY" ||
+      found.body !== '{"id":42}'
+    )
+      throw Error("Session ID mismatch");
+    await runLab("3 · Expected rejection");
+    await click(".response .tabs button:nth-child(4)");
+    await wait(
+      () => el(".script-event.pass") && el(".script-event.fail"),
+      "expected 422 and independent failure",
+    );
+    button("Scripts").click();
+    (await wait(() => button("Post-response"), "post editor")).click();
+    const script = await wait(
+      () => el('[aria-label="Post-response script"]'),
+      "edit test",
+    );
+    const source = script.value;
+    function editScript(value) {
+      Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(script),
+        "value",
+      ).set.call(script, value);
+      script.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    editScript(
+      'tgam.test("explicit pass", result => result.pass("expected 422")); tgam.test.fail("explicit fail", "missing name");',
+    );
+    await wait(
+      () => el(".crumb")?.textContent.includes("Unsaved"),
+      "unsaved script",
+    );
+    button("Send").click();
+    await wait(
+      () => button("Send") && el(".response pre"),
+      "explicit test results",
+    );
+    await click(".response .tabs button:nth-child(4)");
+    await wait(
+      () =>
+        el(".script-event.pass")?.textContent.includes(
+          "explicit pass — expected 422",
+        ) &&
+        el(".script-event.fail")?.textContent.includes(
+          "explicit fail — missing name",
+        ),
+      "scripted explicit pass and fail",
+    );
+    // Reuse this tab without saving any credentials or edits to the fixture.
+    editScript(`
+      const data=tgam.response.json();
+      if(data.message==="access denied") return tgam.request.fail("Access denied");
+      tgam.assert(tgam.response.headers.get("Authorization")==="Bearer "+data.token);
+      tgam.assert(tgam.response.headers.getAll("Set-Cookie").length===2);
+      tgam.assert(data.id===123);
+      if(data.message==="token expired"){
+        tgam.run.token=data.token;
+        tgam.local.set("loginToken",data.token);
+        return tgam.request.retry("Token expired");
+      }
+      tgam.assert(tgam.execution.attempt===2 && data.token===tgam.run.token);
+      tgam.request.pass("Renewed in script");
+    `);
+    button("Pre-request").click();
+    await wait(
+      () => el('[aria-label="Pre-request script"]'),
+      "retry pre-request",
+    );
+    const originalPre = script.value;
+    const originalURL = el('[aria-label="Request URL"]').value;
+    editScript(
+      'tgam.local.set("loginToken","expired"); tgam.request.auth.bearer("{{loginToken}}");',
+    );
+    async function checkLogin(path, status) {
+      input('[aria-label="Request URL"]', "{{lab}}/auth-check" + path);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      button("Send").click();
+      await wait(
+        () => button("Send") && el(".response b")?.textContent.includes(status),
+        status,
+      );
+      await click(".response .tabs button:nth-child(4)");
+    }
+    await checkLogin("", "HTTP 200 · Success");
+    await wait(
+      () =>
+        el(".script-report")?.textContent.includes(
+          "First attempt · HTTP 401",
+        ) && el(".script-report")?.textContent.includes("Renewed in script"),
+      "explicit retry after unmasked response",
+    );
+    await checkLogin("?denied", "HTTP 401 · Failure");
+    await wait(
+      () =>
+        el(".script-report")?.textContent.includes("Access denied") &&
+        !el(".script-report")?.textContent.includes("First attempt"),
+      "final 401 without retry",
+    );
+    editScript(originalPre);
+    input('[aria-label="Request URL"]', originalURL);
+    button("Post-response").click();
+    await wait(
+      () => el('[aria-label="Post-response script"]'),
+      "restore post-response",
+    );
+    editScript(source);
+    await openLab("4 · Timeout");
+    button("Send").click();
+    await wait(
+      () => button("Send") && el(".script-event.pass"),
+      "post on transport deadline",
+    );
+    await openLab("6 · Cancel a loop");
+    button("Send").click();
+    await wait(() => el(".script-report"), "running script");
+    await new Promise((r) => setTimeout(r, 350));
+    button("Cancel").click();
+    await wait(
+      () => el(".execution [role=alert]").textContent.includes("cancelled"),
+      "script cancellation",
+    );
+    button("Send").click();
+    await wait(
+      () =>
+        button("Send") &&
+        el(".execution [role=alert]").textContent.includes("timed out"),
+      "script deadline",
+    );
+    await click('[aria-label="Send options"]');
+    await click(".send-once");
+    await wait(
+      () => el(".response pre")?.textContent.includes(expected),
+      "script bypass",
+    );
+    await click('.tree-link[title="Find products"]');
+    await wait(
+      () => el(".crumb .rename")?.textContent.includes("Find products"),
+      "original",
+    );
+  }
   if (oauth && !recovery) {
     for (const name of ["Inventory service", "User consent", "Device code"]) {
       await click('.tree-link[title="QUERY · ' + name + '"]');
@@ -240,6 +430,7 @@ export async function smoke({
       if (
         protectedData.executionHost !== expected ||
         protectedData.method !== "QUERY" ||
+        protectedData.headers?.["x-script-host"] !== expected ||
         protectedData.headers?.authorization !== "Bearer [redacted]" ||
         protectedData.headers["content-type"] !== "application/json" ||
         protectedData.headers["x-region"] !== "south" ||
@@ -247,6 +438,11 @@ export async function smoke({
         protectedData.generation !== (name === "User consent" ? 2 : 1)
       )
         throw Error("OAuth wire result");
+      await click(".response .tabs button:nth-child(4)");
+      await wait(
+        () => el(".script-event.pass")?.textContent.includes("One OAuth QUERY"),
+        "post-response OAuth test",
+      );
       if (name === "User consent") {
         button("Details").click();
         (await wait(() => button("Reveal"), "token details")).click();

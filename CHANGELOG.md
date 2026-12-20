@@ -8,6 +8,14 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Complete target response access for post-response scripts, including returned credentials. Display and history retain separate protections.
+- Script-defined request success or failure, explicit named test outcomes and one optional script-directed retry of the same request.
+
+- Shared pre-request and post-response JavaScript at workspace, collection, folder and request levels. Send a draft, skip scripts once or change inherited sources independently by phase.
+- Isolated QuickJS workers on the server for web and in the standalone desktop executable for native requests. One Cancel button covers the whole Send.
+- Per-Send request changes, QUERY bodies, OAuth selection, editable response copies, named tests, console output and per-phase deadlines.
+- Temporary and session variables, conflict-aware shared updates, a local Scripting Lab and complete scripting references in English and Brazilian Portuguese.
+
 - OAuth 2.0 for target APIs with authorization code and S256 PKCE, device authorization, client credentials, refresh, revocation and access token inspection.
 - Reusable inherited OAuth configurations, separate encrypted web and desktop authorizations, opt-in renewal and collection or folder destination warnings.
 - Local OAuth Playground with consent, token rotation and protected QUERY examples. Browser and native smoke checks exercise all three grants.

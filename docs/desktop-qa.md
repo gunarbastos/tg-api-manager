@@ -96,5 +96,7 @@ sensitive information while verification is disabled.
 
 For authorization, follow the [OAuth checklist](oauth-qa.md).
 
-Syntax diagnostics, scripting, offline synchronization, automatic
+For pre-request and post-response scripts, follow the [Scripting Lab](scripting-qa.md).
+
+Live syntax diagnostics, offline synchronization, automatic
 updates, SOAP and import/export are outside this milestone.

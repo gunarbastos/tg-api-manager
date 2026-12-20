@@ -1,3 +1,5 @@
+import { ReportView } from "./scripts";
+import type { Report } from "../../../common/api/scripts";
 import { formatJson } from "../../../common/api/json";
 import { useMemo, useState } from "react";
 import {
@@ -378,7 +380,13 @@ export function Body({
     </>
   );
 }
-export function ResponseView({ result }: { result: Result }) {
+export function ResponseView({
+  result,
+  report,
+}: {
+  result: Result;
+  report?: Report | undefined;
+}) {
   const [tab, select] = useState("Body");
   const [copied, feedback] = useState("");
   const text = useMemo(
@@ -393,8 +401,24 @@ export function ResponseView({ result }: { result: Result }) {
   return (
     <section className="response">
       <div className="line">
-        <b className={result.status >= 400 ? "bad" : "good"}>
+        <b
+          className={
+            (
+              report?.verdict
+                ? report.verdict.status === "failure"
+                : result.status >= 400
+            )
+              ? "bad"
+              : "good"
+          }
+        >
           HTTP {result.status}
+          {report?.verdict && (
+            <span title={report.verdict.reason}>
+              {" "}
+              · {report.verdict.status === "success" ? "Success" : "Failure"}
+            </span>
+          )}
         </b>
         <small>
           {result.elapsed} ms · {result.bytes} B
@@ -413,23 +437,47 @@ export function ResponseView({ result }: { result: Result }) {
             {label}
           </button>
         ))}
+        {report && (
+          <button
+            aria-pressed={tab === "Scripts"}
+            onClick={() => {
+              select("Scripts");
+            }}
+          >
+            Results
+            {report.verdict?.status === "failure" ||
+            report.events.some((e) => e.kind === "fail" || e.kind === "error")
+              ? " ⚠"
+              : ""}
+          </button>
+        )}
         <button
           className="mini"
           onClick={() => {
-            void navigator.clipboard.writeText(text).then(
-              () => {
-                feedback("Copied");
-              },
-              () => {
-                feedback("Copy failed");
-              },
-            );
+            void navigator.clipboard
+              .writeText(
+                report && tab === "Scripts"
+                  ? report.events.map((e) => e.message).join("\n")
+                  : text,
+              )
+              .then(
+                () => {
+                  feedback("Copied");
+                },
+                () => {
+                  feedback("Copy failed");
+                },
+              );
           }}
         >
           {copied || "Copy"}
         </button>
       </div>
-      <pre>{text || "No response body"}</pre>
+      {report && tab === "Scripts" ? (
+        <ReportView report={report} />
+      ) : (
+        <pre>{text || "No response body"}</pre>
+      )}
     </section>
   );
 }
