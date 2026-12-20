@@ -122,7 +122,7 @@ definitions send credentials. A target can include sent secrets in its
 response. Use fictional values for the development echo service.
 
 Only the development multi-user fixture starts and permits the echo service
-on `127.0.0.1:9081` inside the API container. It accepts every supported method.
+on loopback inside the API container at `TGAM_ECHO_PORT` (default 9081). It accepts every supported method.
 The paths `/redirect`, `/blocked`, `/slow` and `/error` exercise a same-origin
 redirect, a forbidden redirect, a five-second delay and HTTP 422. Other paths
 echo method, URL, headers and body as JSON. No extra host port is published.
@@ -135,5 +135,70 @@ database. The API refuses to create a replacement if encrypted rows exist.
 A lost key makes existing overrides unreadable. Shared fields, including
 literal authorization values, remain accessible to workspace members.
 Use placeholders such as `{{token}}` and set the actual value in **Personal
-overrides**. Only the intended recipient and the sending user's browser
+overrides**. Only the intended recipient and the sending user’s client
 should see an echoed credential.
+
+## Tauri desktop
+
+Use Node 26, the locked npm and Cargo trees, stable Rust with the 2024
+edition, and the [platform prerequisites](https://v2.tauri.app/start/prerequisites/).
+Linux x86-64 needs GTK, WebKitGTK 4.1, OpenSSL, D-Bus and an unlocked
+Secret Service for persistence. Linux TLS tests use the OpenSSL CLI.
+Windows x64 uses the MSVC target, WebView2 and Windows Credential Manager.
+A C compiler is needed for bundled SQLite and for bundled libcurl when
+a compatible system library is unavailable.
+
+1. Start a multi-user task as above. Run `npm run build:api` and
+   `npm run desktop:echo` on the desktop host in a dedicated terminal.
+2. Run `npm run desktop:dev` or launch a packaged test build. Connect
+   to the **Web** URL from `npm run dev:ports`. The desktop Vite port
+   is reserved for rendering the development bundle.
+3. For another test installation use another Compose project, credentials,
+   volume set and port set. Start its own host echo on its own echo port.
+   Keep the desktop app running and add its web URL as a second profile.
+4. Run `npm run desktop:test` for Rust tests. With Chromium available
+   as `chromium` or via the `CHROMIUM` environment variable, run
+   `npm run test:browser`. This uses a disposable browser profile and the
+   generated development credentials. The test clears cookies in this
+   profile to exercise reauthentication.
+5. Use `npm run desktop:build` for a native release build. The platform
+   bundle lives below `apps/desktop/src-tauri/target/release/bundle`.
+   Linux produces an executable and RPM. Windows produces an executable
+   and NSIS installer. An alternative is the
+   [cross-build](https://v2.tauri.app/distribute/windows-installer/#build-windows-apps-on-linux-and-macos)
+   using cargo-xwin, LLVM, LLD, NSIS and the MSVC target. Check the
+   Microsoft license first and test the result on Windows. Local builds
+   are unsigned. No publishing, signing or automatic updates are configured.
+
+Task tooling allocates web, API, PostgreSQL, desktop Vite and echo ports.
+The development application identifier and OS secret namespace include
+the Compose project name. Never share a project name across checkouts.
+An installation's URL and display name are local metadata. Keep secrets
+out of both. Test builds and fixtures should use disposable accounts.
+
+For Windows fixture testing, the two compiled files `desktop-echo.js`
+and `echo.js` under `dist/api/apps/api/src` run together using Node 26
+and no installed packages. Set `TGAM_ENV=development`,
+`TGAM_FIXTURE=multi-user` and `TGAM_ECHO_PORT` to the installation's echo
+port in the guest. Launch `node desktop-echo.js` there. The installation
+must also be reachable from the guest via verified HTTPS or a private
+development tunnel terminating on guest loopback. Never point the desktop
+profile at the echo port.
+
+## Automated WebView checks
+
+Use a disposable OS profile with an unlocked credential service.
+`npm run desktop:smoke:build` compiles an opt-in debug harness with an
+independent identifier ending in `.smoke`. The release binary omits it.
+The same fixture exercise runs in both Chromium and the packaged WebView.
+The harness accepts development loopback profiles only. It reads fixture
+data at runtime from `TGAM_SMOKE` and prints a pass or failure marker.
+Supply a JSON object with a `primary` field containing the multi-user
+installation's loopback web `url`, Alice's generated `password`, echo
+`port` and `expected` set to `desktop` or `windows`. Never use real
+credentials. For two windows, add `primary.second` with the other URL and
+a matching `secondary` configuration. Start with a clean smoke profile.
+For a separate recovery test set `primary.recovery` to `draft`, terminate
+the app after the draft marker and relaunch with `restore` using the same
+profile and credential service. The restored marker checks the edited URL,
+remembered account and layout.

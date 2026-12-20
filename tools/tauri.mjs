@@ -16,22 +16,34 @@ async function main() {
   }
 
   const environment = { ...process.env };
-  try {
-    await access(environmentFile);
-    Object.assign(environment, await readEnvironment(environmentFile));
-  } catch {
-    // The default Tauri development URL remains valid without a local .env.
-  }
-
-  const arguments_ = [command];
-  if (command === "dev") {
-    const port = environment.WEB_PORT ?? "5173";
-    environment.TGAM_WEB_INTERNAL_PORT = port;
-    arguments_.push(
-      "--config",
-      JSON.stringify({ build: { devUrl: `http://127.0.0.1:${port}` } }),
+  const local = (await access(environmentFile).then(
+    () => true,
+    () => false,
+  ))
+    ? await readEnvironment(environmentFile)
+    : {};
+  const config = {};
+  if (local.TGAM_ENV === "development" || command === "dev") {
+    const suffix = (local.COMPOSE_PROJECT_NAME ?? "local").replace(
+      /[^a-zA-Z0-9-]/g,
+      "-",
     );
+    config.identifier = "com.gunarbastos.tg-api-manager.dev." + suffix;
+    config.productName = "TG API Manager Dev " + suffix;
+    if (process.argv.includes("smoke")) config.identifier += ".smoke";
   }
+  if (command === "dev") {
+    const port = local.DESKTOP_PORT ?? "5174";
+    environment.TGAM_DESKTOP_DEV = "1";
+    environment.TGAM_WEB_INTERNAL_PORT = port;
+    config.build = { devUrl: `http://127.0.0.1:${port}` };
+  }
+  const arguments_ = [
+    command,
+    "--config",
+    JSON.stringify(config),
+    ...process.argv.slice(3),
+  ];
 
   await run(
     path.join(repositoryRoot, "node_modules", "@tauri-apps", "cli", "tauri.js"),

@@ -1,3 +1,4 @@
+import { desktop } from "./platform";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
   workspaceIcons,
@@ -8,7 +9,7 @@ import {
   type WorkspaceResponse,
   type CreateWorkspaceRequest,
 } from "../../../common/api/index.js";
-import { api, errorMessage, RequestError } from "./api";
+import { api, errorMessage } from "./api";
 import { field } from "./forms";
 import { Icon } from "./icons";
 
@@ -109,13 +110,11 @@ export function WorkspaceDialog({
             "PATCH",
           )
         : await api<WorkspaceResponse>("/workspaces", input);
-      if (workspace) {
+      if (workspace || desktop) {
         onSaved(saved.workspace);
         close();
       } else window.location.assign("/workspaces/" + saved.workspace.id);
     } catch (err) {
-      if (err instanceof RequestError && err.status === 401)
-        window.location.reload();
       setError(errorMessage(err));
       setBusy(false);
     }

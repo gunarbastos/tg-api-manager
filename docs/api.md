@@ -112,3 +112,41 @@ URL, approximately 64 KiB of headers and 1 MiB of body. Preparation also
 bounds template expansion. The transport manages Host, Connection,
 Content-Length, Accept-Encoding, Keep-Alive, Proxy-* headers, Upgrade, Expect,
 TE, Trailer and Transfer-Encoding.
+
+## Desktop protocol and shared settings
+
+A profile stores the externally reachable web URL, including an optional
+deployment prefix. Append `/api` and the paths below. Reverse proxies must
+preserve the session and authorization headers, propagate disconnects and
+disable caching. Exclude credentials, prepared requests and response bodies
+from proxy logs.
+
+- `GET /desktop` checks database readiness and returns
+  `{ "service": "tgam-api", "protocol": 1 }`. A different protocol is incompatible.
+- Setup and login accept optional `remember`. False or absent means a
+  24-hour absolute limit and a nonpersistent client session. True means
+  30 days from creation. A reauthentication login may supply `resumeUser`
+  to prevent replacement of an open session by a different account.
+- Desktop calls send `X-TGAM-Desktop: 1` without Cookie or Origin. Rust
+  reads `X-TGAM-Session` on successful login, setup or rotation and uses
+  `Authorization: Bearer <token>` for subsequent requests. Never expose
+  this token in WebView messages. Browser cookie and desktop token digests
+  are scoped to separate clients. Desktop mode is a protocol marker.
+  Authentication still requires credentials or a valid token.
+- `POST /auth/renew` with `{}` returns 204. A remembered session over
+  24 hours since its last rotation receives a replacement token or cookie.
+  The old digest is valid for one minute to accommodate in-flight requests.
+  Logout invalidates both immediately. Expiry never slides.
+- `GET /settings` returns `{ verify }`. `POST /settings` accepts the same
+  boolean and returns 204. The default is true. Add `settings=1` to a
+  library read to include `tls: { verify, overrides }` even at an unchanged
+  workspace revision. `POST /workspaces/:workspace/rest/tls/:id` accepts
+  `{ verify: boolean | null }` for a folder or collection. Null clears a
+  personal override. Neither operation changes the shared definition.
+- `POST /workspaces/:workspace/rest/prepare` is desktop-only. It accepts
+  the same input as browser-only `/execute`. The optional `verify` boolean
+  pins the effective target policy shown at Send. Otherwise the nearest
+  ancestor override or personal default applies. The result includes
+  `method`, `address`, ordered `headers`, `body`, `verify` and `source`.
+  This sensitive response may contain resolved secrets. Consume it directly
+  in Rust. A target's HTTP error is still a successful transport result.

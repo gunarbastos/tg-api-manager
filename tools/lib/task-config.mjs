@@ -42,6 +42,10 @@ export async function reserveAvailablePorts(count) {
       });
     });
 
+    if (ports.includes(port)) {
+      index--;
+      continue;
+    }
     ports.push(port);
   }
 
@@ -53,7 +57,7 @@ export function renderTaskEnvironment(
   ports,
   password = randomBytes(24).toString("hex"),
 ) {
-  const [webPort, apiPort, postgresPort] = ports;
+  const [webPort, apiPort, postgresPort, desktopPort, echoPort] = ports;
   if (
     webPort === undefined ||
     apiPort === undefined ||
@@ -69,6 +73,9 @@ export function renderTaskEnvironment(
     `WEB_PORT=${String(webPort)}`,
     `API_PORT=${String(apiPort)}`,
     `POSTGRES_PORT=${String(postgresPort)}`,
+    ...(desktopPort && echoPort
+      ? [`DESKTOP_PORT=${desktopPort}`, `TGAM_ECHO_PORT=${echoPort}`]
+      : []),
     "POSTGRES_DB=tgam",
     "POSTGRES_USER=tgam",
     `POSTGRES_PASSWORD=${password}`,

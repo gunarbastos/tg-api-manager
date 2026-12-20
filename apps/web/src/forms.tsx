@@ -1,3 +1,4 @@
+import { desktop, platform } from "./platform";
 import { useState, type SubmitEvent } from "react";
 import type {
   AuthResponse,
@@ -12,7 +13,13 @@ export function field(data: FormData, key: string) {
   return typeof value === "string" ? value : "";
 }
 
-export function Authentication({ setup }: { setup: boolean }) {
+export function Authentication({
+  setup,
+  reauth,
+}: {
+  setup: boolean;
+  reauth?: (id: string) => Promise<void>;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -21,6 +28,8 @@ export function Authentication({ setup }: { setup: boolean }) {
     const login: LoginRequest = {
       username: field(data, "username").trim(),
       password: field(data, "password"),
+      remember: data.has("remember"),
+      ...(reauth ? { resumeUser: platform.user } : {}),
     };
     const input: SetupRequest = {
       ...login,
@@ -51,11 +60,12 @@ export function Authentication({ setup }: { setup: boolean }) {
     setError("");
     setBusy(true);
     try {
-      await api<AuthResponse>(
+      const reply = await api<AuthResponse>(
         setup ? "/setup" : "/auth/login",
         setup ? input : login,
       );
-      authChanged();
+      if (reauth) await reauth(reply.user.id);
+      else authChanged();
     } catch (err) {
       if (err instanceof RequestError && err.status === 409)
         window.location.reload();
@@ -75,6 +85,7 @@ export function Authentication({ setup }: { setup: boolean }) {
           noValidate
         >
           <h1>{setup ? "Create your first account" : "Sign in"}</h1>
+          {desktop && <small>{platform.name}</small>}
           {setup && (
             <label>
               Setup key
@@ -128,6 +139,10 @@ export function Authentication({ setup }: { setup: boolean }) {
               />
             </label>
           )}
+          <label className="check">
+            <input type="checkbox" name="remember" defaultChecked={desktop} />{" "}
+            Remember me for 30 days
+          </label>
           <div className="form-error" role="alert">
             {error}
           </div>

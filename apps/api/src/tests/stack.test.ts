@@ -332,6 +332,18 @@ void test("appearance migration preserves original colors including supplementar
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     await migrate("003_workspace_appearance.sql");
     await migrate("004_rest.sql");
+    await client.query(
+      "INSERT INTO sessions SELECT decode('deadbeef','hex'),id,now()+interval '1 hour' FROM users",
+    );
+    await migrate("005_desktop.sql");
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM sessions JOIN users ON user_id=users.id WHERE NOT desktop AND NOT remembered AND verify_tls",
+        )
+      ).rowCount,
+      1,
+    );
     assert.equal(
       (
         await client.query(
@@ -643,4 +655,170 @@ void test("encrypted personal overrides survive a restart, isolate users and res
   );
   item.request.base = "http://169.254.169.254/";
   assert.equal((await post(path + "/execute", draft, alice)).statusCode, 403);
+});
+
+void test("desktop preparation, private TLS policy, session rotation and browser isolation", async (t) => {
+  const { app, db, origin, dir, path, alice, bob, library, post, get } =
+    await sharedFixture(t);
+  const password = (await readFile(join(dir, "fixture-users"), "utf8"))
+    .split("\n")
+    .find((line) => line.startsWith("alice "))
+    ?.split(" ")[1];
+  assert.ok(password);
+  const native = { "x-tgam-desktop": "1" };
+  const payload = { username: "alice", password, remember: true };
+  const login = await app.inject({
+    url: "/auth/login",
+    method: "POST",
+    payload,
+    headers: native,
+  });
+  const token = login.headers["x-tgam-session"];
+  assert.equal(login.statusCode, 200);
+  assert.ok(typeof token === "string");
+  assert.equal(login.headers["set-cookie"], undefined);
+  const auth = { ...native, authorization: "Bearer " + token };
+  const tree = await library();
+  const id = tree.entries.find((e) => e.name === "Find products")?.id;
+  assert.ok(id);
+  const item = (await get(path + "/items/" + id, alice)).json<Item>();
+  const draft = { item, environment: null, timeout: 2 };
+  const send = (url: string, body: object, headers = auth) =>
+    app.inject({ url, method: "POST", payload: body, headers });
+  assert.equal((await post(path + "/prepare", draft, alice)).statusCode, 403);
+  assert.equal((await send(path + "/execute", draft)).statusCode, 403);
+  assert.equal(
+    (await send(path + "/prepare", draft, { ...auth, ...{ origin } }))
+      .statusCode,
+    403,
+  );
+  const env = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(env);
+  const secret = "fictional-desktop-value";
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { environment: env, key: "token", value: secret, revision: 0 },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  const resolved = await send(path + "/prepare", {
+    ...draft,
+    environment: env,
+  });
+  assert.ok(
+    resolved
+      .json<{ headers: [string, string][] }>()
+      .headers.some(
+        ([k, v]) =>
+          k.toLowerCase() === "authorization" && v === "Bearer " + secret,
+      ),
+  );
+  assert.ok(!resolved.body.includes(token));
+  assert.equal(
+    (
+      await app.inject({
+        url: "/settings",
+        headers: { cookie: alice, "x-tgam-user": "stale-user" },
+      })
+    ).statusCode,
+    401,
+  );
+  const folder = path + "/tls/" + String(item.parent);
+  await post("/settings", { verify: false }, alice);
+  const prepare = async () =>
+    (await send(path + "/prepare", draft)).json<{
+      verify: boolean;
+      method: string;
+      body: string;
+    }>();
+  assert.equal((await prepare()).verify, false);
+  assert.equal((await post(folder, { verify: true }, alice)).statusCode, 204);
+  const result = await prepare();
+  assert.equal(result.verify, true);
+  assert.equal(result.method, "QUERY");
+  assert.equal(result.body, item.request.body);
+  assert.deepEqual(
+    (await get(path + "?settings=1", bob)).json<{ tls: object }>().tls,
+    { verify: true, overrides: {} },
+  );
+  assert.equal(
+    (await send(path + "/prepare", { ...draft, verify: false })).json<{
+      verify: boolean;
+    }>().verify,
+    false,
+  );
+  await db.query(
+    "UPDATE sessions SET rotated_at=now()-interval '2 days' WHERE desktop",
+  );
+  const renewed = await send("/auth/renew", {});
+  const next = renewed.headers["x-tgam-session"];
+  assert.ok(typeof next === "string" && next !== token);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM sessions WHERE desktop AND expires_at>now()+interval '29 days'",
+      )
+    ).rowCount,
+    1,
+  );
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 200);
+  await db.query(
+    "UPDATE sessions SET rotated_at=now()-interval '2 minutes' WHERE desktop",
+  );
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 401);
+  const rotated = { ...native, authorization: "Bearer " + next };
+  assert.equal((await send("/auth/logout", {}, rotated)).statusCode, 204);
+  assert.equal((await send(path + "/prepare", draft, rotated)).statusCode, 401);
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 401);
+  assert.equal((await get("/auth/me", alice)).statusCode, 200);
+});
+
+void test("remembered cookies, desktop expiry and crossed credentials", async (t) => {
+  const { db, dir, post, app, get } = await sharedFixture(t);
+  const username = "alice";
+  const password = (await readFile(join(dir, "fixture-users"), "utf8")).match(
+    /^alice (\S+)/m,
+  )?.[1];
+  const payload = { username, password };
+  const remembered = await post("/auth/login", { ...payload, remember: true });
+  const cookie = cookieOf(remembered);
+  assert.match(String(remembered.headers["set-cookie"]), /Max-Age=2592000/);
+  const client = { "x-tgam-desktop": "1" };
+  const login = await app.inject({
+    url: "/auth/login",
+    method: "POST",
+    payload,
+    headers: client,
+  });
+  const token = login.headers["x-tgam-session"];
+  assert.ok(typeof token === "string");
+  assert.equal(
+    (await get("/auth/me", cookie.slice(0, cookie.indexOf("=") + 1) + token))
+      .statusCode,
+    401,
+  );
+  const who = (key: string) =>
+    app.inject({
+      url: "/auth/me",
+      headers: { ...client, authorization: "Bearer " + key },
+    });
+  assert.equal((await who(cookie.split("=")[1] ?? "")).statusCode, 401);
+  assert.equal((await who(token)).statusCode, 200);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM sessions WHERE desktop AND NOT remembered AND expires_at BETWEEN now()+interval '23 hours' AND now()+interval '24 hours'",
+      )
+    ).rowCount,
+    1,
+  );
+  await db.query(
+    "UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE desktop",
+  );
+  assert.equal((await who(token)).statusCode, 401);
+  assert.equal((await get("/auth/me", cookie)).statusCode, 200);
 });

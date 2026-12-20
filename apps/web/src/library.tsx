@@ -1,3 +1,5 @@
+import { desktop, platform } from "./platform";
+import { History } from "./controls";
 import { Split, useLayout, useSize } from "./split";
 import { sideThreshold } from "./layout";
 import {
@@ -300,9 +302,16 @@ interface TreeProps {
   owner: boolean;
 }
 function Tree({ c, owner }: { c: Client; owner: boolean }) {
-  const [search, setSearch] = useState("");
+  const [history, showHistory] = useState(false);
+  const search = c.search;
+  function setSearch(value: string) {
+    c.treeSearch(value);
+  }
   const [menu, select] = useState("");
-  const [closed, collapse] = useState<string[]>([]);
+  const closed = c.closed;
+  function collapse(value: string[]) {
+    c.collapse(value);
+  }
   const tree = c.library.entries;
   const version = c.library.version;
   const query = search.toLowerCase().trim();
@@ -413,6 +422,15 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
               select("");
             }}
           >
+            {desktop && e.kind === "collection" && (
+              <button
+                onClick={() => {
+                  c.newContext(e.id);
+                }}
+              >
+                Open in new tab
+              </button>
+            )}
             {container && (
               <>
                 <button
@@ -478,118 +496,145 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
   const collections = tree.filter((e) => e.kind === "collection");
   return (
     <aside>
-      <div className="line">
-        <b>Collections</b>
-        <button
-          className="mini"
-          onClick={() => {
-            select(menu === "new" ? "" : "new");
-          }}
-        >
-          <Icon name="add" />
-          New
-        </button>
-      </div>
-      {menu === "new" && (
-        <div
-          className="options"
-          onClick={() => {
-            select("");
-          }}
-        >
+      {desktop && (
+        <div className="tabs">
           <button
+            aria-pressed={!history}
             onClick={() => {
-              c.create("collection");
+              showHistory(false);
             }}
           >
-            Collection
+            Collections
           </button>
           <button
+            aria-pressed={history}
+            disabled={!platform.access}
             onClick={() => {
-              c.create("request");
+              showHistory(true);
             }}
           >
-            Request
-          </button>
-          <button
-            onClick={() => {
-              c.create("environment");
-            }}
-          >
-            Environment
+            History
           </button>
         </div>
       )}
-      <input
-        value={search}
-        aria-label="Search collections"
-        type="search"
-        placeholder="Search collections"
-        onChange={(e) => {
-          setSearch(e.target.value);
-        }}
-      />
-      <div className="branches">
-        {version < 0 && !c.offline && (
-          <p className="note">Loading collections…</p>
-        )}
-        {version >= 0 && !collections.length && (
-          <button
-            className="mini"
-            onClick={() => {
-              c.create("collection");
+      {history ? (
+        <History c={c} />
+      ) : (
+        <>
+          <div className="line">
+            <b>{desktop ? "Library" : "Collections"}</b>
+            <button
+              className="mini"
+              onClick={() => {
+                select(menu === "new" ? "" : "new");
+              }}
+            >
+              <Icon name="add" />
+              New
+            </button>
+          </div>
+          {menu === "new" && (
+            <div
+              className="options"
+              onClick={() => {
+                select("");
+              }}
+            >
+              <button
+                onClick={() => {
+                  c.create("collection");
+                }}
+              >
+                Collection
+              </button>
+              <button
+                onClick={() => {
+                  c.create("request");
+                }}
+              >
+                Request
+              </button>
+              <button
+                onClick={() => {
+                  c.create("environment");
+                }}
+              >
+                Environment
+              </button>
+            </div>
+          )}
+          <input
+            value={search}
+            aria-label="Search collections"
+            type="search"
+            placeholder="Search collections"
+            onChange={(e) => {
+              setSearch(e.target.value);
             }}
-          >
-            Create your first collection
-          </button>
-        )}
-        {collections.map((e) => row(e))}
-      </div>
-      <div className="line subhead">
-        <b>Environments</b>
-        <button
-          className="icon"
-          aria-label="New environment"
-          onClick={() => {
-            c.create("environment");
-          }}
-        >
-          <Icon name="add" />
-        </button>
-      </div>
-      {tree.filter((e) => e.kind === "environment").map((e) => row(e))}
-      <div className="subhead">
-        <button
-          className="tool"
-          onClick={() => {
-            c.run(() => c.open(c.path.split("/")[2] ?? ""));
-          }}
-        >
-          <Icon name="layers" />
-          Workspace variables
-        </button>
-        <button
-          className="tool"
-          onClick={() => {
-            c.run(async () => {
-              await c.refresh();
-              c.show({ type: "personal" });
-            });
-          }}
-        >
-          <Icon name="grid" />
-          Personal overrides
-        </button>
-        <button
-          className="tool"
-          onClick={() => {
-            c.focus();
-          }}
-        >
-          <Icon name="box" />
-          Workspace overview
-        </button>
-      </div>
+          />
+          <div className="branches">
+            {version < 0 && !c.offline && (
+              <p className="note">Loading collections…</p>
+            )}
+            {version >= 0 && !collections.length && (
+              <button
+                className="mini"
+                onClick={() => {
+                  c.create("collection");
+                }}
+              >
+                Create your first collection
+              </button>
+            )}
+            {collections.map((e) => row(e))}
+          </div>
+          <div className="line subhead">
+            <b>Environments</b>
+            <button
+              className="icon"
+              aria-label="New environment"
+              onClick={() => {
+                c.create("environment");
+              }}
+            >
+              <Icon name="add" />
+            </button>
+          </div>
+          {tree.filter((e) => e.kind === "environment").map((e) => row(e))}
+          <div className="subhead">
+            <button
+              className="tool"
+              onClick={() => {
+                c.run(() => c.open(c.path.split("/")[2] ?? ""));
+              }}
+            >
+              <Icon name="layers" />
+              Workspace variables
+            </button>
+            <button
+              className="tool"
+              onClick={() => {
+                c.run(async () => {
+                  await c.refresh();
+                  c.show({ type: "personal" });
+                });
+              }}
+            >
+              <Icon name="grid" />
+              Personal overrides
+            </button>
+            <button
+              className="tool"
+              onClick={() => {
+                c.focus();
+              }}
+            >
+              <Icon name="box" />
+              Workspace overview
+            </button>
+          </div>
+        </>
+      )}{" "}
     </aside>
   );
 }
@@ -600,7 +645,7 @@ export function LibraryView({
 }: TreeProps & { overview: ReactNode }) {
   useSyncExternalStore(c.subscribe, c.snapshot);
   useEffect(() => c.start(), [c]);
-  const preferences = useLayout(c.user);
+  const preferences = useLayout(platform.server + c.user);
   const { ref: workRef, width } = useSize();
   const narrow = width < sideThreshold;
   const mode = narrow ? "stack" : preferences.layout.mode;
@@ -636,7 +681,10 @@ export function LibraryView({
                         {t.item.request.method}
                       </strong>
                     )}
-                    <span>{t.item.name || "Untitled"}</span>
+                    <span>
+                      {t.historical ? "History · " : ""}
+                      {t.item.name || "Untitled"}
+                    </span>
                     {t.modified ? " •" : ""}
                   </button>
                   <button
@@ -726,7 +774,20 @@ export function LibraryView({
             <div className="overview">{overview}</div>
           )}
           <div role="alert" className="notice">
-            {c.offline ? "Disconnected. Retrying…" : c.message}
+            {c.offline ? (
+              <>
+                <span>Disconnected. Retrying…</span>
+                <button
+                  onClick={() => {
+                    c.run(() => c.refresh());
+                  }}
+                >
+                  Retry
+                </button>
+              </>
+            ) : (
+              c.message
+            )}
             {c.message && (
               <button
                 aria-label="Dismiss"

@@ -18,7 +18,7 @@ export function policy(): Policy {
     privateTargets: (
       (process.env.TGAM_ENV === "development" &&
       process.env.TGAM_FIXTURE === "multi-user"
-        ? "127.0.0.1:9081,"
+        ? "127.0.0.1:" + (process.env.TGAM_ECHO_PORT ?? "9081") + ","
         : "") + (process.env.TGAM_PRIVATE_TARGETS ?? "")
     )
       .toLowerCase()
@@ -87,7 +87,13 @@ function outgoing(input: Prepared, url: URL) {
     throw new Problem("Prepared request exceeds the size limit.");
   return headers;
 }
-function sendOnce(input: Prepared, url: URL, ip: string, signal: AbortSignal) {
+function sendOnce(
+  input: Prepared,
+  url: URL,
+  ip: string,
+  signal: AbortSignal,
+  verify: boolean,
+) {
   const headers = outgoing(input, url);
   // Connect to the checked address, keeping the original Host and TLS name.
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -99,7 +105,7 @@ function sendOnce(input: Prepared, url: URL, ip: string, signal: AbortSignal) {
     headers,
     agent: false,
     signal,
-    rejectUnauthorized: true,
+    rejectUnauthorized: verify,
   };
   if (url.protocol === "https:" && !isIP(hostname))
     options.servername = hostname;
@@ -139,6 +145,7 @@ export async function execute(
   timeout: number,
   cancel: AbortSignal,
   config: Policy = policy(),
+  verify = true,
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
@@ -189,6 +196,7 @@ export async function execute(
         target,
         addresses[0].address,
         signal,
+        verify,
       );
       const location = response.headers.find(
         ([k]) => k.toLowerCase() === "location",

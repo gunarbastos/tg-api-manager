@@ -7,6 +7,15 @@ export function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
+export function desktop(request: FastifyRequest) {
+  // Browsers never get a token via cookie authentication or cross-origin JS.
+  return (
+    request.headers["x-tgam-desktop"] === "1" &&
+    request.headers.origin === undefined &&
+    request.headers.cookie === undefined
+  );
+}
+
 export function sessions(pool: Pool, origin: URL) {
   const secure = origin.protocol === "https:";
   if (
@@ -24,6 +33,12 @@ export function sessions(pool: Pool, origin: URL) {
     "; Path=/; SameSite=Strict; HttpOnly" + (secure ? "; Secure" : "");
 
   function token(request: FastifyRequest) {
+    if (desktop(request)) {
+      const raw = request.headers.authorization?.match(
+        /^Bearer ([A-Za-z0-9_-]{43})$/,
+      )?.[1];
+      return raw ? digest(raw) : null;
+    }
     const entry = request.headers.cookie
       ?.split(";")
       .map((part) => part.trim())
@@ -32,36 +47,64 @@ export function sessions(pool: Pool, origin: URL) {
     return raw && /^[A-Za-z0-9_-]{43}$/.test(raw) ? digest(raw) : null;
   }
 
+  function issue(native: boolean, value: string, seconds?: number) {
+    if (native) return { name: "X-TGAM-Session", value };
+    const age = seconds === undefined ? "" : "; Max-Age=" + String(seconds);
+    return { name: "Set-Cookie", value: name + "=" + value + age + flags };
+  }
+  const matches = `desktop=$2 AND (token_digest=$1 OR (previous_digest=$1 AND rotated_at>now()-interval '1 minute'))`;
   return {
-    async create(db: PoolClient, userId: string, request: FastifyRequest) {
+    async create(
+      db: PoolClient,
+      userId: string,
+      request: FastifyRequest,
+      remember = false,
+    ) {
+      const native = desktop(request);
       const value = randomBytes(32).toString("base64url");
+      const age = remember ? 2592000 : 86400;
       await db.query(
-        "DELETE FROM sessions WHERE expires_at <= now() OR token_digest = $1",
-        [token(request)],
+        "DELETE FROM sessions WHERE expires_at<=now() OR (" + matches + ")",
+        [token(request), native],
       );
       await db.query(
-        "INSERT INTO sessions (token_digest,user_id,expires_at) VALUES ($1,$2,now()+interval '24 hours')",
-        [digest(value), userId],
+        "INSERT INTO sessions(token_digest,user_id,expires_at,desktop,remembered) VALUES ($1,$2,now()+$3*interval '1 second',$4,$5)",
+        [digest(value), userId, age, native, remember],
       );
-      return name + "=" + value + "; Max-Age=86400" + flags;
+      return issue(native, value, remember ? age : undefined);
     },
     async current(request: FastifyRequest) {
       const key = token(request);
       if (!key) return undefined;
-      const result = await pool.query<User>(
+      const { rows } = await pool.query<User>(
         `
-        SELECT u.id, u.username, u.display_name AS "displayName"
-        FROM sessions s JOIN users u ON s.user_id = u.id
-        WHERE s.token_digest = $1 AND s.expires_at > now()`,
-        [key],
+        SELECT u.id,u.username,u.display_name AS "displayName"
+        FROM sessions JOIN users u ON u.id=user_id
+        WHERE expires_at>now() AND ${matches}`,
+        [key, desktop(request)],
       );
-      return result.rows[0];
+      const expected = request.headers["x-tgam-user"];
+      return expected && expected !== rows[0]?.id ? undefined : rows[0];
+    },
+    // Rotate only on a dedicated call. Concurrent polls may finish on the old digest.
+    async renew(request: FastifyRequest) {
+      const value = randomBytes(32).toString("base64url");
+      const native = desktop(request);
+      const { rows } = await pool.query<{ seconds: number }>(
+        `UPDATE sessions SET previous_digest=token_digest, token_digest=$3, rotated_at=now()
+        WHERE token_digest=$1 AND desktop=$2 AND remembered AND expires_at>now() AND rotated_at<=now()-interval '24 hours'
+        RETURNING floor(extract(epoch FROM expires_at-now()))::int AS seconds`,
+        [token(request), native, digest(value)],
+      );
+      if (rows[0]) return issue(native, value, rows[0].seconds);
+      return undefined;
     },
     async destroy(request: FastifyRequest) {
-      await pool.query("DELETE FROM sessions WHERE token_digest=$1", [
+      await pool.query("DELETE FROM sessions WHERE " + matches, [
         token(request),
+        desktop(request),
       ]);
-      return name + "=; Max-Age=0" + flags;
+      return issue(desktop(request), "", 0);
     },
   };
 }

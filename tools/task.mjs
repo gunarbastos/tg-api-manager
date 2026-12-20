@@ -62,7 +62,7 @@ async function findTaskWorktree(branch) {
 async function createTask(taskName) {
   const branch = `task/${taskName}`;
   const worktree = requestedPath(taskName);
-  const [webPort, apiPort, postgresPort] = await reserveAvailablePorts(3);
+  const ports = await reserveAvailablePorts(5);
 
   await mkdir(path.dirname(worktree), { recursive: true });
   await run("git", ["show-ref", "--verify", "refs/heads/develop"], {
@@ -73,7 +73,7 @@ async function createTask(taskName) {
   });
   await writeFile(
     path.join(worktree, ".env"),
-    renderTaskEnvironment(taskName, [webPort, apiPort, postgresPort]),
+    renderTaskEnvironment(taskName, ports),
     { mode: 0o600 },
   );
   await writeFile(

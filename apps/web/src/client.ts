@@ -1,6 +1,16 @@
 import {
+  desktop,
+  platform,
+  call,
+  local,
+  preferences,
+  type HistoryEntry,
+} from "./platform";
+import type { TlsSettings } from "../../../common/api/rest";
+import {
   newItem,
   lineage,
+  tlsPolicy,
   type Item,
   type Library,
   type Kind,
@@ -18,6 +28,8 @@ export interface Tab {
   pane: string;
   editing: boolean;
   timeout: number;
+  verify: boolean | undefined;
+  historical?: boolean;
   running: AbortController | null;
   result: Result | null;
   failure: string;
@@ -54,6 +66,7 @@ function makeTab(item: Item, modified: boolean): Tab {
           ? "Headers"
           : "Variables",
     timeout: 30,
+    verify: undefined,
     running: null,
     result: null,
     failure: "",
@@ -61,7 +74,90 @@ function makeTab(item: Item, modified: boolean): Tab {
   };
 }
 // A browser tab owns its drafts and responses. Only saved records enter the library.
+export interface SavedContext {
+  workspace: string;
+  environment: string | null;
+  active: number;
+  collection: string;
+  closed: string[];
+  search: string;
+  tabs: {
+    id: string;
+    draft?: Item;
+    saved?: Item | null;
+    pane: string;
+    timeout: number;
+  }[];
+}
 export class Client {
+  readonly key = crypto.randomUUID();
+  visible = true;
+  collection = "";
+  closed: string[] = [];
+  search = "";
+  initial?: SavedContext;
+  tls: TlsSettings = { verify: true, overrides: {} };
+  changed: () => void = () => {};
+  newContext: (id: string) => void = () => {};
+  historyVersion = 0;
+  treeSearch(value: string) {
+    this.search = value;
+    this.notify();
+  }
+  collapse(value: string[]) {
+    this.closed = value;
+    this.notify();
+  }
+  snapshotContext(includeDrafts: boolean): SavedContext {
+    const tabs = this.tabs.filter(
+      (t) => !t.historical && (t.item.id || (includeDrafts && t.modified)),
+    );
+    return {
+      workspace: this.workspace,
+      environment: this.environment,
+      active: this.active ? tabs.indexOf(this.active) : -1,
+      collection: this.collection,
+      closed: this.closed,
+      search: this.search,
+      tabs: tabs.map((t) => ({
+        id: t.item.id,
+        pane: t.pane,
+        timeout: t.timeout,
+        ...(t.modified && includeDrafts
+          ? { draft: t.item, saved: t.saved }
+          : {}),
+      })),
+    };
+  }
+  async restoreContext(state: SavedContext) {
+    const tabs: Tab[] = [];
+    for (const entry of state.tabs) {
+      const exists = this.library.entries.find((e) => e.id === entry.id);
+      if (entry.draft) {
+        const t = makeTab(entry.draft, true);
+        t.saved = entry.saved ?? null;
+        t.conflict = !!entry.id && entry.draft.revision !== exists?.revision;
+        tabs.push({ ...t, pane: entry.pane, timeout: entry.timeout });
+      } else if (exists) {
+        const item = await this.call<Item>("/items/" + entry.id);
+        tabs.push({
+          ...makeTab(item, false),
+          pane: entry.pane,
+          timeout: entry.timeout,
+        });
+      }
+    }
+    this.tabs = tabs;
+    this.focus(state.active < 0 ? undefined : tabs[state.active]);
+  }
+  inspect(entry: HistoryEntry) {
+    const t = makeTab(entry.item, false);
+    t.result = entry.result;
+    t.failure = entry.failure;
+    t.historical = true;
+    this.tabs.push(t);
+    this.focus(t);
+  }
   readonly base: string;
   readonly path: string;
   readonly user: string;
@@ -76,11 +172,16 @@ export class Client {
   private generation = 0;
   private pending = Promise.resolve();
   private listeners = new Set<() => void>();
-  constructor(workspace: string, user: string) {
+  constructor(
+    readonly workspace: string,
+    user: string,
+  ) {
     this.path = "/workspaces/" + workspace;
     this.base = "/api" + this.path + "/rest";
     this.user = user;
-    this.environment = sessionStorage.getItem(this.base + user);
+    this.environment = desktop
+      ? null
+      : sessionStorage.getItem(this.base + user);
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -91,10 +192,15 @@ export class Client {
   snapshot = () => this.serial;
   notify() {
     this.serial++;
+    this.changed();
     for (const listener of this.listeners) listener();
   }
   setEnvironment(id: string | null) {
     this.environment = id;
+    if (desktop) {
+      this.notify();
+      return;
+    }
     if (id) sessionStorage.setItem(this.base + this.user, id);
     else sessionStorage.removeItem(this.base + this.user);
     this.notify();
@@ -119,24 +225,13 @@ export class Client {
     method = "POST",
     signal?: AbortSignal,
   ): Promise<T> {
-    const res = await fetch(this.base + suffix, {
-      method: body ? method : "GET",
-      headers: {
-        "X-TGAM-User": this.user,
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body ? JSON.stringify(body) : null,
-      signal: signal ?? null,
-    });
-    if (res.status === 401) {
-      this.reset();
-      window.location.reload();
-    }
-    if (!res.ok) {
-      const data = (await res.json()) as { error: string };
-      throw new RequestError(res.status, data.error);
-    }
-    return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+    return call<T>(
+      this.path + "/rest" + suffix,
+      body,
+      method,
+      signal,
+      this.user,
+    );
   }
   reset = () => {
     this.generation++;
@@ -156,10 +251,18 @@ export class Client {
   }
   private async syncLibrary(force: boolean, generation: number) {
     if (generation !== this.generation) return;
-    const next = await this.call<Library | { version: number }>(
-      force ? "" : "?since=" + String(this.library.version),
+    const next = await this.call<
+      (Library | { version: number }) & { tls: TlsSettings }
+    >(
+      force
+        ? "?settings=1"
+        : "?settings=1&since=" + String(this.library.version),
     );
     if (generation !== this.generation) return;
+    if (JSON.stringify(this.tls) !== JSON.stringify(next.tls)) {
+      this.tls = next.tls;
+      this.notify();
+    }
     if (this.offline) {
       this.offline = false;
       this.notify();
@@ -170,7 +273,7 @@ export class Client {
       this.setEnvironment(null);
     for (const t of [...this.tabs]) {
       const id = t.item.id;
-      if (!id || t.saving) continue;
+      if (!id || t.saving || t.historical) continue;
       const fresh = entries.find((e) => e.id === id);
       if (fresh && fresh.revision <= t.item.revision) continue;
       if (t.modified) {
@@ -202,11 +305,27 @@ export class Client {
   start() {
     let stopped = false;
     let timer: number | undefined;
+    let delay = 2000;
+    const ended = () => stopped;
     const sync = async () => {
       try {
+        if (ended()) return;
+        if (platform.locked) {
+          timer = window.setTimeout(() => {
+            void sync();
+          }, 2000);
+          return;
+        }
         const first = this.library.version < 0;
         await this.refresh(false);
-        if (first && !stopped) {
+        delay = 2000;
+        if (this.initial && !stopped) {
+          await this.restoreContext(this.initial);
+          delete this.initial;
+          this.notify();
+        } else if (first && desktop && this.collection && !stopped) {
+          await this.open(this.collection);
+        } else if (first && !desktop && !stopped) {
           const id = location.pathname.split("/requests/")[1];
           if (id) {
             if (
@@ -224,19 +343,21 @@ export class Client {
           this.report("Workspace unavailable.");
           return;
         }
+        delay = Math.min(30000, delay * 2);
         this.offline = true;
         this.notify();
       }
       if (!stopped)
         timer = window.setTimeout(() => {
           void sync();
-        }, 2000);
+        }, delay);
     };
     void sync();
     const warn = (e: BeforeUnloadEvent) => {
-      if (this.tabs.some((t) => t.modified)) e.preventDefault();
+      if (!desktop && this.tabs.some((t) => t.modified)) e.preventDefault();
     };
     const links = (e: MouseEvent) => {
+      if (desktop) return;
       const link = e.target instanceof Element ? e.target.closest("a") : null;
       if (
         !link ||
@@ -255,11 +376,21 @@ export class Client {
     };
     const keys = (e: KeyboardEvent) => {
       if (
+        !this.visible ||
+        platform.locked ||
         !(e.ctrlKey || e.metaKey) ||
         !this.active ||
         document.querySelector("dialog[open]")
       )
         return;
+      if (desktop && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        const t = this.active;
+        this.guard([t], () => {
+          this.drop(t);
+        });
+      }
+      if (this.active.historical) return;
       if (e.key.toLowerCase() === "s") {
         e.preventDefault();
         this.requestSave(this.active);
@@ -270,14 +401,12 @@ export class Client {
       }
     };
     window.addEventListener("beforeunload", warn);
-    window.addEventListener("tgam-reset", this.reset);
     document.addEventListener("click", links);
     document.addEventListener("keydown", keys);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
       window.removeEventListener("beforeunload", warn);
-      window.removeEventListener("tgam-reset", this.reset);
       document.removeEventListener("click", links);
       document.removeEventListener("keydown", keys);
     };
@@ -285,7 +414,8 @@ export class Client {
   focus(t?: Tab) {
     this.active = t;
     const id = t?.item.kind === "request" ? t.item.id : "";
-    history.replaceState(null, "", this.path + (id ? "/requests/" + id : ""));
+    if (!desktop)
+      history.replaceState(null, "", this.path + (id ? "/requests/" + id : ""));
     this.report("");
   }
   patch(t: Tab, changes: Partial<Tab>) {
@@ -310,10 +440,10 @@ export class Client {
     });
   }
   async open(id: string) {
-    let tab = this.tabs.find((t) => t.item.id === id);
+    let tab = this.tabs.find((t) => !t.historical && t.item.id === id);
     if (!tab) {
       const item = await this.call<Item>("/items/" + id);
-      tab = this.tabs.find((t) => t.item.id === id);
+      tab = this.tabs.find((t) => !t.historical && t.item.id === id);
       if (!tab) {
         tab = makeTab(item, false);
         this.tabs.push(tab);
@@ -484,18 +614,32 @@ export class Client {
       });
     });
   }
+  private locked() {
+    return platform.locked;
+  }
   async send(t: Tab) {
     if (t.running) return;
+    if (this.locked() || t.historical) return;
+    const item = t.item,
+      environment = this.environment,
+      time = Date.now();
     const running = new AbortController();
     this.patch(t, { running, failure: "", result: null });
     try {
+      // Pin the displayed policy for this send, even if another device updates it mid-flight.
+      const parents =
+        item.parent && this.library.entries.some((e) => e.id === item.parent)
+          ? lineage(this.library.entries, item.parent)
+          : [];
+      const { verify } = tlsPolicy(this.tls, parents, t.verify);
       const result = await this.call<Result>(
         "/execute",
-        { item: t.item, environment: this.environment, timeout: t.timeout },
+        { item, environment, timeout: t.timeout, verify },
         "POST",
         running.signal,
       );
-      this.patch(t, { result });
+      if (!running.signal.aborted) this.patch(t, { result });
+      else this.patch(t, { failure: "Request cancelled." });
     } catch (err) {
       this.patch(t, {
         failure: running.signal.aborted
@@ -504,6 +648,33 @@ export class Client {
       });
     } finally {
       this.patch(t, { running: null });
+      if (
+        desktop &&
+        platform.access &&
+        preferences.history &&
+        !platform.locked
+      ) {
+        const result = t.result
+          ? {
+              ...t.result,
+              headers: t.result.headers.filter(
+                ([k]) =>
+                  !/^(set-cookie|authorization|proxy-authorization)$/i.test(k),
+              ),
+            }
+          : null;
+        try {
+          await local(
+            "append",
+            { item, environment, time, result, failure: t.failure },
+            this.workspace,
+          );
+          this.historyVersion++;
+          this.notify();
+        } catch (err) {
+          this.report(errorMessage(err));
+        }
+      }
     }
   }
 }

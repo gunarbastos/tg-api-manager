@@ -1,3 +1,4 @@
+import { desktop } from "./session.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "./database/transaction.js";
@@ -19,6 +20,8 @@ import { readValues, storeValue } from "./personal.js";
 import { execute } from "./execute.js";
 import {
   lineage,
+  tlsPolicy,
+  type TlsSettings,
   type Item,
   type Move,
   type Execution,
@@ -51,11 +54,7 @@ export function restRoutes(
   ) {
     const w = req.params.workspace.toLowerCase();
     const user = (await current(req))?.id;
-    if (
-      !user ||
-      (req.headers["x-tgam-user"] && req.headers["x-tgam-user"] !== user)
-    )
-      throw new Problem("Sign in to continue.", 401);
+    if (!user) throw new Problem("Sign in to continue.", 401);
     return transaction(pool, async (db) => {
       const rights = await access(db, w, user, change !== "read");
       const result = await run({ db, w, user, rights });
@@ -67,14 +66,65 @@ export function restRoutes(
       return result;
     });
   }
-  app.get<{ Params: Params; Querystring: { since?: string } }>(
-    path,
-    async (req) =>
-      scoped(req, "read", async ({ db, w, user, rights }) =>
+  async function tls(
+    db: PoolClient,
+    w: string,
+    user: string,
+  ): Promise<TlsSettings> {
+    const { rows } = await db.query<TlsSettings>(
+      `
+      SELECT verify_tls AS verify, COALESCE((SELECT json_object_agg(item_id,verify)
+        FROM personal_tls WHERE workspace_id=$1 AND user_id=$2),'{}'::json) AS overrides
+      FROM users WHERE id=$2`,
+      [w, user],
+    );
+    if (!rows[0]) unavailable();
+    return rows[0];
+  }
+  app.get<{
+    Params: Params;
+    Querystring: { since?: string; settings?: string };
+  }>(path, async (req) =>
+    scoped(req, "read", async ({ db, w, user, rights }) => {
+      const data =
         String(rights.version) === req.query.since
           ? { version: rights.version }
-          : library(db, w, user, rights.version),
-      ),
+          : await library(db, w, user, rights.version);
+      return req.query.settings === "1"
+        ? { ...data, tls: await tls(db, w, user) }
+        : data;
+    }),
+  );
+  app.post<{ Params: Params; Body: { verify: boolean | null } | null }>(
+    path + "/tls/:id",
+    async (req, reply) => {
+      await scoped(req, "personal", async ({ db, w, user }) => {
+        const id = req.params.id,
+          verify = req.body?.verify;
+        if (
+          !uuid.test(id) ||
+          !(
+            await db.query(
+              "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind IN ('folder','collection')",
+              [w, id],
+            )
+          ).rowCount
+        )
+          unavailable();
+        if (verify === null)
+          await db.query(
+            "DELETE FROM personal_tls WHERE workspace_id=$1 AND user_id=$2 AND item_id=$3",
+            [w, user, id],
+          );
+        else if (typeof verify === "boolean")
+          await db.query(
+            "INSERT INTO personal_tls VALUES ($1,$2,$3,$4) ON CONFLICT(workspace_id,user_id,item_id) DO UPDATE SET verify=excluded.verify",
+            [w, user, id, verify],
+          );
+        else throw new Problem("Invalid TLS setting.");
+      });
+      return reply.code(204).send();
+    },
   );
   app.get<{ Params: Params }>(path + "/items/:id", async (req) =>
     scoped(req, "read", ({ db, w }) => detail(db, w, req.params.id)),
@@ -134,63 +184,79 @@ export function restRoutes(
       return reply.code(204).send();
     },
   );
-  app.post<{ Params: Params; Body: Execution | null }>(
-    path + "/execute",
-    large,
-    async (req, reply) => {
-      const abort = new AbortController();
-      reply.raw.once("close", () => {
-        if (!reply.raw.writableEnded) abort.abort();
-      });
-      const prepared = await scoped(req, "read", async ({ db, w, user }) => {
-        if (
-          !req.body ||
-          !Number.isInteger(req.body.timeout) ||
-          req.body.timeout < 1 ||
-          req.body.timeout > 300
-        )
-          throw new Problem("Set the timeout to 1–300 seconds.");
-        const { item, environment } = req.body;
-        validate(item, true);
-        const tree = await entries(db, w);
-        if (
-          item.kind !== "request" ||
-          (item.id &&
-            !tree.some((e) => e.id === item.id && e.kind === "request"))
-        )
-          unavailable();
-        const env = tree.find(
-          (e) => e.kind === "environment" && e.id === environment,
+  for (const native of [false, true])
+    app.post<{ Params: Params; Body: Execution | null }>(
+      path + (native ? "/prepare" : "/execute"),
+      large,
+      async (req, reply) => {
+        if (native !== desktop(req))
+          throw new Problem("Wrong execution client.", 403);
+        const abort = new AbortController();
+        reply.raw.once("close", () => {
+          if (!reply.raw.writableEnded) abort.abort();
+        });
+        const prepared = await scoped(req, "read", async ({ db, w, user }) => {
+          if (
+            !req.body ||
+            !Number.isInteger(req.body.timeout) ||
+            req.body.timeout < 1 ||
+            req.body.timeout > 300
+          )
+            throw new Problem("Set the timeout to 1–300 seconds.");
+          const { item, environment, verify } = req.body;
+          if (verify !== undefined && typeof verify !== "boolean")
+            throw new Problem("Invalid TLS setting.");
+          validate(item, true);
+          const tree = await entries(db, w);
+          if (
+            item.kind !== "request" ||
+            (item.id &&
+              !tree.some((e) => e.id === item.id && e.kind === "request"))
+          )
+            unavailable();
+          const env = tree.find(
+            (e) => e.kind === "environment" && e.id === environment,
+          );
+          const workspace = tree.find((e) => e.kind === "workspace");
+          if (
+            !workspace ||
+            (!env && environment !== null) ||
+            (item.parent &&
+              !tree.some(
+                (e) =>
+                  e.id === item.parent &&
+                  ["folder", "collection"].includes(e.kind),
+              ))
+          )
+            unavailable();
+          const personal = await readValues(db, master, w, user, environment);
+          try {
+            const parents = [workspace, ...lineage(tree, item.parent)];
+            return {
+              ...tlsPolicy(await tls(db, w, user), parents, verify),
+              ...prepare(
+                item,
+                parents,
+                env?.settings.variables ?? [],
+                personal,
+              ),
+            };
+          } catch (err) {
+            throw new Problem(
+              err instanceof PreparationError
+                ? err.message
+                : "Could not prepare the request.",
+            );
+          }
+        });
+        if (native) return prepared;
+        return execute(
+          prepared,
+          req.body?.timeout ?? 30,
+          abort.signal,
+          undefined,
+          prepared.verify,
         );
-        const workspace = tree.find((e) => e.kind === "workspace");
-        if (
-          !workspace ||
-          (!env && environment !== null) ||
-          (item.parent &&
-            !tree.some(
-              (e) =>
-                e.id === item.parent &&
-                ["folder", "collection"].includes(e.kind),
-            ))
-        )
-          unavailable();
-        const personal = await readValues(db, master, w, user, environment);
-        try {
-          return prepare(
-            item,
-            [workspace, ...lineage(tree, item.parent)],
-            env?.settings.variables ?? [],
-            personal,
-          );
-        } catch (err) {
-          throw new Problem(
-            err instanceof PreparationError
-              ? err.message
-              : "Could not prepare the request.",
-          );
-        }
-      });
-      return execute(prepared, req.body?.timeout ?? 30, abort.signal);
-    },
-  );
+      },
+    );
 }

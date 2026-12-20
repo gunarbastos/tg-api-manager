@@ -53,6 +53,8 @@ async function main() {
           `Web: http://${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.WEB_PORT}`,
           `API: http://${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.API_PORT}/health`,
           `PostgreSQL: ${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.POSTGRES_PORT}`,
+          `Desktop dev: http://127.0.0.1:${environment.DESKTOP_PORT ?? "5174"}`,
+          `Fixture echo: http://127.0.0.1:${environment.TGAM_ECHO_PORT ?? "9081"}`,
           "",
         ].join("\n"),
       );

@@ -8,6 +8,11 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Tauri desktop server profiles, per-installation sessions, workspace tabs and native HTTP/1.1 execution with QUERY bodies.
+- Optional 30-day Remember me on both clients, desktop keyring integration, encrypted recovery and configurable local history.
+- Personal target TLS verification settings with collection, folder and temporary request-tab overrides.
+- Desktop and browser execution markers, native transport tests and isolated browser and WebView smoke checks.
+
 - Initial project foundation for the API, web, and desktop deployables.
 - Isolated Docker Compose development environments and task worktree tooling.
 - Project documentation and automated quality checks.

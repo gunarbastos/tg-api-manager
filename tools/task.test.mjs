@@ -17,7 +17,7 @@ test("rejects empty task names", () => {
 test("renders an isolated task environment", () => {
   const environment = renderTaskEnvironment(
     "api-health",
-    [41000, 41001, 41002],
+    [41000, 41001, 41002, 41003, 41004],
     "secret",
   );
 
@@ -25,5 +25,7 @@ test("renders an isolated task environment", () => {
   assert.match(environment, /WEB_PORT=41000/);
   assert.match(environment, /API_PORT=41001/);
   assert.match(environment, /POSTGRES_PORT=41002/);
+  assert.match(environment, /DESKTOP_PORT=41003/);
+  assert.match(environment, /TGAM_ECHO_PORT=41004/);
   assert.match(environment, /POSTGRES_PASSWORD=secret/);
 });

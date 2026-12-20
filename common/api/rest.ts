@@ -77,7 +77,26 @@ export interface Move {
   before: string | null;
   version: number;
 }
+export interface TlsSettings {
+  verify: boolean;
+  overrides: Record<string, boolean>;
+}
+export function tlsPolicy(
+  settings: TlsSettings,
+  parents: Entry[],
+  override?: boolean,
+) {
+  if (override !== undefined)
+    return { verify: override, source: "Request tab" };
+  for (const parent of [...parents].reverse()) {
+    const value = settings.overrides[parent.id];
+    if (typeof value === "boolean")
+      return { verify: value, source: parent.name };
+  }
+  return { verify: settings.verify, source: "User settings" };
+}
 export interface Execution {
+  verify?: boolean;
   item: Item;
   environment: string | null;
   timeout: number;

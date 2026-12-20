@@ -1,54 +1,59 @@
+import { restore } from "./session";
+import {
+  call,
+  desktop,
+  platform,
+  profiles,
+  preferences,
+  local,
+  RequestError,
+} from "./platform";
+export { RequestError, errorMessage } from "./platform";
+export const api = call;
 import type {
-  ApiError,
   AuthResponse,
   SetupStatus,
   WorkspaceList,
   WorkspaceResponse,
 } from "../../../common/api/index.js";
 
-export class RequestError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-export function errorMessage(error: unknown) {
-  return error instanceof RequestError
-    ? error.message
-    : "Could not reach TGAM. Try again.";
-}
-
-export async function api<T>(
-  path: string,
-  body?: object,
-  method: "POST" | "PATCH" = "POST",
-): Promise<T> {
-  const response = await fetch(
-    "/api" + path,
-    body
-      ? {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {},
-  );
-  if (!response.ok) {
-    const data = (await response.json()) as ApiError;
-    throw new RequestError(response.status, data.error);
-  }
-  return response.status === 204
-    ? (undefined as T)
-    : ((await response.json()) as T);
-}
-
 export async function load() {
+  if (desktop) {
+    const config = await profiles();
+    const profile = config.servers.find((s) => s.id === config.selected);
+    if (!profile) return { view: "servers" } as const;
+    platform.server = profile.id;
+    platform.name = profile.name;
+    platform.warning = config.warning;
+    const protocol = await api<{ service: string; protocol: number }>(
+      "/desktop",
+    );
+    if (protocol.service !== "tgam-api" || protocol.protocol !== 1)
+      throw new RequestError(0, "Incompatible TGAM installation.");
+  }
   const { required } = await api<SetupStatus>("/setup");
   if (required) return { view: "setup" } as const;
   try {
     const { user } = await api<AuthResponse>("/auth/me");
+    platform.user = user.id;
+    await api("/auth/renew", {});
+    if (desktop) {
+      try {
+        Object.assign(preferences, await local<object>("preferences"));
+        platform.layout = await local<string | null>("layout");
+      } catch {
+        platform.access = false;
+        platform.warning =
+          "Secure storage unavailable. Local history and recovery are disabled.";
+      }
+    }
     const { workspaces } = await api<WorkspaceList>("/workspaces");
+    const saved = await restore(workspaces).catch(() => {
+      platform.access = false;
+      platform.warning =
+        "Could not restore local data. History and recovery are disabled to protect existing drafts.";
+      return null;
+    });
     let current;
     const path = window.location.pathname.replace(/\/requests\/[^/]+$/, "");
     if (/^\/workspaces\/[a-f0-9-]+$/i.test(path)) {
@@ -63,6 +68,7 @@ export async function load() {
       view: "signedIn",
       user,
       workspaces,
+      saved,
       current,
       home: path === "/",
     } as const;
@@ -74,13 +80,16 @@ export async function load() {
 }
 export type Page = Awaited<ReturnType<typeof load>>;
 
-const channel = new BroadcastChannel("tgam-auth");
-channel.onmessage = () => {
-  window.dispatchEvent(new Event("tgam-reset"));
-  window.location.reload();
-};
+const channel = desktop ? null : new BroadcastChannel("tgam-auth");
+if (channel)
+  channel.onmessage = () => {
+    if (platform.user) {
+      platform.locked = true;
+      window.dispatchEvent(new Event("tgam-lock"));
+    } else window.location.reload();
+  };
 export function authChanged() {
-  channel.postMessage("changed");
-  channel.close();
+  channel?.postMessage("changed");
+  channel?.close();
   window.location.reload();
 }

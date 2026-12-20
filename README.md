@@ -3,18 +3,20 @@
 Tio Gunny's API Manager (TGAM) is a private, self-hosted API workspace for the
 parts of Postman and Requestly that this project actually needs.
 
-The web client supports local accounts, shared workspaces, collections and a
+The browser and Tauri desktop clients support local accounts, shared workspaces, collections and a
 REST editor with first-class `QUERY` support. Send a draft through the TGAM API
 using inherited headers, authorization and environment variables. See the
 [browser walkthrough](docs/rest-qa.md) and [outbound configuration](docs/development.md#outbound-http).
-Desktop server selection, sign-in and native execution are planned next.
+The desktop client connects to a named TGAM installation and sends the
+prepared request directly from the user's machine. See the
+[desktop walkthrough](docs/desktop-qa.md).
 
 ## Repository layout
 
 ```text
 apps/api/       Fastify backend
 apps/web/       React web client
-apps/desktop/   Tauri desktop shell
+apps/desktop/   Tauri, native HTTP transport and encrypted local storage
 common/api/     API contracts shared by the clients and backend
 docs/           Project documentation
 tools/          Development and task-isolation tooling
@@ -27,7 +29,8 @@ Requirements:
 - Node.js 26
 - npm
 - Docker with Docker Compose
-- Rust and the platform prerequisites required by Tauri
+- Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- OpenSSL CLI for self-signed loopback tests on Linux
 
 Create the worktree-local configuration and start the stack:
 

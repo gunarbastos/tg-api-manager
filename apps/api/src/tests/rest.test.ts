@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { formatJson } from "../../../../common/api/json.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -247,3 +248,27 @@ void test("formatting JSON preserves exact numbers, duplicated keys and quoted p
   );
   assert.equal(formatJson("["), null);
 });
+
+void test(
+  "target TLS bypass is per execution and verification is restored",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const fixture = spawn("node", ["tools/tls-fixture.mjs"]);
+    t.after(() => {
+      fixture.stdin.end();
+    });
+    const [data] = (await once(fixture.stdout, "data")) as [Buffer];
+    const url = new URL(data.toString().trim());
+    const run = (verify?: boolean) =>
+      execute(
+        { address: url.href, method: "QUERY", body: "test", headers: [] },
+        3,
+        new AbortController().signal,
+        { public: false, privateTargets: [url.host] },
+        verify,
+      );
+    await assert.rejects(run(), /TLS certificate/);
+    assert.equal((await run(false)).body, "QUERY");
+    await assert.rejects(run(), /TLS certificate/);
+  },
+);

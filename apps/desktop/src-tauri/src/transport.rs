@@ -1,0 +1,570 @@
+// TGAM API and target transfers never share handles, cookies, connection pools or credentials.
+use curl::{
+    easy::{Easy2, Handler, HttpVersion, List, WriteError},
+    multi::Multi,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    net::{IpAddr, ToSocketAddrs},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+use tauri::Url;
+
+pub type Cancel = Arc<AtomicBool>;
+type Outcome<T> = Result<T, String>;
+const MIB: usize = 1024 * 1024;
+const POLL: Duration = Duration::from_millis(25);
+
+#[derive(Deserialize)]
+pub struct Request {
+    pub method: String,
+    pub address: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    pub verify: bool,
+}
+#[derive(Serialize, Debug)]
+pub struct Response {
+    pub status: u32,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    pub elapsed: u128,
+    pub bytes: usize,
+}
+impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+#[derive(Default)]
+struct Sink {
+    headers: Vec<(String, String)>,
+    buffer: Vec<u8>,
+    limit: usize,
+    header_size: usize,
+    overflow: bool,
+}
+impl Handler for Sink {
+    fn write(&mut self, data: &[u8]) -> Result<usize, WriteError> {
+        if self.buffer.len() + data.len() > self.limit {
+            self.overflow = true;
+            return Ok(0);
+        }
+        self.buffer.extend(data);
+        Ok(data.len())
+    }
+    fn header(&mut self, data: &[u8]) -> bool {
+        self.header_size += data.len();
+        if self.header_size > 65536 {
+            self.overflow = true;
+            return false;
+        }
+        if data.starts_with(b"HTTP/") {
+            self.headers.clear();
+        } else if let Some(i) = data.iter().position(|b| *b == b':') {
+            self.headers.push((
+                String::from_utf8_lossy(&data[..i]).into_owned(),
+                data[i + 1..]
+                    .iter()
+                    .copied()
+                    .map(char::from)
+                    .collect::<String>()
+                    .trim()
+                    .to_owned(),
+            ));
+        }
+        true
+    }
+}
+
+pub fn parse(raw: &str) -> Outcome<Url> {
+    let mut url = Url::parse(raw).map_err(|_| "Invalid URL.")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !raw
+            .to_ascii_lowercase()
+            .starts_with(&format!("{}://", url.scheme()))
+        || url.host_str().is_none()
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.as_str().len() > 32768
+        || raw.contains(['\r', '\n', '\0', '\\'])
+    {
+        return Err("Enter an HTTP or HTTPS URL without embedded credentials.".into());
+    }
+    url.set_fragment(None);
+    Ok(url)
+}
+fn blocked(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => {
+            let [a, b, _, _] = v.octets();
+            a == 0
+                || a >= 224
+                || (a == 169 && b == 254)
+                || matches!(v.octets(), [100, 100, 100, 200] | [168, 63, 129, 16])
+        }
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            v.is_unicast_link_local()
+                || v.is_multicast()
+                || (!v.is_loopback() && s[..6] == [0; 6])
+                || s[..2] == [0x2001, 0]
+                || s[0] == 0x2002
+                || s[..2] == [0x64, 0xff9b]
+                || s == [0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254]
+        }
+    }
+}
+fn check(cancel: &Cancel, deadline: Instant) -> Outcome<()> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Request cancelled.".into());
+    }
+    if Instant::now() >= deadline {
+        return Err("Request timed out.".into());
+    }
+    Ok(())
+}
+fn resolve(url: &Url, cancel: &Cancel, deadline: Instant) -> Outcome<IpAddr> {
+    let host = url
+        .host_str()
+        .ok_or("Missing host.")?
+        .trim_matches(['[', ']'])
+        .to_owned();
+    let port = url.port_or_known_default().ok_or("Invalid port.")?;
+    // OS DNS may block. Discard late results, never let a resolver initiate I/O to the target.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            (host.as_str(), port)
+                .to_socket_addrs()
+                .map(|a| a.map(|v| v.ip()).collect::<Vec<_>>()),
+        );
+    });
+    loop {
+        check(cancel, deadline)?;
+        match rx.recv_timeout(POLL) {
+            Ok(Ok(ips)) if !ips.is_empty() => {
+                if ips.iter().copied().any(blocked)
+                    || (url.scheme() == "http"
+                        && url.host_str() == Some("localhost")
+                        && ips.iter().any(|ip| !ip.is_loopback()))
+                {
+                    return Err("Blocked destination.".into());
+                }
+                return Ok(ips[0]);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            _ => return Err("DNS lookup failed.".into()),
+        }
+    }
+}
+fn headers(req: &Request) -> Outcome<List> {
+    let mut list = List::new();
+    let mut size = 64;
+    for (name, value) in &req.headers {
+        size += name.len() + value.len() + 2;
+        if size > 65536
+            || tauri::http::HeaderName::from_bytes(name.as_bytes()).is_err()
+            || tauri::http::HeaderValue::from_str(value).is_err()
+        {
+            return Err("Invalid or oversized HTTP headers.".into());
+        }
+        let key = name.to_ascii_lowercase();
+        if key.starts_with("proxy-")
+            || matches!(
+                key.as_str(),
+                "host"
+                    | "content-length"
+                    | "accept-encoding"
+                    | "connection"
+                    | "keep-alive"
+                    | "upgrade"
+                    | "expect"
+                    | "te"
+                    | "trailer"
+                    | "transfer-encoding"
+            )
+        {
+            return Err("Remove transport-managed headers before sending.".into());
+        }
+        let line = if value.is_empty() {
+            format!("{name};")
+        } else {
+            format!("{name}: {value}")
+        };
+        list.append(&line).map_err(net)?;
+    }
+    for name in ["Content-Type", "Accept", "Expect"] {
+        if !req
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
+            list.append(&format!("{name}:")).map_err(net)?;
+        }
+    }
+    list.append("Accept-Encoding: identity").map_err(net)?;
+    list.append("Connection: close").map_err(net)?;
+    Ok(list)
+}
+fn net(e: curl::Error) -> String {
+    match e.code() {
+        7 => "Connection failed. Check the desktop network and target port.".into(),
+        28 => "Request timed out.".into(),
+        35 | 51 | 60 | 77 | 90 => {
+            "TLS failed. Check the certificate, hostname and protocol.".into()
+        }
+        n => format!("HTTP transport failed (curl {n})."),
+    }
+}
+fn multi(_: curl::MultiError) -> String {
+    "Could not run HTTP transfer.".into()
+}
+fn once(
+    req: &Request,
+    url: &Url,
+    cancel: &Cancel,
+    deadline: Instant,
+    limit: usize,
+) -> Outcome<Response> {
+    let mut easy = Easy2::new(Sink {
+        limit,
+        ..Sink::default()
+    });
+    easy.http_headers(headers(req)?).map_err(net)?;
+    let ip = resolve(url, cancel, deadline)?;
+    let port = url.port_or_known_default().ok_or("Invalid port.")?;
+    let addr = if ip.is_ipv6() {
+        format!("[{ip}]")
+    } else {
+        ip.to_string()
+    };
+    let mut mapping = List::new();
+    mapping.append(&format!("::{addr}:{port}")).map_err(net)?;
+    easy.connect_to(mapping).map_err(net)?;
+    easy.url(url.as_str()).map_err(net)?;
+    easy.proxy("").map_err(net)?;
+    easy.http_version(HttpVersion::V11).map_err(net)?;
+    easy.ssl_verify_peer(req.verify).map_err(net)?;
+    easy.ssl_verify_host(req.verify).map_err(net)?;
+    if req.method == "HEAD" && req.body.is_empty() {
+        easy.nobody(true).map_err(net)?;
+    } else if !req.body.is_empty()
+        || matches!(req.method.as_str(), "POST" | "PUT" | "PATCH" | "QUERY")
+    {
+        easy.post_fields_copy(req.body.as_bytes()).map_err(net)?;
+        if req.method == "HEAD" {
+            // CURLOPT_NOBODY would discard an explicitly supplied request body.
+            easy.ignore_content_length(true).map_err(net)?;
+        }
+    }
+    easy.custom_request(&req.method).map_err(net)?;
+    check(cancel, deadline)?;
+    easy.timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(net)?;
+    let engine = Multi::new();
+    let handle = engine.add2(easy).map_err(multi)?;
+    loop {
+        if let Err(error) = check(cancel, deadline) {
+            engine.remove2(handle).map_err(multi)?;
+            return Err(error);
+        }
+        if engine.perform().map_err(multi)? == 0 {
+            break;
+        }
+        engine.wait(&mut [], POLL).map_err(multi)?;
+    }
+    let mut result = None;
+    engine.messages(|message| result = message.result_for2(&handle));
+    let mut easy = engine.remove2(handle).map_err(multi)?;
+    if easy.get_ref().overflow {
+        return Err("Response exceeds the size limit.".into());
+    }
+    result.ok_or("No HTTP result.")?.map_err(net)?;
+    let status = easy.response_code().map_err(net)?;
+    let sink = easy.get_mut();
+    if req.method == "HEAD" {
+        sink.buffer.clear();
+    }
+    Ok(Response {
+        status,
+        headers: std::mem::take(&mut sink.headers),
+        bytes: sink.buffer.len(),
+        body: String::from_utf8_lossy(&sink.buffer).into_owned(),
+        elapsed: 0,
+    })
+}
+
+pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
+    let url = parse(&req.address)?;
+    if !req.verify {
+        return Err("TGAM requires TLS verification.".into());
+    }
+    once(
+        &req,
+        &url,
+        cancel,
+        Instant::now() + Duration::from_secs(30),
+        32 * MIB,
+    )
+}
+pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
+    if !(1..=300).contains(&seconds)
+        || !matches!(
+            req.method.as_str(),
+            "GET" | "QUERY" | "POST" | "PATCH" | "PUT" | "DELETE" | "HEAD" | "OPTIONS"
+        )
+        || req.body.len() > MIB
+    {
+        return Err("Invalid method, timeout or body size.".into());
+    }
+    let mut url = parse(&req.address)?;
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(seconds);
+    for _ in 0..=5 {
+        let mut res = once(&req, &url, cancel, deadline, 2 * MIB)?;
+        if let Some(location) = res
+            .header("location")
+            .filter(|_| matches!(res.status, 301 | 302 | 303 | 307 | 308))
+        {
+            let next = url.join(location).map_err(|_| "Invalid redirect.")?;
+            if next.origin() != url.origin() {
+                return Err("Blocked redirect to another origin.".into());
+            }
+            url = parse(next.as_str())?;
+            if (res.status == 303 && req.method != "HEAD")
+                || (matches!(res.status, 301 | 302) && req.method == "POST")
+            {
+                req.method = "GET".into();
+                req.body.clear();
+            }
+        } else {
+            res.elapsed = start.elapsed().as_millis();
+            return Ok(res);
+        }
+    }
+    Err("Too many redirects.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+    fn request(port: u16, method: &str) -> Request {
+        Request {
+            address: format!("http://127.0.0.1:{port}/products?tag=a&tag=b"),
+            method: method.to_string(),
+            body: "São Paulo".into(),
+            verify: true,
+            headers: vec![
+                ("Content-Type".into(), "text/plain".into()),
+                ("X-Test".into(), "first".into()),
+                ("X-Test".into(), "second".into()),
+            ],
+        }
+    }
+    #[test]
+    fn real_wire_methods() {
+        for method in [
+            "QUERY", "POST", "PUT", "GET", "DELETE", "OPTIONS", "PATCH", "HEAD",
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let req = request(server.local_addr().unwrap().port(), method);
+            let body = req.body.clone();
+            let listener = thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut buf = [0; 2048];
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    assert_ne!(n, 0);
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(i) = bytes.windows(4).position(|s| s == b"\r\n\r\n")
+                        && bytes.len() >= i + 4 + body.len()
+                    {
+                        break;
+                    }
+                }
+                let wire = String::from_utf8(bytes).unwrap();
+                assert!(wire.starts_with(&format!("{method} /products?tag=a&tag=b HTTP/1.1\r\n")));
+                assert!(wire.contains("X-Test: first\r\nX-Test: second\r\n"));
+                assert!(wire.contains("Content-Type: text/plain\r\n"));
+                assert!(!wire.contains("Origin:") && !wire.contains("Cookie:"));
+                assert!(wire.ends_with(&body));
+                stream
+                    .write_all(
+                        b"HTTP/1.1 422 Test\r\nContent-Length: 2\r\nX-A: a\r\nX-A: b\r\n\r\nok",
+                    )
+                    .unwrap();
+            });
+            let res = execute(req, 3, &Cancel::default()).unwrap();
+            assert_eq!(res.status, 422);
+            assert_eq!(res.headers.len(), 3);
+            assert_eq!(res.bytes, if method == "HEAD" { 0 } else { 2 });
+            listener.join().unwrap();
+        }
+    }
+    #[test]
+    fn policy() {
+        for ip in [
+            "169.254.169.254",
+            "::ffff:169.254.169.254",
+            "100.100.100.200",
+            "fd00:ec2::254",
+            "fe80::1",
+            "::",
+            "0.0.0.0",
+        ] {
+            assert!(blocked(ip.parse().unwrap()))
+        }
+        for ip in ["127.0.0.1", "10.0.0.4", "::1", "fd11::1"] {
+            assert!(!blocked(ip.parse().unwrap()))
+        }
+        for u in [
+            "file:///etc/passwd",
+            "http://a:b@host",
+            "https://example.com:0/",
+        ] {
+            assert!(parse(u).is_err())
+        }
+        let mut req = request(80, "GET");
+        for pair in [
+            ("Host", "foo"),
+            ("Transfer-Encoding", "chunked"),
+            ("A", "x\r\nY:z"),
+        ] {
+            req.headers = vec![(pair.0.into(), pair.1.into())];
+            assert!(headers(&req).is_err())
+        }
+    }
+
+    #[test]
+    fn redirect_checks_each_hop_and_limits_response() {
+        for (response, expected) in [
+            (
+                "HTTP/1.1 307 Go\r\nLocation: http://169.254.169.254/\r\nContent-Length: 0\r\n\r\n"
+                    .to_owned(),
+                "Blocked redirect",
+            ),
+            (
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2097153\r\n\r\n{}",
+                    "a".repeat(2097153)
+                ),
+                "Response exceeds",
+            ),
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let req = request(server.local_addr().unwrap().port(), "QUERY");
+            let listener = thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                let _ = stream.read(&mut [0; 2048]).unwrap();
+                let _ = stream.write_all(response.as_bytes());
+            });
+            assert!(
+                execute(req, 3, &Cancel::default())
+                    .unwrap_err()
+                    .contains(expected)
+            );
+            listener.join().unwrap();
+        }
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let req = request(server.local_addr().unwrap().port(), "QUERY");
+        let listener = thread::spawn(move || {
+            for path in ["/products?tag=a&tag=b", "/second"] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut buf = [0; 2048];
+                let n = stream.read(&mut buf).unwrap();
+                assert!(buf[..n].starts_with(format!("QUERY {path} HTTP/1.1").as_bytes()));
+                let response = if path == "/second" {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+                } else {
+                    "HTTP/1.1 307 Redirect\r\nLocation: /second\r\nContent-Length: 0\r\n\r\n"
+                };
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        assert_eq!(execute(req, 3, &Cancel::default()).unwrap().body, "ok");
+        listener.join().unwrap();
+    }
+
+    #[test]
+    fn cancellation_and_timeout_stop_a_stalled_transfer() {
+        for abort in [true, false] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let req = request(server.local_addr().unwrap().port(), "QUERY");
+            let cancel = Cancel::default();
+            let flag = cancel.clone();
+            let listener = thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let _ = stream.read(&mut [0; 2048]).unwrap();
+                if abort {
+                    flag.store(true, Ordering::Release);
+                }
+                let _ = stream.read_to_end(&mut Vec::new());
+            });
+            let error = execute(req, 1, &cancel).unwrap_err();
+            assert_eq!(
+                error,
+                if abort {
+                    "Request cancelled."
+                } else {
+                    "Request timed out."
+                }
+            );
+            listener.join().unwrap();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn self_signed_target_requires_explicit_bypass() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+        };
+        let mut child = Command::new("node")
+            .arg("../../../tools/tls-fixture.mjs")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let address = BufReader::new(child.stdout.take().unwrap())
+            .lines()
+            .next()
+            .unwrap()
+            .unwrap();
+        for verify in [true, false, true] {
+            let mut req = request(1, "QUERY");
+            req.verify = verify;
+            req.address = address.clone();
+            let res = execute(req, 3, &Cancel::default());
+            if verify {
+                assert!(res.unwrap_err().contains("TLS"));
+            } else {
+                assert_eq!(res.unwrap().body, "QUERY");
+            }
+        }
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    }
+}

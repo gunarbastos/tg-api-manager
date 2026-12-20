@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => {
     envDir: repositoryRoot,
     plugins: [react()],
     server: {
-      host: "0.0.0.0",
+      host: environment.TGAM_DESKTOP_DEV ? "127.0.0.1" : "0.0.0.0",
       port,
       strictPort: true,
       // Keep native API state outside the development server's file roots.

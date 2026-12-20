@@ -1,6 +1,8 @@
-import { Client } from "./client";
+import { desktop, platform } from "./platform";
+import { Session } from "./session";
+import { Servers, Settings, Modal } from "./controls";
 import { LibraryView } from "./library";
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import type { Workspace } from "../../../common/api/index.js";
 import { api, authChanged, errorMessage, load, type Page } from "./api";
@@ -14,35 +16,56 @@ if (!root) throw new Error("Missing root element");
 const app = createRoot(root);
 
 function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
-  const { user, home } = page;
-  const [client] = useState(() => new Client(page.current?.id ?? "", user.id));
-  const [current, setCurrent] = useState(page.current);
+  const { user } = page;
+  const [session] = useState(
+    () => new Session(user.id, page.current?.id, page.saved),
+  );
+  useSyncExternalStore(session.subscribe, session.snapshot);
+  useEffect(() => session.start(), [session]);
   const [workspaces, setWorkspaces] = useState(page.workspaces);
+  const [panel, show] = useState<"servers" | "settings" | null>(null);
+  const current = workspaces.find((w) => w.id === session.active?.workspace);
+  const home = desktop ? !current : page.home;
   function edited(saved: Workspace) {
-    setCurrent(saved);
     setWorkspaces((previous) =>
-      previous
-        .map((w) => (w.id === saved.id ? saved : w))
-        .sort(
-          (a, b) =>
-            a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
-            a.owner.username.localeCompare(b.owner.username),
-        ),
+      [...previous.filter((w) => w.id !== saved.id), saved].sort(
+        (a, b) =>
+          a.name.localeCompare(b.name) ||
+          a.owner.username.localeCompare(b.owner.username),
+      ),
     );
+    if (!workspaces.some((w) => w.id === saved.id)) {
+      if (desktop) session.open(saved.id);
+      else window.location.assign("/workspaces/" + saved.id);
+    }
+  }
+  function go(id: string) {
+    switcher.current?.hidePopover();
+    if (id) session.open(id);
+    else session.focus();
   }
   const [dialog, setDialog] = useState<"create" | Workspace | null>(null);
   const switcher = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   function create() {
     switcher.current?.hidePopover();
-    client.guard(client.tabs, () => {
-      setDialog("create");
-    });
+    if (desktop) setDialog("create");
+    else
+      session.guard(() => {
+        setDialog("create");
+      });
   }
   async function signOut() {
     try {
-      await api("/auth/logout", {});
-      window.history.replaceState(null, "", "/");
+      const response = await api<{ revoked: boolean } | undefined>(
+        "/auth/logout",
+        {},
+      );
+      if (response?.revoked === false)
+        window.alert(
+          "Signed out locally. Remote revocation could not be confirmed.",
+        );
+      if (!desktop) window.history.replaceState(null, "", "/");
       authChanged();
     } catch (err) {
       setError(errorMessage(err));
@@ -55,120 +78,241 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
     </button>
   );
   return (
-    <>
-      <header>
-        <a href="/" aria-label="TG API Manager home">
-          <Brand />
-        </a>
-        <span className="divider" />
-        <button
-          className="switch"
-          popoverTarget="switcher"
-          aria-label="Switch workspace"
-        >
-          <Icon name="grid" />
-          <span>{current?.name ?? "Workspaces"}</span>
-          <Icon name="down" />
-        </button>
-        <div popover="auto" className="menu" ref={switcher} id="switcher">
-          <a href="/">
-            <Icon name="grid" />
-            All workspaces
+    <div
+      className={desktop ? "desktop" : ""}
+      onClickCapture={(e) => {
+        if (!desktop || !(e.target instanceof Element)) return;
+        const link = e.target.closest("a");
+        if (!link) return;
+        e.preventDefault();
+        go(link.getAttribute("href")?.split("/")[2] ?? "");
+      }}
+    >
+      {session.locked && (
+        <div className="locked">
+          <Authentication setup={false} reauth={(id) => session.unlock(id)} />
+        </div>
+      )}
+      {session.recovery && !session.locked && <Recovery session={session} />}
+      {panel === "servers" && !session.locked && (
+        <Servers
+          close={() => {
+            show(null);
+          }}
+          leave={(proceed) => {
+            show(null);
+            session.leave(proceed);
+          }}
+        />
+      )}
+      {panel === "settings" && !session.locked && (
+        <Settings
+          close={() => {
+            show(null);
+            session.clients.forEach((c) => {
+              c.run(() => c.refresh());
+            });
+            session.changed();
+          }}
+        />
+      )}
+      <div hidden={session.locked} inert={session.locked}>
+        <header>
+          <a href="/" aria-label="TG API Manager home">
+            <Brand />
           </a>
-          {workspaces.length > 0 && (
-            <div className="choices">
-              {workspaces.map((w) => (
-                <a key={w.id} href={"/workspaces/" + w.id}>
-                  <Badge workspace={w} />
-                  <span>
-                    {w.name}
-                    <small>@{w.owner.username}</small>
-                  </span>
-                  {current?.id === w.id && <Icon name="check" />}
-                </a>
-              ))}
-            </div>
+          <span className="divider" />
+          {desktop && (
+            <button
+              className="switch"
+              onClick={() => {
+                show("servers");
+              }}
+            >
+              <Icon name="server" />
+              <span>{platform.name}</span>
+              <Icon name="down" />
+            </button>
           )}
-          <button onClick={create}>
-            <Icon name="add" />
-            Create workspace
-          </button>
-        </div>
-        <button
-          className="account"
-          popoverTarget="account"
-          aria-label="Account menu"
-        >
-          <span className="avatar">
-            {Array.from(user.displayName)[0]?.toUpperCase()}
-          </span>
-          <Icon name="down" />
-        </button>
-        <div popover="auto" className="menu" id="account">
-          <div className="identity">
-            {user.displayName}
-            <small>@{user.username}</small>
-          </div>
           <button
-            onClick={() => {
-              client.guard(client.tabs, () => {
-                void signOut();
-              });
-            }}
+            className="switch"
+            popoverTarget="switcher"
+            aria-label="Switch workspace"
           >
-            <Icon name="exit" />
-            Sign out
+            <Icon name="grid" />
+            <span>{current?.name ?? "Workspaces"}</span>
+            <Icon name="down" />
           </button>
-          {error && <div role="alert">{error}</div>}
-        </div>
-      </header>
-      <div className={current ? "" : "content"}>
-        {home ? (
-          <>
-            <div className="line">
-              <h1>Workspaces</h1>
-              {workspaces.length > 0 && createButton}
-            </div>
-            {workspaces.length === 0 ? (
-              <section className="empty">
-                <Icon name="box" />
-                <h2>Create your first workspace</h2>
-                {createButton}
-              </section>
-            ) : (
-              <section className="list" aria-label="Workspaces">
-                <div className="columns labels">
-                  <span>Workspace</span>
-                  <span>Owner</span>
-                  <span>Your role</span>
-                </div>
+          <div popover="auto" className="menu" ref={switcher} id="switcher">
+            <a href="/">
+              <Icon name="grid" />
+              All workspaces
+            </a>
+            {workspaces.length > 0 && (
+              <div className="choices">
                 {workspaces.map((w) => (
-                  <a
-                    key={w.id}
-                    className="columns row"
-                    href={"/workspaces/" + w.id}
-                  >
-                    <span className="title">
-                      <Badge workspace={w} />
+                  <a key={w.id} href={"/workspaces/" + w.id}>
+                    <Badge workspace={w} />
+                    <span>
                       {w.name}
+                      <small>@{w.owner.username}</small>
                     </span>
-                    <span className="owner">@{w.owner.username}</span>
-                    <span className="role">{w.role}</span>
-                    <Icon name="next" />
+                    {current?.id === w.id && <Icon name="check" />}
                   </a>
                 ))}
-              </section>
+              </div>
             )}
-          </>
-        ) : (
-          <>
-            {!current && (
-              <a className="back" href="/">
-                <Icon name="back" />
-                All workspaces
-              </a>
+            <button onClick={create}>
+              <Icon name="add" />
+              Create workspace
+            </button>
+          </div>
+          {session.warning && (
+            <small className="warning">{session.warning}</small>
+          )}
+          <button
+            className="account"
+            popoverTarget="account"
+            aria-label="Account menu"
+          >
+            <span className="avatar">
+              {Array.from(user.displayName)[0]?.toUpperCase()}
+            </span>
+            <Icon name="down" />
+          </button>
+          <div popover="auto" className="menu" id="account">
+            <div className="identity">
+              {user.displayName}
+              <small>@{user.username}</small>
+            </div>
+            <button
+              onClick={() => {
+                show("settings");
+              }}
+            >
+              Settings
+            </button>
+            {desktop && (
+              <button
+                onClick={() => {
+                  show("servers");
+                }}
+              >
+                Manage servers
+              </button>
             )}
-            {current ? (
+            <button
+              onClick={() => {
+                session.leave(() => {
+                  void signOut();
+                });
+              }}
+            >
+              <Icon name="exit" />
+              Sign out
+            </button>
+            {error && <div role="alert">{error}</div>}
+          </div>
+        </header>
+        {desktop && (
+          <nav className="desktop-tabs" aria-label="Workspace tabs">
+            {session.clients.map((c) => {
+              const label = workspaces.find((w) => w.id === c.workspace)?.name;
+              const collection = c.library.entries.find(
+                (e) => e.id === c.collection,
+              );
+              return (
+                <div
+                  key={c.key}
+                  className={c === session.active ? "active" : ""}
+                >
+                  <button
+                    onClick={() => {
+                      session.focus(c);
+                    }}
+                  >
+                    <span>
+                      {label}
+                      {collection && " / " + collection.name}
+                      {c.tabs.some((t) => t.modified) ? " •" : ""}
+                    </span>
+                  </button>
+                  <button
+                    aria-label={"Close workspace " + (label ?? "")}
+                    onClick={() => {
+                      session.close(c);
+                    }}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              );
+            })}
+            <button
+              aria-label="New workspace tab"
+              onClick={() => {
+                session.focus();
+              }}
+            >
+              <Icon name="add" />
+            </button>
+          </nav>
+        )}
+        <div className={current ? "" : "content"}>
+          {home ? (
+            <>
+              <div className="line">
+                <h1>Workspaces</h1>
+                {workspaces.length > 0 && createButton}
+              </div>
+              {workspaces.length === 0 ? (
+                <section className="empty">
+                  <Icon name="box" />
+                  <h2>Create your first workspace</h2>
+                  {createButton}
+                </section>
+              ) : (
+                <section className="list" aria-label="Workspaces">
+                  <div className="columns labels">
+                    <span>Workspace</span>
+                    <span>Owner</span>
+                    <span>Your role</span>
+                  </div>
+                  {workspaces.map((w) => (
+                    <a
+                      key={w.id}
+                      className="columns row"
+                      href={"/workspaces/" + w.id}
+                    >
+                      <span className="title">
+                        <Badge workspace={w} />
+                        {w.name}
+                      </span>
+                      <span className="owner">@{w.owner.username}</span>
+                      <span className="role">{w.role}</span>
+                      <Icon name="next" />
+                    </a>
+                  ))}
+                </section>
+              )}
+            </>
+          ) : (
+            <>
+              {!current && (
+                <a className="back" href="/">
+                  <Icon name="back" />
+                  All workspaces
+                </a>
+              )}
+              {!current && <h1>Workspace unavailable</h1>}
+            </>
+          )}
+        </div>
+        {session.clients.map((client) => {
+          const current = workspaces.find((w) => w.id === client.workspace);
+          if (!current) return null;
+          return (
+            <div key={client.key} hidden={client !== session.active}>
               <LibraryView
                 c={client}
                 owner={current.role === "owner"}
@@ -202,25 +346,107 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                   </section>
                 }
               />
-            ) : (
-              <h1>Workspace unavailable</h1>
-            )}
-          </>
+            </div>
+          );
+        })}
+        {dialog && !session.locked && (
+          <WorkspaceDialog
+            onSaved={edited}
+            workspace={dialog === "create" ? null : dialog}
+            onClose={() => {
+              setDialog(null);
+            }}
+          />
         )}
       </div>
-      {dialog && (
-        <WorkspaceDialog
-          onSaved={edited}
-          workspace={dialog === "create" ? null : dialog}
-          onClose={() => {
-            setDialog(null);
+    </div>
+  );
+}
+
+function Recovery({ session }: { session: Session }) {
+  const drafts =
+    session.recovery?.contexts.flatMap((ctx, i) =>
+      ctx.tabs.flatMap((t, j) =>
+        t.draft
+          ? [
+              {
+                id: String(i) + "-" + String(j),
+                name: t.draft.name || "Untitled",
+              },
+            ]
+          : [],
+      ),
+    ) ?? [];
+  const [selected, choose] = useState(new Set(drafts.map((d) => d.id)));
+  return (
+    <Modal
+      close={() => {
+        session.recover(selected);
+      }}
+    >
+      <h2>Recover unsaved changes</h2>
+      {drafts.map((d) => (
+        <label className="check" key={d.id}>
+          <input
+            type="checkbox"
+            checked={selected.has(d.id)}
+            onChange={(e) => {
+              const next = new Set(selected);
+              if (e.target.checked) next.add(d.id);
+              else next.delete(d.id);
+              choose(next);
+            }}
+          />
+          {d.name}
+        </label>
+      ))}
+      <footer>
+        <button
+          onClick={() => {
+            session.recover(new Set());
           }}
-        />
+        >
+          Discard all
+        </button>
+        <button
+          className="primary"
+          onClick={() => {
+            session.recover(selected);
+          }}
+        >
+          Restore selected
+        </button>
+      </footer>
+    </Modal>
+  );
+}
+function Login({ setup }: { setup: boolean }) {
+  const [manage, show] = useState(false);
+  return (
+    <>
+      <Authentication setup={setup} />
+      {desktop && (
+        <>
+          <button
+            className="switch-server"
+            onClick={() => {
+              show(true);
+            }}
+          >
+            Switch server
+          </button>
+          {manage && (
+            <Servers
+              close={() => {
+                show(false);
+              }}
+            />
+          )}
+        </>
       )}
     </>
   );
 }
-
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) window.location.reload();
 });
@@ -230,8 +456,10 @@ load()
     app.render(
       page.view === "signedIn" ? (
         <Workspaces page={page} />
+      ) : page.view === "servers" ? (
+        <Servers />
       ) : (
-        <Authentication setup={page.view === "setup"} />
+        <Login setup={page.view === "setup"} />
       ),
     );
   })
@@ -240,6 +468,15 @@ load()
       <main className="center">
         <section className="card">
           <h2>{errorMessage(error)}</h2>
+          {desktop && (
+            <button
+              onClick={() => {
+                app.render(<Servers />);
+              }}
+            >
+              Manage servers
+            </button>
+          )}
           <button
             onClick={() => {
               window.location.reload();

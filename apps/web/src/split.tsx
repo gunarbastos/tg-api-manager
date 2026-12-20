@@ -1,3 +1,4 @@
+import { desktop, local, platform } from "./platform";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   defaults,
@@ -14,13 +15,25 @@ export function useLayout(user: string) {
   const key = "tgam.layout." + user;
   const [layout, setLayout] = useState(() => {
     try {
-      return parseLayout(localStorage.getItem(key));
+      return parseLayout(desktop ? platform.layout : localStorage.getItem(key));
     } catch {
       return defaults;
     }
   });
   function change(patch: Partial<Layout>) {
     setLayout((current) => ({ ...current, ...patch }));
+    if (desktop) {
+      const next = JSON.stringify({
+        ...parseLayout(platform.layout),
+        ...patch,
+      });
+      platform.layout = next;
+      if (platform.access)
+        void local("resize", next).catch(() => {
+          platform.warning = "Could not save layout preferences.";
+        });
+      return;
+    }
     try {
       // Other browser tabs may have resized a different divider since mount.
       const saved = parseLayout(localStorage.getItem(key));

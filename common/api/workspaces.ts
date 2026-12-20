@@ -11,6 +11,8 @@ export interface SetupStatus {
 export interface LoginRequest {
   username: string;
   password: string;
+  remember?: boolean;
+  resumeUser?: string;
 }
 
 export interface SetupRequest extends LoginRequest {

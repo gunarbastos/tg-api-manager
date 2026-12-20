@@ -1,6 +1,604 @@
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+mod storage;
+mod transport;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, atomic::Ordering},
+};
+use storage::{Store, Vault, id};
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+use transport::{Cancel, Request};
+type Result<T> = std::result::Result<T, String>;
+const EXPIRED: &str = "Installation or user changed. Sign in again.";
+#[derive(Default)]
+struct Session {
+    server: String,
+    token: String,
+    user: String,
+    key: Option<aes_gcm::Aes256Gcm>,
+    remember: bool,
+    warning: String,
+    workspaces: HashSet<String>,
+    tasks: HashMap<String, Cancel>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        for task in self.tasks.values() {
+            task.store(true, Ordering::Release)
+        }
+    }
+}
+struct Desktop {
+    store: Store,
+    windows: HashMap<String, Session>,
+}
+type State = Arc<Mutex<Desktop>>;
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+fn window(app: &AppHandle, label: String) -> Result<()> {
+    let mut config = app.config().app.windows[0].clone();
+    config.label = label.clone();
+    let state = app.state::<State>();
+    let desktop = state.lock().unwrap();
+    if let Some(session) = desktop.windows.get(&label) {
+        let size = desktop.store.pref(&format!("geometry-{}", session.server));
+        if let Ok(v) = serde_json::from_str::<Value>(&size) {
+            config.width = v["width"].as_f64().unwrap_or(1200.).clamp(800., 5000.);
+            config.height = v["height"].as_f64().unwrap_or(800.).clamp(600., 3000.);
+            config.maximized = v["maximized"] == true;
+        }
+    }
+    drop(desktop);
+    let origin = if cfg!(debug_assertions) {
+        app.config().build.dev_url.as_ref().map(|u| u.origin())
+    } else {
+        None
+    };
+    let builder = WebviewWindowBuilder::from_config(app, &config).map_err(|e| e.to_string())?;
+    #[cfg(all(debug_assertions, feature = "smoke"))]
+    let builder = {
+        let config = std::env::var("TGAM_SMOKE").expect("missing test fixture");
+        let options: Value = serde_json::from_str(&config).expect("invalid fixture");
+        let fixture = if label == "main" {
+            &options["primary"]
+        } else {
+            &options["secondary"]
+        };
+        assert!(app.config().identifier.ends_with(".smoke"));
+        let url = text(fixture, "url");
+        assert!(url.starts_with("http://127.0.0.1:"));
+        {
+            let desktop = state.lock().unwrap();
+            let session = &desktop.windows[&label];
+            if !session.server.is_empty() {
+                assert_eq!(desktop.store.url(&session.server)?, url);
+            }
+        }
+        let script =
+            include_str!("../../../../tools/smoke-ui.mjs").replace("export async", "async");
+        builder.initialization_script(format!(
+            "{script}\nwindow.addEventListener('DOMContentLoaded',()=>smoke({fixture}).then(result=>document.title='TGAM-smoke-'+result).catch(()=>document.title='TGAM-smoke-failed'))"
+        )).on_document_title_changed(|_,title|{
+            if matches!(title.as_str(),"TGAM-smoke-pass"|"TGAM-smoke-failed"|"TGAM-smoke-window"|"TGAM-smoke-draft"|"TGAM-smoke-restored"){
+                println!("{title}");
+            }
+        })
+    };
+    let web = builder
+        // Tauri tracks protocol registration per WebContext. WebKit creates a fresh
+        // private context for every window, so each needs a distinct registration key.
+        .data_directory(
+            app.path()
+                .app_cache_dir()
+                .map_err(|e| e.to_string())?
+                .join("webviews")
+                .join(&label),
+        )
+        .incognito(true)
+        .on_navigation(move |url| {
+            origin
+                .as_ref()
+                .is_some_and(|expected| url.origin() == *expected)
+                || (url.port().is_none()
+                    && if cfg!(windows) {
+                        url.scheme() == "http" && url.host_str() == Some("tauri.localhost")
+                    } else {
+                        url.scheme() == "tauri" && url.host_str() == Some("localhost")
+                    })
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let state = state.inner().clone();
+    web.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            state.lock().unwrap().windows.remove(&label);
+        }
+    });
+    Ok(())
+}
+fn server_url(raw: &str) -> Result<String> {
+    let url = transport::parse(raw.trim())?;
+    if raw.contains(['?', '#'])
+        || url.query().is_some()
+        || (url.scheme() == "http"
+            && !matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
+    {
+        return Err("Use HTTPS or a loopback HTTP server without query or fragment.".into());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_string())
+}
+fn connect(store: &Store, server: String) -> Session {
+    let mut session = Session::default();
+    if store.url(&server).is_ok() {
+        match store.session(&server) {
+            Ok(Some(token)) => {
+                session.token = token;
+                session.remember = true;
+            }
+            Err(e) => session.warning = e,
+            _ => (),
+        }
+        session.server = server;
+    }
+    session
+}
+#[tauri::command]
+async fn profiles(
+    window: WebviewWindow,
+    state: tauri::State<'_, State>,
+    action: String,
+    data: Value,
+) -> Result<Value> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manage_profiles(window, state, action, data))
+        .await
+        .map_err(|_| "Server configuration failed.")?
+}
+fn manage_profiles(
+    window: WebviewWindow,
+    state: State,
+    action: String,
+    data: Value,
+) -> Result<Value> {
+    let mut d = state.lock().unwrap();
+    let Desktop { store, windows } = &mut *d;
+    let label = window.label();
+    let selected = windows.get(label).ok_or(EXPIRED)?.server.clone();
+    let mut server = text(&data, "id").to_owned();
+    match action.as_str() {
+        "list" => {}
+        "choice" => store.set_pref("choice", text(&data, "choice"))?,
+        "geometry" => store.set_pref(&format!("geometry-{selected}"), &data.to_string())?,
+        "save" => {
+            let url = server_url(text(&data, "url"))?;
+            let name = text(&data, "name").trim();
+            if name.is_empty() || name.len() > 150 {
+                return Err("Enter a server name.".into());
+            }
+            if !server.is_empty() && store.url(&server)? != url {
+                return Err("Use a new profile for a changed server URL.".into());
+            }
+            if server.is_empty() {
+                server = id();
+            }
+            store
+                .db
+                .execute(
+                    "INSERT INTO servers(id,name,url) VALUES(?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+                    [&server, name, &url],
+                )
+                .map_err(|_| "That server URL is already configured.")?;
+        }
+        "remove" => {
+            if windows
+                .iter()
+                .any(|(l, s)| l != label && s.server == server)
+            {
+                return Err("Close the other server window first.".into());
+            }
+            store.remove(&server)?;
+            if server == selected {
+                windows.insert(label.into(), Session::default());
+                store.set_pref("last", "")?;
+            }
+        }
+        "open" => {
+            store.url(&server)?;
+            if let Some((other, _)) = windows
+                .iter()
+                .find(|(l, s)| l.as_str() != label && s.server == server)
+            {
+                let other = other.clone();
+                drop(d);
+                if let Some(w) = window.app_handle().get_webview_window(&other) {
+                    let _ = w.set_focus();
+                }
+                return Ok(json!({"opened":true}));
+            }
+            store.set_pref("last", &server)?;
+            if let Some(pref) = data["choice"].as_str() {
+                store.set_pref("choice", pref)?;
+            }
+            let next = connect(store, server.clone());
+            if data["newWindow"] == true {
+                let key = format!("server-{}", id());
+                windows.insert(key.clone(), next);
+                drop(d);
+                if let Err(e) = crate::window(window.app_handle(), key.clone()) {
+                    state.lock().unwrap().windows.remove(&key);
+                    return Err(e);
+                }
+                return Ok(json!({"opened":true}));
+            }
+            windows.insert(label.into(), next);
+        }
+        _ => return Err("Invalid server action.".into()),
+    }
+    let s = &windows[label];
+    Ok(
+        json!({"servers":store.servers()?,"selected":s.server,"choice":store.pref("choice"),"secure":store.secure,"warning":s.warning,"saved":server}),
+    )
+}
+#[tauri::command]
+fn cancel(window: WebviewWindow, state: tauri::State<State>, id: String) {
+    if let Some(task) = state
+        .lock()
+        .unwrap()
+        .windows
+        .get(window.label())
+        .and_then(|s| s.tasks.get(&id))
+    {
+        task.store(true, Ordering::Release);
+    }
+}
+fn uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+fn route(method: &str, path: &str) -> bool {
+    if path.ends_with('?') {
+        return false;
+    }
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    if !query.is_empty()
+        && !(method == "GET"
+            && path.ends_with("/rest")
+            && query.split('&').all(|s| {
+                s == "settings=1"
+                    || s.strip_prefix("since=")
+                        .is_some_and(|n| n.parse::<i64>().is_ok())
+            }))
+    {
+        return false;
+    }
+    let parts = path.split('/').collect::<Vec<_>>();
+    match (method, parts.as_slice()) {
+        (
+            "GET",
+            [
+                "",
+                "health" | "desktop" | "setup" | "settings" | "workspaces",
+            ]
+            | ["", "auth", "me"],
+        )
+        | (
+            "POST",
+            ["", "setup" | "settings" | "workspaces"] | ["", "auth", "login" | "logout" | "renew"],
+        ) => true,
+        ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
+        (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
+            ("GET", []) | ("POST", ["items" | "personal" | "execute"]) => true,
+            ("GET" | "DELETE", ["items", v])
+            | ("POST", ["items", v, "move"] | ["tls", v])
+            | ("DELETE", ["personal", v]) => uuid(v),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value> {
+    let method = text(data, "method");
+    let path = text(data, "path");
+    let body = &data["body"];
+    let execution = path.ends_with("/execute");
+    if !route(method, path) {
+        return Err("Invalid API operation.".into());
+    }
+    let server = text(data, "server");
+    let (url, token, user) = {
+        let lock = d.lock().unwrap();
+        let s = lock.windows.get(label).ok_or(EXPIRED)?;
+        if server != s.server || (!text(data, "user").is_empty() && text(data, "user") != s.user) {
+            return Err(EXPIRED.into());
+        }
+        (lock.store.url(server)?, s.token.clone(), s.user.clone())
+    };
+    let mut headers = vec![
+        ("X-TGAM-Desktop".into(), "1".into()),
+        ("Content-Type".into(), "application/json".into()),
+    ];
+    if !token.is_empty() {
+        headers.push(("Authorization".into(), format!("Bearer {token}")));
+    }
+    if !user.is_empty() {
+        headers.push(("X-TGAM-User".into(), user.clone()));
+    }
+    let req = Request {
+        method: method.into(),
+        address: format!("{url}/api{}", path.replace("/execute", "/prepare")),
+        body: if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        },
+        headers,
+        verify: true,
+    };
+    let response = transport::api(req, &cancel);
+    let mut lock = d.lock().unwrap();
+    let Desktop { store, windows } = &mut *lock;
+    let s = windows.get_mut(label).ok_or(EXPIRED)?;
+    if s.server != server || s.user != user {
+        return Err(EXPIRED.into());
+    }
+    if path == "/auth/logout"
+        || response
+            .as_ref()
+            .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
+    {
+        s.user.clear();
+        s.workspaces.clear();
+        s.key = None;
+        s.token.clear();
+        s.remember = false;
+        for task in s.tasks.values() {
+            task.store(true, Ordering::Release)
+        }
+        if let Err(e) = store.remember(server, None) {
+            s.warning = e;
+        }
+        if path == "/auth/logout" {
+            return Ok(
+                json!({"status":204,"data":{"revoked":response.is_ok_and(|r|r.status==204)}}),
+            );
+        }
+    }
+    let response = response?;
+    let status = response.status;
+    if (300..400).contains(&status) {
+        return Err("The TGAM URL redirected. Enter the final installation URL.".into());
+    }
+    let data_out: Value = if status == 204 {
+        Value::Null
+    } else {
+        match serde_json::from_str(&response.body) {
+            Ok(data) => data,
+            Err(_) if status >= 400 => json!({"error":format!("TGAM returned HTTP {status}.")}),
+            Err(_) => return Err("Invalid TGAM response.".into()),
+        }
+    };
+    if !(200..300).contains(&status) {
+        let error = if execution && status >= 500 {
+            "TGAM preparation failed."
+        } else {
+            text(&data_out, "error")
+        };
+        if status == 404
+            && path.split('?').next().is_some_and(|p| p.ends_with("/rest"))
+            && let Some(id) = path.split('/').nth(2)
+        {
+            s.workspaces.remove(id);
+        }
+        return Ok(json!({"status":status,"error":error}));
+    }
+    if method == "POST" && matches!(path, "/auth/login" | "/setup" | "/auth/renew") {
+        if let Some(new) = response.header("x-tgam-session") {
+            if new.len() != 43
+                || !new
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err("Invalid desktop session.".into());
+            }
+            if path != "/auth/renew" {
+                s.remember = body["remember"] == true;
+            }
+            s.token = new.into();
+            if let Err(e) = store.remember(server, s.remember.then_some(new)) {
+                s.warning = e;
+            }
+        } else if path != "/auth/renew" {
+            return Err("Missing desktop session.".into());
+        }
+    }
+    if path == "/auth/me" || method == "POST" && matches!(path, "/auth/login" | "/setup") {
+        let account = text(&data_out["user"], "id");
+        if !uuid(account) {
+            return Err("Invalid TGAM account.".into());
+        }
+        if s.user != account {
+            s.workspaces.clear();
+            s.user = account.into();
+            s.key = match store.key(server, account) {
+                Ok(k) => Some(k),
+                Err(e) => {
+                    s.warning = e;
+                    None
+                }
+            };
+        }
+    }
+    if path == "/workspaces" {
+        if method == "GET" {
+            s.workspaces = data_out["workspaces"]
+                .as_array()
+                .ok_or("Invalid workspace list.")?
+                .iter()
+                .map(|w| text(w, "id").to_owned())
+                .filter(|id| uuid(id))
+                .collect();
+        } else if let Some(id) = data_out["workspace"]["id"].as_str().filter(|id| uuid(id)) {
+            s.workspaces.insert(id.into());
+        }
+    }
+    if execution {
+        drop(lock);
+        let request: Request =
+            serde_json::from_value(data_out).map_err(|_| "Invalid prepared request.")?;
+        if body["item"]["request"]["method"] != request.method {
+            return Err("Unexpected prepared method.".into());
+        }
+        if body["verify"] != request.verify {
+            return Err("Unexpected prepared TLS policy.".into());
+        }
+        let result = transport::execute(request, body["timeout"].as_u64().unwrap_or(0), &cancel)?;
+        return Ok(json!({"status":200,"data":result}));
+    }
+    Ok(json!({"status":status,"data":data_out,"warning":s.warning}))
+}
+#[tauri::command]
+async fn call(window: WebviewWindow, state: tauri::State<'_, State>, data: Value) -> Result<Value> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = text(&data, "id");
+        let label = window.label();
+        let cancel = Cancel::default();
+        {
+            let mut lock = state.lock().unwrap();
+            let tasks = &mut lock.windows.get_mut(label).ok_or(EXPIRED)?.tasks;
+            if tasks.len() >= 32 || tasks.contains_key(key) {
+                return Err("Too many operations.".into());
+            }
+            tasks.insert(key.to_string(), cancel.clone());
+        }
+        let result = command(&state, label, &data, cancel);
+        if let Some(s) = state.lock().unwrap().windows.get_mut(label) {
+            s.tasks.remove(key);
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Desktop operation failed.")?
+}
+#[tauri::command]
+async fn local(
+    window: WebviewWindow,
+    state: tauri::State<'_, State>,
+    data: Value,
+) -> Result<Value> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let d = state.lock().unwrap();
+        let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
+        if s.user.is_empty() || s.user != text(&data, "user") || s.server != text(&data, "server") {
+            return Err(EXPIRED.into());
+        }
+        let vault = Vault {
+            server: &s.server,
+            user: &s.user,
+            key: s.key.as_ref().ok_or(storage::LOCKED)?,
+            db: &d.store.db,
+        };
+        let w = text(&data, "workspace");
+        let record = text(&data, "record");
+        let value = &data["value"];
+        let action = text(&data, "action");
+        if matches!(action, "history" | "read" | "append") && !s.workspaces.contains(w) {
+            return Err("Workspace unavailable.".into());
+        }
+        match action {
+            "layout" => return vault.get("", "state", "layout"),
+            "resize" => vault.put("", "state", "layout", value)?,
+            "restore" => {
+                let mut saved = vault.get("", "state", "window")?;
+                if let Some(contexts) = saved.get_mut("contexts").and_then(Value::as_array_mut) {
+                    contexts.retain(|ctx| s.workspaces.contains(text(ctx, "workspace")));
+                }
+                return Ok(saved);
+            }
+            "checkpoint" => vault.put("", "state", "window", value)?,
+            "preferences" => return vault.get("", "state", "settings"),
+            "settings" => {
+                vault.put("", "state", "settings", value)?;
+                vault.prune(value)?;
+            }
+            "history" => {
+                vault.prune(&vault.get("", "state", "settings")?)?;
+                return vault.history(w);
+            }
+            "read" => return vault.get(w, "history", record),
+            "clear" => vault.clear(w, record)?,
+            "append" => {
+                let prefs = vault.get("", "state", "settings")?;
+                if prefs["history"] != false {
+                    vault.append(w, value, &prefs)?;
+                }
+            }
+            _ => return Err("Invalid local operation.".into()),
+        }
+        Ok(Value::Null)
+    })
+    .await
+    .map_err(|_| "Local operation failed.")?
+}
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let store = Store::open(&app.path().app_data_dir()?, app.config().identifier.clone())?;
+            let session = connect(&store, store.pref("last"));
+            app.manage(Arc::new(Mutex::new(Desktop {
+                store,
+                windows: HashMap::from([("main".into(), session)]),
+            })));
+            window(app.handle(), "main".into())?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![profiles, call, cancel, local])
         .run(tauri::generate_context!())
-        .expect("error while running TG API Manager");
+        .expect("error while running TGAM");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restrict_installations_and_ipc_to_known_routes() {
+        assert_eq!(
+            server_url("https://example.test/tgam/").unwrap(),
+            "https://example.test/tgam"
+        );
+        assert!(server_url("http://localhost:5173").is_ok());
+        for url in [
+            "http://example.test",
+            "http://192.168.0.1",
+            "https://a:b@host",
+            "https://host/?key=secret",
+            "file:///tmp",
+        ] {
+            assert!(server_url(url).is_err());
+        }
+        let w = "5bebc61d-d451-441b-aa1f-736d98dcafef";
+        let base = format!("/workspaces/{w}/rest");
+        assert!(route("GET", &format!("{base}?settings=1&since=-1")));
+        assert!(route("POST", &format!("{base}/execute")));
+        for path in [
+            "/../auth/login",
+            "//host",
+            "/auth/login?",
+            "/workspaces/../../auth/login",
+            &format!("{base}/prepare"),
+            &format!("{base}/execute?"),
+        ] {
+            assert!(!route("POST", path));
+        }
+    }
 }

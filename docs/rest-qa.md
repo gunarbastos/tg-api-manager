@@ -16,7 +16,7 @@ everything you send. Work on copies to preserve the examples.
    **QUERY** just below GET in the method list. Check the literal URL
    `{{baseUrl}}/products` and the JSON filters under **Body**.
 3. Click **Send**. Expect HTTP 200, elapsed time and bytes. In the response,
-   verify `method` is `QUERY`, the URL is `/products` and the body contains
+   verify `executionHost` is `server`, `method` is `QUERY`, the URL is `/products` and the body contains
    the books filter, inStock, name sort and limit 20. Check the echoed headers.
 
    | Header                          | Expected value       |
@@ -62,7 +62,7 @@ everything you send. Work on copies to preserve the examples.
    `QA Sandbox` with a description. Add a folder via its **···** menu, then
    a nested folder. Try a duplicate sibling name with different capitalization.
 2. Create a request inside the nested folder. Expect GET, a blank URL and
-   that location. Enter `http://127.0.0.1:9081/echo?tag=a&tag=b&flag&empty=&q=a%20b`.
+   that location. Enter `{{baseUrl}}/echo?tag=a&tag=b&flag&empty=&q=a%20b`.
    Add a row description, disable the second tag, then change a value in
    **Params**. Expect the URL to update, preserving the bare flag, empty
    assignment and untouched encoding. Send before saving. Compare the echo.
@@ -131,7 +131,7 @@ everything you send. Work on copies to preserve the examples.
   redirect. A draft targeting `http://127.0.0.1:9082/` should be blocked by
   the default private destination policy.
 - **Error** returns HTTP 422 with a readable body. Try
-  `https://127.0.0.1:9081/echo` in a draft to see a transport error against the
+  the echo URL with `https` instead of `http` in a draft to see a transport error against the
   plain HTTP fixture. No previous response should remain on that tab.
 - **Slow** should cancel with **Cancel**, time out at one second and succeed
   at the default 30 seconds. Cancellation cannot undo work a target already

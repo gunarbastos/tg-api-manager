@@ -3,7 +3,7 @@
 TG API Manager is a private, self-hosted API workspace intended for personal use
 and possible use by a trusted company team. It is not a public SaaS product.
 
-## Core REST in the web client
+## Core REST
 
 Each person or organization runs an installation. Workspace membership grants
 access to its shared definitions. Both roles can edit collection contents,
@@ -14,9 +14,10 @@ collections and populated folders.
 Use the collection tree to open requests. **New** starts a GET draft. Name it
 and choose a collection or folder to save it. Each open tab keeps an independent
 draft and the latest response. Save explicitly with **Save** or Ctrl/Cmd+S.
-**Send** or Ctrl/Cmd+Enter runs the current draft from the installation's API.
-The TGAM server's DNS, network and trust store determine the result. Tauri will
-send from the user's machine. A separate local agent is outside this milestone.
+**Send** or Ctrl/Cmd+Enter executes the current draft. The footer shows
+**Server** in a browser and **Desktop** in Tauri. This determines which
+machine resolves DNS, connects to localhost, uses a VPN and verifies TLS.
+Both clients require an online TGAM connection to prepare a request.
 
 The editor supports GET, QUERY, POST, PUT, PATCH, DELETE, HEAD and OPTIONS.
 QUERY can carry a body. Set Content-Type explicitly in Headers, including for
@@ -36,9 +37,18 @@ Shared settings apply at send time. Use personal overrides for credentials
 and check the destination and inherited settings before sending. The
 [browser walkthrough](rest-qa.md) includes examples and expected results.
 
+## Desktop workflow
+
+Use the server menu to connect to another installation in the current or a
+new window. Use the workspace picker to open a tab or choose **Open in new
+tab** on a collection. Each workspace tab owns its environment, editor tabs,
+drafts, in-flight requests and results. Saved changes still propagate to peers.
+Local history is encrypted and scoped to this installation and account. An
+interrupted session can offer draft recovery. Preserving unsaved edits on a
+normal exit is opt-in. See [desktop behavior and checks](desktop-qa.md).
+
 ## Longer-term scope
 
-- A web interface and a Tauri desktop interface with selectable servers.
 - Workspaces grouping collections, environments, documentation, and automation.
 - REST and SOAP request execution.
 - Pre-request and post-request scripts that can read and update environment

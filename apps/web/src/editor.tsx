@@ -1,3 +1,5 @@
+import { desktop } from "./platform";
+import { tlsPolicy } from "../../../common/api/rest";
 import { Split, type Preferences } from "./split";
 import type { Mode } from "./layout";
 import {
@@ -70,6 +72,77 @@ export function Editor({
   const parents = entries.some((e) => e.id === item.parent)
     ? lineage(entries, item.parent)
     : [];
+  const inherited = tlsPolicy(c.tls, parents);
+  const explicit = container ? c.tls.overrides[item.id] : t.verify;
+  const verify = explicit ?? inherited.verify;
+  const tls = (
+    <label
+      className={verify ? "" : "tls-off"}
+      title={
+        "Inherited from " +
+        inherited.source +
+        (verify ? "" : ". Certificate verification disabled")
+      }
+    >
+      TLS{" "}
+      <select
+        aria-label="TLS verification"
+        value={String(explicit ?? "")}
+        disabled={container && !item.id}
+        onChange={(e) => {
+          const choice = e.target.value;
+          const value = choice === "" ? undefined : choice === "true";
+          if (container)
+            c.run(async () => {
+              await c.call("/tls/" + item.id, { verify: value ?? null });
+              await c.refresh();
+            });
+          else c.patch(t, { verify: value });
+        }}
+      >
+        <option value="">
+          Inherit · {inherited.verify ? "Verify" : "Ignore"}
+        </option>
+        <option value="true">Verify</option>
+        <option value="false">Ignore</option>
+      </select>
+      {!verify && "⚠"}
+    </label>
+  );
+  if (t.historical)
+    return (
+      <div className="history-detail">
+        <div className="line">
+          <h2>History · {item.name || "Untitled"}</h2>
+          {entries.some((e) => e.id === item.id) && (
+            <button
+              onClick={() => {
+                c.run(() => c.open(item.id));
+              }}
+            >
+              Open original
+            </button>
+          )}
+          <button
+            onClick={() => {
+              c.create("request", item.parent);
+              if (c.active) c.edit(c.active, { ...item, id: "", revision: 0 });
+            }}
+          >
+            Open as new draft
+          </button>
+        </div>
+        <pre>
+          {d.method} {urlText(d)}
+          {"\n"}
+          {JSON.stringify(item.settings, null, 2)}
+          {"\n"}
+          {d.mode === "Form" ? JSON.stringify(d.form, null, 2) : d.body}
+        </pre>
+        {t.failure && <p role="alert">{t.failure}</p>}
+        {t.result && <ResponseView result={t.result} />}
+      </div>
+    );
   const settings = (patch: Partial<Settings>) => {
     c.edit(t, { settings: { ...s, ...patch } });
   };
@@ -82,7 +155,7 @@ export function Editor({
   const tabs = request
     ? ["Params", "Body", "Headers", "Authorization"]
     : container
-      ? ["Headers", "Authorization", "Variables"]
+      ? ["Headers", "Authorization", "Variables", "Settings"]
       : ["Variables"];
   return (
     <div className="editor">
@@ -279,6 +352,19 @@ export function Editor({
                   change={settings}
                 />
               )}
+              {t.pane === "Settings" && (
+                <>
+                  <h3>Personal execution settings</h3>
+                  {tls}
+                  <p className="note">
+                    {item.id
+                      ? "Inherited from " +
+                        inherited.source +
+                        ". Changes apply immediately to your account."
+                      : "Save this item before setting an override."}
+                  </p>
+                </>
+              )}
               {t.pane === "Variables" && (
                 <>
                   <h3>Shared variables</h3>
@@ -312,7 +398,7 @@ export function Editor({
         {request && (
           <div className="execution">
             <small>
-              <Icon name="server" /> Server
+              <Icon name="server" /> {desktop ? "Desktop" : "Server"}
             </small>
             <label>
               Timeout (s)
@@ -326,6 +412,7 @@ export function Editor({
                 }}
               />
             </label>
+            {tls}
             <span role="alert">{t.failure}</span>
             {t.running && <small>Sending…</small>}
           </div>

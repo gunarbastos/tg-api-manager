@@ -10,8 +10,9 @@ have settled designs.
    - **2.2** Web collections, folders, REST definitions including `QUERY`,
      inherited headers and authentication, environments, personal overrides,
      backend execution and collaboration on saved changes.
-   - **2.3** Tauri server selection, authentication and native HTTP execution
-     on the user's machine against the same definitions.
+   - **2.3** In progress. Tauri desktop for x86-64 Linux and Windows, server
+     profiles, authentication, native QUERY, workspace tabs, encrypted
+     recovery and history. Both clients support personal TLS policy.
    - **2.4** OAuth 2.0 support within Core REST.
 3. **Safe scripting** — pre-request and post-request scripts with controlled
    environment access.
@@ -25,6 +26,6 @@ have settled designs.
    committing to a storage or editing model.
 
 Later design work includes multipart and binary uploads, advanced editing,
-persistent drafts and response history, a recycle bin, cross-workspace moves,
+offline synchronization, automatic updates, advanced certificate management, a recycle bin, cross-workspace moves,
 presence, character-level collaboration and automatic merging. Local agents
 can be reconsidered if the deployment model changes.

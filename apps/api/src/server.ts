@@ -31,7 +31,10 @@ async function start(): Promise<void> {
     process.env.TGAM_ENV === "development" &&
     process.env.TGAM_FIXTURE === "multi-user"
   ) {
-    const echo = echoService().listen(9081, "127.0.0.1");
+    const echo = echoService().listen(
+      Number(process.env.TGAM_ECHO_PORT ?? 9081),
+      "127.0.0.1",
+    );
     app.addHook("onClose", () => {
       echo.close();
     });

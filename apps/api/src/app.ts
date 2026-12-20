@@ -19,7 +19,7 @@ import type {
 import { transaction } from "./database/transaction.js";
 import { verifyPassword } from "./password.js";
 import { addUser, needsSetup, type provision } from "./provision.js";
-import { digest, loginLimiter, sessions } from "./session.js";
+import { desktop, digest, loginLimiter, sessions } from "./session.js";
 import {
   createWorkspace,
   visibleWorkspaces,
@@ -82,11 +82,16 @@ export function buildApp(
     reply.header("Cache-Control", "no-store");
     if (
       !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
+      !desktop(request) &&
       request.headers.origin !== origin.origin
     )
       return fail(reply, 403, "Invalid request origin.");
   });
 
+  app.get("/desktop", async () => {
+    await pool.query("SELECT 1");
+    return { service: "tgam-api", protocol: 1 };
+  });
   app.get("/health", async (): Promise<HealthResponse> => {
     await pool.query("SELECT 1");
     return {
@@ -121,7 +126,15 @@ export function buildApp(
       await db.query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE");
       if (!(await needsSetup(db))) return undefined;
       const user = await addUser(db, body);
-      return { user, cookie: await session.create(db, user.id, request) };
+      return {
+        user,
+        cookie: await session.create(
+          db,
+          user.id,
+          request,
+          body.remember === true,
+        ),
+      };
     });
     if (!result) return fail(reply, 409, "Setup is already complete.");
     setup.key = undefined;
@@ -130,7 +143,7 @@ export function buildApp(
     });
     return reply
       .code(201)
-      .header("Set-Cookie", result.cookie)
+      .header(result.cookie.name, result.cookie.value)
       .send({ user: result.user } satisfies AuthResponse);
   });
 
@@ -153,17 +166,23 @@ export function buildApp(
       const verified = await verifyPassword(body.password, row?.password_hash);
       if (!row || !verified)
         return await fail(reply, 401, "Incorrect username or password.");
+      if (body.resumeUser !== undefined && body.resumeUser !== row.id)
+        return await fail(
+          reply,
+          403,
+          "Sign in with the original account to resume this session.",
+        );
       const user: User = {
         id: row.id,
         username: row.username,
         displayName: row.displayName,
       };
       const cookie = await transaction(pool, (db) =>
-        session.create(db, user.id, request),
+        session.create(db, user.id, request, body.remember === true),
       );
       success = true;
       return await reply
-        .header("Set-Cookie", cookie)
+        .header(cookie.name, cookie.value)
         .send({ user } satisfies AuthResponse);
     } finally {
       limiter.leave(name, success);
@@ -171,11 +190,41 @@ export function buildApp(
   });
 
   app.post("/auth/logout", async (request, reply) => {
-    return reply
-      .header("Set-Cookie", await session.destroy(request))
-      .code(204)
-      .send();
+    const header = await session.destroy(request);
+    return reply.header(header.name, header.value).code(204).send();
   });
+
+  app.post("/auth/renew", async (request, reply) => {
+    if (!(await authenticated(request, reply))) return;
+    const header = await session.renew(request);
+    if (header) reply.header(header.name, header.value);
+    return reply.code(204).send();
+  });
+  app.get("/settings", async (request, reply) => {
+    const user = await authenticated(request, reply);
+    if (user)
+      return (
+        await pool.query<{ verify: boolean }>(
+          "SELECT verify_tls AS verify FROM users WHERE id=$1",
+          [user.id],
+        )
+      ).rows[0];
+    return undefined;
+  });
+  app.post<{ Body: { verify: boolean } | null }>(
+    "/settings",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      if (typeof request.body?.verify !== "boolean")
+        throw new Problem("Invalid TLS setting.");
+      await pool.query("UPDATE users SET verify_tls=$1 WHERE id=$2", [
+        request.body.verify,
+        user.id,
+      ]);
+      return reply.code(204).send();
+    },
+  );
 
   async function authenticated(request: FastifyRequest, reply: FastifyReply) {
     const user = await session.current(request);
