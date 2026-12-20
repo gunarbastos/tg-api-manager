@@ -35,6 +35,7 @@ export async function configure(
   w: string,
   c: OAuth | null,
   remove = false,
+  importId?: string,
 ) {
   if (
     !c ||
@@ -119,8 +120,8 @@ export async function configure(
         [...params, id, revision],
       )
     : await db.query<{ id: string }>(
-        "INSERT INTO oauth_configurations(workspace_id,name,definition) VALUES ($1,$2,$3) RETURNING id",
-        params,
+        "INSERT INTO oauth_configurations(workspace_id,name,definition,id) VALUES ($1,$2,$3,coalesce($4,gen_random_uuid())) RETURNING id",
+        [...params, importId],
       );
   if (!result.rows[0]) conflict();
   return result.rows[0];

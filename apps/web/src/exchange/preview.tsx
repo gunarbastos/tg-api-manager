@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from "react";
+import type { Client } from "../client";
+import { desktop } from "../platform";
+import { methods, type Result } from "../../../../common/api/rest";
+import type { Prepared } from "../../../../common/api/prepare";
+import { obj, str } from "./data";
+
+export function Preview({ c, data }: { c: Client; data: unknown }) {
+  const [ready, rendered] = useState(false);
+  const [stage, setStage] = useState("loading");
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [pending, ask] = useState<(Prepared & { key: string }) | null>(null);
+  const [busy, run] = useState(false);
+  useEffect(() => {
+    const receive = (e: MessageEvent<unknown>) => {
+      if (
+        e.source !== frame.current?.contentWindow ||
+        !e.source ||
+        e.origin !== "null"
+      )
+        return;
+      if (obj(e.data).started === true) setStage("rendering");
+      if (obj(e.data).ready === true) {
+        rendered(true);
+        return;
+      }
+      const v = obj(e.data),
+        url = URL.parse(str(v.address));
+      if (
+        !url ||
+        !/^https?:$/.test(url.protocol) ||
+        !str(v.key) ||
+        !methods.some((m) => m === v.method) ||
+        !Array.isArray(v.headers) ||
+        typeof v.body !== "string"
+      )
+        return;
+      ask(v as unknown as Prepared & { key: string });
+    };
+    window.addEventListener("message", receive);
+    return () => {
+      window.removeEventListener("message", receive);
+    };
+  }, []);
+  async function submit(yes: boolean) {
+    if (!pending) return;
+    const { key, ...request } = pending;
+    const out = frame.current?.contentWindow;
+    run(true);
+    try {
+      if (!yes) throw Error("Cancelled");
+      const result = await c.call<Result>("/transfer", request);
+      out?.postMessage({ key, result }, "*");
+    } catch (e) {
+      out?.postMessage(
+        { key, error: e instanceof Error ? e.message : String(e) },
+        "*",
+      );
+    } finally {
+      run(false);
+      ask(null);
+    }
+  }
+  return (
+    <section className="x-preview" data-ready={ready} data-stage={stage}>
+      {pending && (
+        <div className="x-row">
+          <strong>
+            {desktop ? "Desktop" : "Server"} · {pending.method}
+          </strong>
+          <code>{pending.address}</code>
+          <button disabled={busy} onClick={() => void submit(false)}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => void submit(true)}
+          >
+            Send
+          </button>
+        </div>
+      )}
+      <iframe
+        ref={frame}
+        sandbox="allow-scripts"
+        title="Swagger UI"
+        src={import.meta.env.BASE_URL + "swagger/preview.html"}
+        onLoad={() => {
+          setStage("loaded");
+          frame.current?.contentWindow?.postMessage({ spec: data }, "*");
+        }}
+      />
+    </section>
+  );
+}

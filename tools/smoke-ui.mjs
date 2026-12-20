@@ -3,6 +3,7 @@
 // Only exercise the multi-user development fixture.
 export async function smoke({
   url,
+  lab,
   password,
   expected,
   second,
@@ -20,6 +21,17 @@ export async function smoke({
     throw new Error(
       "Missing " +
         description +
+        (document.querySelector(".x-preview")?.dataset.stage ?? "") +
+        (document.querySelector(".exchange .warning")?.textContent ?? "") +
+        " " +
+        (document.querySelector(".exchange .tag")?.textContent ?? "") +
+        " " +
+        (document.querySelector(".exchange footer")?.textContent ?? "").slice(
+          0,
+          28,
+        ) +
+        " " +
+        (document.querySelector(".exchange [role=alert]")?.textContent ?? "") +
         " " +
         (document.querySelector(".oauth [role=alert]")?.textContent ?? ""),
     );
@@ -145,6 +157,110 @@ export async function smoke({
       if (result.executionHost !== expected) throw Error("Wrong lab transport");
       return result;
     };
+    const collection = lab ? "Interchange Lab" : "Interchange " + expected;
+    const request = lab ? "Find by category" : "Imported QUERY " + expected;
+    const unit = (kind, name, id, parent = null) => ({
+      kind,
+      name,
+      id,
+      parent,
+      description: "",
+      position: 0,
+      revision: 0,
+      settings: {
+        auth: { mode: "No Auth", key: "", value: "", query: false },
+        variables: [],
+        headers: [],
+        book: {
+          publish: { included: true, path: "/echo", summary: "Local QUERY" },
+        },
+      },
+      request: {
+        base: "http://" + data.headers.host + "/echo",
+        method: "QUERY",
+        params: [],
+        fragment: "",
+        mode: "JSON",
+        body: '{"lab":true}',
+        form: [],
+      },
+    });
+    const sample = {
+      format: "TGAM",
+      version: "1.0",
+      complete: false,
+      source: "smoke",
+      items: [
+        unit("collection", collection, collection),
+        unit("request", request, request, collection),
+      ],
+    };
+    sample.items[1].settings.scripts = {
+      pre: {
+        code: 'throw new Error("must stay disabled")',
+        enabled: true,
+        inheritance: {},
+      },
+    };
+    const confirmExchange = async (label) => {
+      await click(".exchange footer input");
+      (
+        await wait(() => {
+          const b = button(label);
+          return b && !b.disabled && b;
+        }, label)
+      ).click();
+      await wait(() => !el(".exchange"), "finished " + label);
+    };
+    (await wait(() => button("Import"), "import action")).click();
+    const area = await wait(
+      () => el('.exchange textarea[aria-label="Paste JSON or YAML"]'),
+      "import dialog",
+    );
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(area, lab ?? JSON.stringify(sample));
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    (
+      await wait(
+        () => !button("Analyze")?.disabled && button("Analyze"),
+        "analysis",
+      )
+    ).click();
+    await wait(
+      () =>
+        el(".exchange footer")?.textContent.includes("2 changes") ||
+        el(".exchange .warning") ||
+        el(".exchange .tag"),
+      "import preview",
+    );
+    if (el(".exchange .tag")?.textContent === "Unchanged") {
+      await click(".exchange header button");
+    } else await confirmExchange("Apply import");
+    const imported = await runLab(request);
+    if (
+      imported.method !== "QUERY" ||
+      imported.body !== (lab ? '{"category":"books"}' : '{"lab":true}') ||
+      (lab &&
+        (!imported.url.includes("a%2Fb?tag=a&tag=b&flag&empty=") ||
+          imported.headers["x-lab"]))
+    )
+      throw Error("Imported QUERY wire data");
+    await click('[aria-label="Actions for ' + collection + '"]');
+    (await wait(() => button("Preview Swagger UI"), "preview action")).click();
+    await confirmExchange("Open preview");
+    await wait(
+      () => el('.x-preview[data-ready="true"]'),
+      "rendered Swagger UI",
+    );
+    await click('[aria-label="Interchange options"]');
+    (await wait(() => button("Import history"), "import log")).click();
+    await confirmExchange("Undo import");
+    await wait(
+      () => !el('.tree-link[title="' + request + '"]'),
+      "undo imported requests",
+    );
     const created = await runLab("1 · Create a product");
     if (created.id !== 42 || !created.headers["x-trace"]?.startsWith("lab-"))
       throw Error("Create failed");

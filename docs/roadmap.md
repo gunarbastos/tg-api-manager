@@ -3,9 +3,9 @@
 The roadmap records direction, not a promise that unstarted features already
 have settled designs.
 
-1. **Foundation** — repository, isolated development environments, bootable
+1. **Foundation** — Complete. repository, isolated development environments, bootable
    deployables, documentation, and automated checks.
-2. **Core REST workflow**
+2. **Core REST workflow** — Complete.
    - **2.1** Local accounts, workspace appearance and membership.
    - **2.2** Web collections, folders, REST definitions including `QUERY`,
      inherited headers and authentication, environments, personal overrides,
@@ -16,20 +16,73 @@ have settled designs.
    - **2.4** Complete. OAuth 2.0 for target APIs with PKCE, client credentials,
      device authorization, inherited configurations, private credentials,
      refresh, revocation and a local test provider.
-3. **Safe scripting** — In QA. JavaScript on both execution hosts, inherited
+3. **Safe scripting** — Complete. JavaScript on both execution hosts, inherited
    phases, temporary request changes, response inspection, tests and scoped
    variables. See the [Scripting Lab](scripting-qa.md) and
-   [provisional decisions](scripting-decisions.md).
-4. **Interchange** — OpenAPI, Postman, and Requestly import/export with merge
-   previews and explicit conflict handling.
-5. **SOAP** — envelopes, WSDL-assisted workflows, authentication, and tests.
-6. **Automation** — chained and conditional plans followed by isolated stress
-   execution.
-7. **Documentation** — internal/external content and publication workflows.
-8. **Visual modeling** — research and validate the API-diagram concept before
-   committing to a storage or editing model.
+   [scripting decisions](scripting-decisions.md).
+4. **Interchange and Documentation** — In progress. One functional handoff for
+   both clients. This absorbs the original Milestone 7 documentation scope.
+   - Import and export TGAM Native JSON 1.0 (default), Postman collections
+     2.1, Requestly collections 1.0.0 and both clients' environments.
+     Generate and import OpenAPI 3.1 and 3.2 JSON/YAML (default output
+     3.2.0). Also read Postman 2.0, OpenAPI 3.0 and Swagger 2.0.
+   - Local file handling, reviewed external references, sensitive data review,
+     explicit loss reporting and assisted script conversion. Preserve QUERY,
+     unsupported source and private execution boundaries.
+   - Native identity and three-way merge, conflict review, atomic apply and
+     undo. Use only reliable external identities or manual associations.
+   - Dedicated path parameters, editable examples, reusable schemas, separate
+     internal and external Markdown, inherited publication controls, embedded
+     Swagger UI review and portable static documentation ZIP with optional
+     Try it out. Include a local Interchange Lab.
 
-Later design work includes multipart and binary uploads, advanced editing,
-offline synchronization, automatic updates, advanced certificate management, a recycle bin, cross-workspace moves,
-presence, character-level collaboration and automatic merging. Local agents
-can be reconsidered if the deployment model changes.
+## Agreed priorities toward 1.0
+
+Numbers are stable identifiers. The work order after Milestone 4 is below.
+Detailed designs and approval to implement later tasks remain separate.
+
+1. **4.1 — Multipart and binary payloads.** Ordered multipart text and file
+   parts, repeated fields, per-part headers, filenames and content types.
+   Binary request bodies, response inspection and downloads. Address file
+   selection, per-machine bindings, missing files, limits, streaming, progress
+   and cancellation on web and desktop, including QUERY. Complete execution
+   support for definitions preserved by Interchange.
+2. **Codex integration.** Define use cases, authorization and boundaries in a
+   separate design discussion.
+3. **7 — Advanced Editing.** Bidirectional Markdown source and WYSIWYG
+   editing, syntax highlighting, diagnostics and related editor improvements.
+   Preserve intentional invalid input and explicit saving.
+4. **Build, packaging and release engineering.** Versioned standalone Linux
+   and Windows executables, API and web distribution, production Compose,
+   installation, configuration, upgrades, backups and HTML scripting
+   references in en-US and pt-BR. Include licenses, checksums and release
+   notes. Aim for zero additional cost using GitHub Actions and Releases.
+   The owner chooses when to release tested develop to main and pushes
+   version tags. A tag may publish automatically only when required tests
+   exist and all pass. Failed tests prevent publication. With no tests,
+   prepare a draft for the owner's decision. Skipped, cancelled or
+   inconclusive verification never authorizes automatic publication.
+   No installers, paid signing or paid runners in the initial scope.
+5. **1.0 readiness review.** Engineering, security, deployment and
+   functional review, including Windows functional QA. Linux remains the
+   primary QA platform before this review.
+
+## Planned work outside the mandatory 1.0 scope
+
+- **5 — SOAP.** Envelopes, WSDL-assisted workflows, authentication and tests.
+- **6 — Automation.** Chained and conditional plans, then isolated stress
+  execution. Consider example-based regression testing and iteration data.
+- **8 — Visual modeling.** Research and validate the API-diagram concept
+  before committing to storage or editing models.
+- **Post-1.0 OAuth 2.0 parity with Postman.** Compare supported workflows,
+  grant variants, PKCE settings, token placement, prefixes, refresh and
+  token management. Evaluate compatibility and security trade-offs before
+  enabling legacy flows. Keep private credentials and grants isolated.
+
+## Further design backlog
+
+Offline synchronization, automatic updates, advanced certificate management,
+a recycle bin, cross-workspace moves, presence, character-level collaboration
+and automatic merging outside reviewed imports. Reconsider local agents if
+the deployment model changes. Native typed shared variables, Postman 3.0 and
+vendor workspace archives remain deferred.

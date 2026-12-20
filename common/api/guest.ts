@@ -1,5 +1,11 @@
 // Entrypoint compiled for the isolated QuickJS module. Never import into a host.
-import { encoded, editUrl, effective, urlText } from "./prepare.js";
+import {
+  resolveBase,
+  encoded,
+  editUrl,
+  effective,
+  urlText,
+} from "./prepare.js";
 import {
   methods,
   field,
@@ -722,7 +728,7 @@ function session(p: Program) {
   };
   function resolved() {
     const text = (s: string) => scopes.resolve(s, true);
-    d.base = text(d.base);
+    d.base = resolveBase(d, text);
     for (const row of d.params)
       if (row.enabled) {
         row.raw = scopes.resolve(encoded(row), true, true);

@@ -28,6 +28,9 @@ export interface Field {
   bare?: boolean;
   suppress?: boolean;
   raw?: string;
+  unset?: boolean;
+  literal?: boolean;
+  valueType?: string;
 }
 export function field(key = "", value = ""): Field {
   return { key, value, enabled: true, description: "" };
@@ -45,6 +48,7 @@ export interface Hook {
   inheritance: Record<string, boolean>;
 }
 export interface Settings {
+  book?: import("./interchange.js").Book;
   scripts?: Partial<Record<Phase, Hook>>;
   familiar?: string[];
   variables: Field[];
@@ -54,6 +58,7 @@ export interface Settings {
 export interface Definition {
   method: Method;
   base: string;
+  paths?: Field[];
   fragment: string;
   params: Field[];
   mode: (typeof bodyModes)[number];
@@ -70,7 +75,10 @@ export interface Item {
   settings: Settings;
   request: Definition;
 }
-export type Entry = Omit<Item, "request"> & { method: Method };
+export type Entry = Omit<Item, "request"> & {
+  method: Method;
+  exampleNames?: { id: string; name: string; status?: number }[];
+};
 export interface Library {
   workspaceName?: string;
   oauth?: import("./oauth.js").OAuth[];

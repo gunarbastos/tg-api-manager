@@ -1,0 +1,134 @@
+# Interchange and API documentation
+
+Use **Import** beside Collections or Library. Drop files, select a directory
+with local references or paste a document. **Analyze** rebuilds the preview
+after changes to the import options. Use an item's actions menu to import
+into it, export a branch or preview a collection. The menu beside Import
+contains workspace export and import history. Export always reads saved
+versions. Save the editor explicitly to include a draft.
+
+## Format choices
+
+| Files                   | Read                  | Write                       | What to expect                                                                                                                                                                       |
+| ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TGAM Native JSON        | 1.0                   | 1.0, default                | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
+| Requestly JSON          | 1.0.0                 | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
+| Swagger JSON or YAML    | 2.0                   | —                           | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
+| Swagger UI              | —                     | Static ZIP                  | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
+
+The [OpenAPI specification](https://spec.openapis.org/oas/v3.2.0.html)
+defines an API description, including the query operation. A collection can
+have several executable examples for one method and path. Publishing both
+as separate operations would collide. Publish one operation and attach
+examples. Documentation omits execution details such as disabled headers,
+script retries, variable precedence and exact duplicate query row ordering.
+The [Postman 2.1 schema](https://schema.postman.com/collection/json/v2.1.0/draft-07/collection.json)
+describes collection files. [Requestly documents](https://docs.requestly.com/api-client/import-export)
+JSON collection and environment import and export, plus import of Postman
+and API descriptions. The Requestly adapter targets the versioned records
+shape used by the lab. That shape and the lab's round trips are compatibility
+evidence for TGAM. They do not certify a particular vendor application.
+Use Native to resume work in TGAM. IDs, revisions, generated defaults and
+formatting can differ after import.
+
+## Before applying an import
+
+- Select only files you trust as input. Analysis runs in a disposable local
+  worker. Limits are 1,000 UTF-8 files, 32 MiB per file, 128 MiB total,
+  10,000 definitions, bounded YAML aliases and a 30 second worker deadline.
+  Expanded data, request bodies, individual fields, reference graphs and
+  folder depth have additional limits. A valid file can exceed these limits.
+- A relative reference uses only selected files. Supply the containing
+  directory when file layout matters. JSON Pointer references and recursive
+  models are supported. A missing file produces a diagnostic. Review each
+  requested HTTP(S) URL separately. Fetch once uses the web server or the
+  desktop machine as indicated, without installation credentials or redirects.
+  An approved URL can disclose its query string to the target. No automatic
+  loading of files, remote examples or scripts takes place.
+- OpenAPI uses the first server for the collection variable and the first
+  request media type for execution. Check server variables, absent or relative
+  URLs, alternative security requirements, media, parameter serialization and
+  inherited settings. The adapter handles common REST shapes. It is not a
+  full validator, code generator or lossless schema editor. Check warnings
+  for unsupported operations. Callbacks, webhooks, advanced parameter
+  encodings and vendor extensions require manual review.
+- Single braces denote path parameters. Empty and unset differ. Encoding is
+  on by default. Double braces are ordinary TGAM variables. Check unresolved
+  names in the preview and provide personal overrides after import where
+  appropriate. The normal variable lookup order still applies. For a raw
+  URL and a conflicting query list, choose which representation to keep.
+  Turn off Content-Type inference to test a missing header.
+- Unsupported multipart and binary definitions remain visible. Raw text
+  initially contains the preserved representation. It never reads a file.
+  A temporary body or an explicit empty send is available for debugging.
+  Full multipart and binary transfer is scheduled for 4.1.
+- Imported scripts stay disabled by default. A syntax walker translates a
+  subset of Postman and Requestly calls, keeps original lines as comments,
+  and stores source separately. Read both phases and check inherited scripts,
+  variable writes, test assertions and unsupported calls. Shared writes map
+  to session by default. Translation does not emulate either vendor runtime.
+  Only opt into retaining enabled native scripts for a trusted file. Existing
+  enabled ancestor scripts can still run on a later Send. Export of original
+  vendor code is opt-in and can activate code in another client.
+- Possible secrets are heuristics. Review all raw rows, bodies, examples,
+  Markdown and source text. Clear or replace an entire flagged value only
+  when that is what you intend. For a partial edit use the incoming JSON
+  editor or change the saved definition before exporting. Verify the final
+  output, including repeated copies. Only explicit actions replace content.
+  Personal overrides, OAuth grants, private client secrets, installation
+  credentials, sessions, TLS preferences, drafts and history are excluded.
+  A literal pasted into shared text or a captured example is shared data.
+
+## Repeat imports and collaboration
+
+TGAM matches portable IDs through workspace associations. A renamed or
+moved request keeps its identity. A name alone never associates items.
+Postman IDs, Requestly record IDs and an explicit stable OpenAPI identity
+with operation IDs allow some repeat matches. Without stable IDs expect new
+items. Associate explicitly or skip them. Review name collisions and target
+parent choices. Requests may share a display name.
+
+Select a row to examine local and proposed versions. A tracked item uses
+its preceding imported version as a common base. Independent edits merge.
+Choose local or incoming for conflicts. Ordered row arrays may require a
+whole-field choice. Edit incoming JSON to prepare a combined version.
+Keep retains local content while recording the incoming base. Skip leaves
+the association alone. Replace overwrites the item. Copy assigns a fresh
+identity. Review descendants separately. Missing items from a complete
+native import are candidates for explicit deletion only.
+
+Cancel leaves the workspace unchanged before apply. Applying a reviewed
+plan uses one transaction. If a collaborator saves first, the preview
+refreshes and clears affected choices. Recheck the result. Resolve affected
+drafts first. Import history offers undo of the last import while the
+workspace revision still matches. A later save, import or private setting
+that would be lost can prevent undo. Undo cannot reverse a network request.
+
+## Examples and publication
+
+Create a request example or capture a response. Review it before saving.
+Examples are children in the tree and editable from the request's Examples
+tab. An example tab saves against its parent request revision. Saving another
+tab can cause the normal edit conflict. A captured request is the editor
+definition, not a recording of injected credentials or the final wire bytes.
+
+Use Docs for internal Markdown. Use Swagger UI on the collection, folders
+and request to configure public text and inherited defaults. Include every
+level explicitly. Set public paths, servers, parameters, media and responses.
+Only referenced models are emitted. Review server URLs, tag definitions,
+security schemes and hand-authored JSON fragments as public content.
+Choose None, Full, Request Only or Response Only in the request list or on
+the example. Public copies allow separate editing. Published examples
+supply media body values. They do not reproduce a complete HTTP exchange.
+
+Preview uses a sandbox with direct networking disabled. Enable Try it out
+only for intended operations. Review the proposed destination before
+sending. The [Swagger UI settings](https://swagger.io/docs/open-source-tools/swagger-ui/usage/configuration/)
+disable online validation and persistent authorization. In the ZIP the
+recipient's browser contacts the configured target directly. Browser
+restrictions, CORS and target authorization still apply. A static site
+may work where a file origin is rejected. Publication controls curate the
+document. API access control belongs on the target.

@@ -1,3 +1,4 @@
+import { validTree } from "../../../common/api/interchange.js";
 import type { PoolClient } from "pg";
 import {
   methods,
@@ -51,6 +52,102 @@ export function validRows(rows: (Field | null)[]) {
     )
   );
 }
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function validBook(b: unknown) {
+  if (!record(b) || !validTree(b)) return false;
+  const text = (v: unknown) => isText(v, 1048576);
+  for (const [key, value] of Object.entries(b)) {
+    if (key === "publish") {
+      if (!record(value)) return false;
+      for (const [k, v] of Object.entries(value)) {
+        if (k === "params") {
+          if (
+            !Array.isArray(v) ||
+            !validRows(v as Field[]) ||
+            !v.every(
+              (p: unknown) =>
+                record(p) &&
+                typeof p.required === "boolean" &&
+                isText(p.type) &&
+                isText(p.location) &&
+                (p.schema === undefined || text(p.schema)),
+            )
+          )
+            return false;
+        } else if (
+          ["included", "deprecated", "tryIt"].includes(k)
+            ? typeof v !== "boolean"
+            : !text(v)
+        )
+          return false;
+      }
+    } else if (key === "foreign") {
+      if (
+        !record(value) ||
+        !Object.values(value).every(
+          (p) =>
+            record(p) && text(p.format) && text(p.source) && text(p.converted),
+        )
+      )
+        return false;
+    } else if (key === "examples" || key === "schemas") {
+      if (!Array.isArray(value) || value.length > 1000) return false;
+      const ids = new Set<string>();
+      for (const e of value as unknown[]) {
+        if (
+          !record(e) ||
+          !isText(e.id) ||
+          !e.id ||
+          ids.has(e.id) ||
+          !isText(e.name)
+        )
+          return false;
+        ids.add(e.id);
+        if (key === "schemas") {
+          if (!text(e.source)) return false;
+          continue;
+        }
+        if (
+          !text(e.description) ||
+          !isText(e.publication) ||
+          !["None", "Full", "Request Only", "Response Only"].includes(
+            e.publication,
+          )
+        )
+          return false;
+        for (const v of [e.input, e.publicInput, e.output, e.publicOutput])
+          if (
+            v !== undefined &&
+            (!record(v) ||
+              !Array.isArray(v.headers) ||
+              !validRows(v.headers as Field[]))
+          )
+            return false;
+        for (const v of [e.input, e.publicInput])
+          if (v !== undefined) {
+            if (!record(v) || !record(v.request)) return false;
+            validate({
+              ...newItem("request", null, "Example"),
+              request: v.request as unknown as Item["request"],
+            });
+          }
+        for (const v of [e.output, e.publicOutput])
+          if (
+            v !== undefined &&
+            (!record(v) ||
+              !Number.isInteger(v.status) ||
+              !text(v.reason) ||
+              !text(v.body))
+          )
+            return false;
+      }
+    } else if (!text(value)) return false;
+  }
+  return true;
+}
+
 export function validate(
   item:
     | (Omit<Item, "settings" | "request"> & {
@@ -79,6 +176,8 @@ export function validate(
   if (!isText(item.description, 4000))
     throw new Problem("Use up to 4,000 characters for the description.");
   const { settings: s, request: d } = item;
+  if (s?.book !== undefined && !validBook(s.book))
+    throw new Problem("Invalid documentation, examples or schema.");
   const a = s?.auth;
   if (
     !s ||
@@ -100,6 +199,7 @@ export function validate(
     !isText(d.base, 32768) ||
     !isText(d.fragment, 32768) ||
     !validRows(d.params) ||
+    (d.paths !== undefined && !validRows(d.paths)) ||
     !validRows(d.form) ||
     !isText(d.body, 1048576)
   )
@@ -194,6 +294,7 @@ export async function entries(db: PoolClient, w: string) {
   return (
     await db.query<Entry>(
       `SELECT ${columns},method,
+       (SELECT json_agg(json_build_object('id',e->>'id','name',e->>'name','status',e#>'{output,status}')) FROM jsonb_array_elements(settings#>'{book,examples}') e) AS "exampleNames",
        CASE WHEN kind='request' THEN $2::jsonb ELSE settings END AS settings
        FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
       [w, newItem("request").settings],
@@ -205,7 +306,7 @@ export async function detail(db: PoolClient, w: string, id: string) {
   const {
     rows: [row],
   } = await db.query<Item>(
-    `SELECT ${columns},settings,json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    `SELECT ${columns},settings,json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
     [w, id],
   );
   if (!row) unavailable();
@@ -309,16 +410,17 @@ export async function save(
     d.body,
     JSON.stringify(d.form),
     pos,
+    JSON.stringify(d.paths ?? []),
   ];
   const {
     rows: [row],
   } = old
     ? await db.query<{ id: string }>(
-        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),revision=revision+1 WHERE workspace_id=$1 AND id=$14 RETURNING id`,
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,revision=revision+1 WHERE workspace_id=$1 AND id=$15 RETURNING id`,
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
         [...fields, user, item.kind],
       );
   if (!row) unavailable();

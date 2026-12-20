@@ -18,6 +18,10 @@ variables and named tests. Try the [Scripting Lab](docs/scripting-qa.md).
 The full reference is available in [English](docs/scripting-en-US.md)
 and [Português do Brasil](docs/scripting-pt-BR.md).
 
+Exchange collections, merge changes and publish selected examples with
+[Interchange and Swagger UI](docs/interchange.md). Try the
+[Interchange Lab](docs/interchange-qa.md) on both clients.
+
 ## Repository layout
 
 ```text

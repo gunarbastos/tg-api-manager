@@ -318,3 +318,32 @@ Shared writes use a workspace lock and per-key comparison. Session updates
 are serialized locally after validation and any shared commit. No distributed
 transaction can undo HTTP or guarantee local acknowledgement after a lost
 connection.
+
+## Interchange boundaries
+
+The client parses user-selected UTF-8 sources inside a disposable worker.
+YAML uses the core schema with alias bounds. Only selected files and
+individually approved HTTP(S) responses enter reference resolution. The
+application never opens a path supplied by a document. Parsing, conversion,
+merge planning and serialization use data only. Acorn inspects syntax.
+Markdown is tokenized and rendered with React elements, without raw HTML.
+The client creates downloads locally. Native saves require a file dialog.
+
+Migration 008 stores path rows alongside the existing definition. Shared
+documentation is part of the parent item revision. Import links retain the
+reviewed incoming base separately from local edits. The merge compares
+base, local and incoming, maps identities before comparing references and
+treats ordered rows conservatively. One database transaction locks the
+workspace, validates and writes changes, records undo data and advances
+the workspace version once. No script, file or target operation runs inside
+that transaction. Undo uses a guarded inverse transaction. Import history
+is metadata, not a general workspace backup.
+
+Publication has its own selection and schema traversal. An opaque sandbox
+renders the reviewed document. Only the bundled scripts are allowed by
+the frame's hash policy. The parent checks message source and origin and
+requires confirmation before forwarding a request. Browser target transfers
+use the backend's outbound policy. Native transfers use a separate verified
+libcurl operation. Neither automatically follows references or redirects.
+The exported ZIP is independent of TGAM and includes no application session.
+See [interchange behavior and limitations](interchange.md).

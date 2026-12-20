@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: [
       "apps/desktop/src-tauri/target/**",
       "dist/**",
+      "apps/web/public/swagger/**",
       ".tgam-private/**",
       "node_modules/**",
       "target/**",

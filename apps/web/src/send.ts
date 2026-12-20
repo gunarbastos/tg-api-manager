@@ -56,8 +56,16 @@ export async function send(
   const { signal } = controller,
     id = crypto.randomUUID(),
     started = Math.round(performance.now());
-  const item = t.item,
-    environment = c.environment,
+  let item = structuredClone(t.item);
+  if (t.alternative)
+    item.request = {
+      ...item.request,
+      mode: t.alternative.mode,
+      body: t.alternative.body,
+      form: t.alternative.form,
+    };
+  if (t.authChoice) item.settings.auth = t.authChoice;
+  const environment = c.environment,
     initialTimeout = t.timeout,
     initialVerify = t.verify,
     displayedPolicy = c.tls;
@@ -106,6 +114,20 @@ export async function send(
       .filter((p) => !p.environment || p.environment === environment)
       .map((p) => p.key),
   };
+  const authSource = [...parents, item]
+    .reverse()
+    .find((x) => x.settings.auth.mode !== "Inherit");
+  if (authSource?.settings.book?.unsupportedAuth && !t.authChoice)
+    throw Error(
+      "Choose temporary authentication under Authorization before sending.",
+    );
+  t.sent = item;
+  const missing =
+    !!item.settings.book?.unsupportedBody &&
+    !t.alternative &&
+    !item.request.body;
+  item = { ...item, settings: { ...item.settings } };
+  delete item.settings.book;
   const scripted =
     !skip &&
     (["pre", "post"] as const).some((k) =>
@@ -215,6 +237,8 @@ export async function send(
         literal: false,
       };
     }
+    if (missing && request.item.request.mode === "None")
+      throw Error("Choose a temporary body or explicitly send without a body.");
     for (let attempt = 1; attempt <= 2; attempt++) {
       signal.throwIfAborted();
       if (request.script) {

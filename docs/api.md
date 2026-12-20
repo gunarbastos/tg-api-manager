@@ -228,3 +228,31 @@ checks apply. A Send uses the following operations.
    owners. Identical writes are idempotent. A conflict rejects the batch
    with 409. Success returns 204 and advances the library version.
    Session-only changes stay outside this API.
+
+## Workspace interchange
+
+Routes are relative to `/workspaces/:workspace/rest`. Standard membership,
+session, origin and desktop checks apply. See the [shared contracts](../common/api/interchange.ts).
+
+| Method | Route               | Input and result                                                                                                    |
+| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/exchange`         | Snapshot of version, saved shared items, public OAuth definitions and prior import associations.                    |
+| POST   | `/exchange`         | ImportPlan with version, label, changes, remove and links. Returns the advanced workspace version.                  |
+| GET    | `/imports`          | Last 100 import records including version and undo state.                                                           |
+| POST   | `/imports/:id/undo` | Empty object. Returns undone on success. Requires the importer or owner and the unchanged post-import version.      |
+| POST   | `/transfer`         | Prepared method, absolute address, header pairs and text body. Returns a target Result. Desktop intercepts locally. |
+
+A Unit includes position and uses the local item ID inside a plan. New items
+use revision zero. An association records a portable UID, source, local ID
+and incoming base. The client resolves identities and reviews edits before
+submitting anything. The server validates final parentage, references,
+revisions, deletion rights and item constraints inside the workspace lock.
+Version conflicts return HTTP 409. Rebuild the preview from a fresh snapshot.
+An exchange plan has a 256 MiB request ceiling including merge bases. The
+per-definition editor and execution limits apply independently.
+
+Definitions optionally carry path values with unset and literal flags.
+Shared settings can carry a book containing internal Markdown, schemas,
+examples, publication controls and source retained during conversion. The
+tree exposes example summaries. Normal item saves retain revision checks.
+The shared execution contract and guest scripting API remain unchanged.

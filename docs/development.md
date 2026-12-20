@@ -265,3 +265,19 @@ is needed in CI. Run the browser and isolated WebView checks sequentially
 against a fresh multi-user task with its desktop echo running. Both use the
 same fixture user. The [Scripting Lab](scripting-qa.md) is seeded once with
 the REST and OAuth examples. An existing user's data is never reseeded.
+
+## Interchange tooling
+
+The web scripts run `tools/swagger.mjs` with Node 26 and the system tar
+command before Vite. A first build needs access to the npm registry for the
+Swagger UI 5.36.0 archive. Its SHA-256 digest is pinned in the tool and
+checked again on every reuse. The helper extracts only runtime assets and
+license notices. It does not install or run the distribution's lifecycle
+scripts. The archive cache and generated public assets stay outside Git.
+Desktop builds embed the same preview. Native selection of a save path
+uses rfd 0.18.0 with GTK on Linux.
+
+After the API build, generate the [Interchange Lab](interchange-qa.md)
+with `node --env-file=.env tools/interchange-lab.mjs`. The browser smoke
+uses the same deterministic definitions. Regenerate the local files after
+changing the echo port. The lab is for a development stack only.

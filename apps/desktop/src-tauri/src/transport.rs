@@ -339,7 +339,11 @@ pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
         &url,
         cancel,
         Instant::now() + Duration::from_secs(30),
-        32 * MIB,
+        if url.path().ends_with("/exchange") {
+            256 * MIB
+        } else {
+            32 * MIB
+        },
     )
 }
 pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
@@ -355,6 +359,17 @@ pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
     parse(&req.address)?;
     headers(req)?;
     Ok(())
+}
+pub fn preview(req: Request, cancel: &Cancel) -> Outcome<Response> {
+    validate(&req, 30)?;
+    let url = parse(&req.address)?;
+    once(
+        &req,
+        &url,
+        cancel,
+        Instant::now() + Duration::from_secs(30),
+        2 * MIB,
+    )
 }
 pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
     validate(&req, seconds)?;

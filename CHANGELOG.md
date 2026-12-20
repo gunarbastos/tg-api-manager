@@ -8,6 +8,10 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Native interchange with stable identities, merge previews, explicit conflict choices, revision checks and guarded undo on web and desktop.
+- Postman, Requestly and OpenAPI adapters, local file and reference analysis, sensitive value review and assisted script conversion.
+- Path parameters, editable examples, internal Markdown, reusable schemas, inherited Swagger UI controls, sandboxed preview, portable static ZIP and a local Interchange Lab.
+
 - Complete target response access for post-response scripts, including returned credentials. Display and history retain separate protections.
 - Script-defined request success or failure, explicit named test outcomes and one optional script-directed retry of the same request.
 

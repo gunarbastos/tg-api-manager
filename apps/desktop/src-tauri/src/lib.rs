@@ -82,10 +82,10 @@ fn window(app: &AppHandle, label: String) -> Result<()> {
         let script =
             include_str!("../../../../tools/smoke-ui.mjs").replace("export async", "async");
         builder.initialization_script(format!(
-            "{script}\nwindow.addEventListener('DOMContentLoaded',()=>smoke({fixture}).then(result=>document.title='TGAM-smoke-'+result).catch(()=>document.title='TGAM-smoke-failed'))"
+            "{script}\nwindow.addEventListener('DOMContentLoaded',()=>window===window.top&&smoke({fixture}).then(result=>document.title='TGAM-smoke-'+result).catch(e=>document.title='TGAM-smoke-failed-'+String(e.message).slice(0,160)))"
         )).on_document_title_changed(|_,title|{
             if let Some(code)=title.strip_prefix("TGAM-device-") && code.len()==8 && code.bytes().all(|b|b.is_ascii_hexdigit()){println!("TGAM-device-{code}");}
-            if matches!(title.as_str(),"TGAM-smoke-pass"|"TGAM-smoke-failed"|"TGAM-smoke-window"|"TGAM-smoke-draft"|"TGAM-smoke-restored"){
+            if title.starts_with("TGAM-smoke-failed-") || matches!(title.as_str(),"TGAM-smoke-pass"|"TGAM-smoke-failed"|"TGAM-smoke-window"|"TGAM-smoke-draft"|"TGAM-smoke-restored"){
                 println!("{title}");
             }
         })
@@ -301,17 +301,17 @@ fn route(method: &str, path: &str) -> bool {
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
-            ("GET", [])
+            ("GET", [] | ["exchange" | "imports"])
             | (
                 "POST",
                 [
                     "items" | "personal" | "scripts" | "variables" | "execute" | "oauth"
-                    | "oauth-config",
+                    | "oauth-config" | "exchange" | "transfer",
                 ],
             ) => true,
             ("DELETE", ["oauth-config"]) => true,
             ("GET" | "DELETE", ["items", v])
-            | ("POST", ["items", v, "move"] | ["tls", v])
+            | ("POST", ["imports", v, "undo"] | ["items", v, "move"] | ["tls", v])
             | ("DELETE", ["personal", v]) => uuid(v),
             _ => false,
         },
@@ -339,6 +339,23 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         (lock.store.url(server)?, s.token.clone(), s.user.clone())
     };
+    if path.ends_with("/transfer") {
+        if user.is_empty()
+            || !d
+                .lock()
+                .unwrap()
+                .windows
+                .get(label)
+                .is_some_and(|s| s.workspaces.contains(path.split('/').nth(2).unwrap_or("")))
+        {
+            return Err(EXPIRED.into());
+        }
+        let mut payload = body.clone();
+        payload["verify"] = json!(true);
+        let request: Request = serde_json::from_value(payload).map_err(|_| "Invalid transfer.")?;
+        let result = transport::preview(request, &cancel)?;
+        return Ok(json!({"status":200,"data":result}));
+    }
     let mut headers = vec![
         ("X-TGAM-OAuth".into(), "1".into()),
         ("X-TGAM-Desktop".into(), "1".into()),
@@ -577,6 +594,22 @@ async fn local(
         let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
         if s.user.is_empty() || s.user != text(&data, "user") || s.server != text(&data, "server") {
             return Err(EXPIRED.into());
+        }
+        if text(&data, "action") == "export" {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let name = text(&data, "record");
+            if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
+                return Err("Invalid file name.".into());
+            }
+            drop(d);
+            let Some(file) = rfd::FileDialog::new().set_file_name(name).save_file() else {
+                return Ok(json!(false));
+            };
+            let bytes = STANDARD
+                .decode(text(&data, "value"))
+                .map_err(|_| "Invalid export data.")?;
+            std::fs::write(file, bytes).map_err(|_| "Could not write export.")?;
+            return Ok(json!(true));
         }
         let vault = Vault {
             server: &s.server,

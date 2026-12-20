@@ -382,9 +382,11 @@ export function Body({
 }
 export function ResponseView({
   result,
+  capture,
   report,
 }: {
   result: Result;
+  capture?: () => void;
   report?: Report | undefined;
 }) {
   const [tab, select] = useState("Body");
@@ -423,6 +425,11 @@ export function ResponseView({
         <small>
           {result.elapsed} ms · {result.bytes} B
         </small>
+        {capture && (
+          <button className="mini" onClick={capture}>
+            Save as example
+          </button>
+        )}
       </div>
       <div className="tabs">
         {["Body", "Raw", "Headers"].map((label) => (

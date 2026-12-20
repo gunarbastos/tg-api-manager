@@ -345,6 +345,7 @@ void test("appearance migration preserves original colors including supplementar
     await migrate("005_desktop.sql");
     await migrate("006_oauth.sql");
     await migrate("007_scripts.sql");
+    await migrate("008_interchange.sql");
     assert.equal(
       (
         await client.query(
@@ -1387,4 +1388,67 @@ void test("target JWT survives masking collisions, shared extraction and later Q
   delete item.settings.scripts;
   const authenticated = await post(path + "/execute", draft, alice);
   assert.equal(authenticated.json<Result>().status, 200);
+});
+
+void test("interchange is scoped, atomic, revision checked and reversible", async (t) => {
+  const { alice, bob, charlie, path, get, post, save } = await sharedFixture(t);
+  const endpoint = path + "/exchange";
+  type Snapshot = import("../../../../common/api/interchange.js").Snapshot;
+  const snapshot = async () => (await get(endpoint, alice)).json<Snapshot>();
+  const start = await snapshot();
+  assert.equal((await get(endpoint, charlie)).statusCode, 404);
+  assert.ok(!JSON.stringify(start).includes("personal_values"));
+  const root = {
+    ...newItem("collection", null, "Import test"),
+    position: 1,
+    id: randomUUID(),
+  };
+  const q = {
+    ...newItem("request", root.id, "Find"),
+    position: 2,
+    id: randomUUID(),
+  };
+  q.request.method = "QUERY";
+  q.request.mode = "JSON";
+  q.request.body = '{"ok":true}';
+  q.request.paths = [field("id", "a/b")];
+  q.settings.book = { docs: "notes", examples: [] };
+  const batch = {
+    version: start.version,
+    label: "Native",
+    changes: [q, root],
+    links: [{ id: q.id, uid: "remote", source: "test", base: q }],
+    remove: [],
+  };
+  const bad = {
+    ...root,
+    settings: { ...root.settings, book: { examples: "bad" } },
+  };
+  assert.equal(
+    (await post(endpoint, { ...batch, changes: [q, bad] }, alice)).statusCode,
+    400,
+  );
+  assert.deepEqual(await snapshot(), start);
+  const accepted = await post(endpoint, batch, alice);
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const saved = await snapshot();
+  assert.equal(saved.version, start.version + 1);
+  assert.deepEqual(saved.items.find((x) => x.id === q.id)?.request, q.request);
+  assert.equal((await post(endpoint, batch, bob)).statusCode, 409);
+  const history = async () =>
+    (await get(path + "/imports", alice)).json<{ id: string }[]>()[0]?.id ?? "";
+  const undo = path + "/imports/" + (await history()) + "/undo";
+  assert.equal((await post(undo, {}, bob)).statusCode, 403);
+  const restored = await post(undo, {}, alice);
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.deepEqual((await snapshot()).items, start.items);
+  assert.deepEqual((await snapshot()).links, start.links);
+  batch.version = (await snapshot()).version;
+  assert.equal((await post(endpoint, batch, alice)).statusCode, 200);
+  await save(newItem("collection", null, "Concurrent edit"), bob);
+  assert.equal(
+    (await post(path + "/imports/" + (await history()) + "/undo", {}, alice))
+      .statusCode,
+    409,
+  );
 });

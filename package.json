@@ -6,10 +6,10 @@
   "scripts": {
     "build": "npm run scripts:build && npm run build:api && npm run build:web",
     "build:api": "tsc -p apps/api/tsconfig.json && node tools/copy-api-assets.mjs",
-    "build:web": "vite build --config apps/web/vite.config.ts",
+    "build:web": "node tools/swagger.mjs && vite build --config apps/web/vite.config.ts",
     "start:api": "node dist/api/apps/api/src/server.js",
     "dev:api": "npm run scripts:build && npm run build:api && npm run start:api",
-    "dev:web": "vite --config apps/web/vite.config.ts",
+    "dev:web": "node tools/swagger.mjs && vite --config apps/web/vite.config.ts",
     "dev:up": "node tools/dev.mjs up",
     "dev:down": "node tools/dev.mjs down",
     "dev:reset": "node tools/dev.mjs reset",
@@ -20,7 +20,7 @@
     "desktop:dev": "npm run scripts:bundle && node tools/tauri.mjs dev",
     "desktop:build": "npm run scripts:bundle && node tools/tauri.mjs build",
     "desktop:echo": "node --env-file=.env dist/api/apps/api/src/desktop-echo.js",
-    "test:browser": "node tools/browser-smoke.mjs",
+    "test:browser": "npm run build:api && node tools/browser-smoke.mjs",
     "desktop:smoke:build": "npm run scripts:bundle && node tools/tauri.mjs build --debug --no-bundle --features smoke",
     "desktop:smoke": "bash tools/desktop-oauth-smoke.sh",
     "desktop:test": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
@@ -39,10 +39,14 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
+    "acorn": "8.19.0",
     "fastify": "5.12.8",
+    "fflate": "0.8.3",
+    "marked": "18.4.0",
     "pg": "8.23.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

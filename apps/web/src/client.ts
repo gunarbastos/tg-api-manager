@@ -23,6 +23,11 @@ import type { Rows, Report } from "../../../common/api/scripts";
 import { send } from "./send";
 import type { OAuthStatus } from "../../../common/api/oauth";
 export interface Tab {
+  preview?: unknown;
+  example?: string | undefined;
+  sent?: Item;
+  alternative?: Item["request"] | undefined;
+  authChoice?: Item["settings"]["auth"] | undefined;
   report?: Report | undefined;
   oauth?: { controller: AbortController; status?: OAuthStatus } | undefined;
   oauthMessage?: string | undefined;
@@ -94,6 +99,7 @@ export interface SavedContext {
     draft?: Item;
     saved?: Item | null;
     pane: string;
+    example?: string | undefined;
     timeout: number;
   }[];
 }
@@ -107,6 +113,41 @@ export class Client {
   tls: TlsSettings = { verify: true, overrides: {} };
   changed: () => void = () => {};
   newContext: (id: string) => void = () => {};
+  exchange: {
+    view: "Import" | "Export" | "History" | "Preview" | "ZIP";
+    id: string;
+  } | null = null;
+  interchange(
+    view: "Import" | "Export" | "History" | "Preview" | "ZIP",
+    id = "",
+  ) {
+    this.exchange = { view, id };
+    this.notify();
+  }
+  dismissExchange() {
+    this.exchange = null;
+    this.notify();
+  }
+  preview(data: unknown) {
+    const t = makeTab(newItem("collection", null, "Swagger UI"), false);
+    t.historical = true;
+    t.preview = data;
+    this.tabs.push(t);
+    this.focus(t);
+  }
+  async example(id: string, key: string) {
+    const found = this.tabs.find((x) => x.item.id === id && x.example === key);
+    if (found) {
+      this.focus(found);
+      return;
+    }
+    const item = await this.call<Item>("/items/" + id);
+    const t = makeTab(item, false);
+    t.example = key;
+    t.pane = "Examples";
+    this.tabs.push(t);
+    this.focus(t);
+  }
   historyVersion = 0;
   treeSearch(value: string) {
     this.search = value;
@@ -129,6 +170,7 @@ export class Client {
       search: this.search,
       tabs: tabs.map((t) => ({
         id: t.item.id,
+        example: t.example,
         pane: t.pane,
         timeout: t.timeout,
         ...(t.modified && includeDrafts
@@ -145,11 +187,17 @@ export class Client {
         const t = makeTab(entry.draft, true);
         t.saved = entry.saved ?? null;
         t.conflict = !!entry.id && entry.draft.revision !== exists?.revision;
-        tabs.push({ ...t, pane: entry.pane, timeout: entry.timeout });
+        tabs.push({
+          ...t,
+          example: entry.example,
+          pane: entry.pane,
+          timeout: entry.timeout,
+        });
       } else if (exists) {
         const item = await this.call<Item>("/items/" + entry.id);
         tabs.push({
           ...makeTab(item, false),
+          example: entry.example,
           pane: entry.pane,
           timeout: entry.timeout,
         });
@@ -419,7 +467,11 @@ export class Client {
         e.preventDefault();
         this.requestSave(this.active);
       }
-      if (e.key === "Enter" && this.active.item.kind === "request") {
+      if (
+        !this.active.example &&
+        e.key === "Enter" &&
+        this.active.item.kind === "request"
+      ) {
         e.preventDefault();
         void this.send(this.active);
       }
@@ -469,10 +521,14 @@ export class Client {
     });
   }
   async open(id: string) {
-    let tab = this.tabs.find((t) => !t.historical && t.item.id === id);
+    let tab = this.tabs.find(
+      (t) => !t.historical && !t.example && t.item.id === id,
+    );
     if (!tab) {
       const item = await this.call<Item>("/items/" + id);
-      tab = this.tabs.find((t) => !t.historical && t.item.id === id);
+      tab = this.tabs.find(
+        (t) => !t.historical && !t.example && t.item.id === id,
+      );
       if (!tab) {
         tab = makeTab(item, false);
         this.tabs.push(tab);
@@ -562,6 +618,7 @@ export class Client {
     }
   }
   copy(t: Tab) {
+    delete t.example;
     const item = {
       ...t.item,
       id: "",
@@ -649,12 +706,18 @@ export class Client {
   }
   async send(t: Tab, skip = false) {
     if (t.running) return;
-    if (this.locked() || t.historical) return;
+    if (this.locked() || t.historical || t.example) return;
     const item = t.item,
       environment = this.environment,
       time = Date.now();
     const running = new AbortController();
-    this.patch(t, { running, failure: "", result: null, report: undefined });
+    this.patch(t, {
+      sent: item,
+      running,
+      failure: "",
+      result: null,
+      report: undefined,
+    });
     try {
       await send(this, t, running, skip);
     } catch (err) {

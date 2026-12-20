@@ -1,3 +1,4 @@
+import { samples } from "./interchange-lab.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -146,6 +147,7 @@ try {
         JSON.stringify({
           url: origin,
           password,
+          lab: samples(config.TGAM_ECHO_PORT)["01-lab.tgam.json"],
           expected: "server",
           resume,
           oauth: config.TGAM_OAUTH_PASSWORD,
@@ -160,7 +162,7 @@ try {
       );
     if (result.value === "pass") {
       console.log(
-        "Browser scripts, QUERY, OAuth (when configured), headers, environment, cancellation and timeout verified on server",
+        "Browser interchange, Swagger UI, scripts, QUERY, OAuth (when configured), headers, environment, cancellation and timeout verified on server",
       );
       await command("Network.clearBrowserCookies");
       resume = true;

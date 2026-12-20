@@ -30,6 +30,16 @@ export function echoService(
         oauth(req, res, Buffer.concat(parts).toString("utf8"), publicOnly);
         return;
       }
+      // Public, stateless echo only. Never expose the OAuth fixture to file origins.
+      if (path === "/echo" && req.headers.origin === "null") {
+        res.setHeader("Access-Control-Allow-Origin", "null");
+        res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+        if (req.method === "OPTIONS") {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      }
       if (path === "/redirect" || path === "/blocked") {
         res.writeHead(307, {
           Location: path === "/redirect" ? "/echo" : "http://169.254.169.254/",

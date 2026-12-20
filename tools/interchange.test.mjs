@@ -1,0 +1,244 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+import { samples } from "./interchange-lab.mjs";
+import { plan, pack } from "../dist/api/common/api/merge.js";
+import { newItem } from "../dist/api/common/api/rest.js";
+import { resolveBase } from "../dist/api/common/api/prepare.js";
+const server = await createServer({
+  configFile: false,
+  server: { middlewareMode: true, hmr: false, watch: null },
+  appType: "custom",
+  optimizeDeps: { noDiscovery: true },
+});
+after(() => server.close());
+const load = (n) => server.ssrLoadModule("/apps/web/src/exchange/" + n + ".ts");
+const { read } = await load("read");
+const { defaults } = await load("data");
+const { scan, replace } = await load("review");
+globalThis.window = {};
+const { generate, initial } = await load("write");
+const files = samples();
+const study = (...names) =>
+  read(
+    names.map((name) => ({ name, content: files[name] })),
+    defaults,
+  );
+const native = study("01-lab.tgam.json");
+const blank = {
+  items: [
+    {
+      ...newItem("workspace", null, "Workspace variables"),
+      position: 0,
+      id: "ws",
+    },
+  ],
+  links: [],
+  version: 0,
+};
+const sent = plan(blank, native, {}, new Map());
+const snapshot = {
+  items: [...blank.items, ...sent.output.changes],
+  links: sent.output.links,
+  version: 1,
+};
+const ids = new Set(snapshot.items.map((x) => x.id));
+const output = (format, extra = {}) =>
+  generate(snapshot, ids, { ...initial, format, ...extra });
+test("native round trip remaps OAuth, preserves QUERY and does not activate scripts", () => {
+  assert.match(native.issues.join(" "), /disabled by default/);
+  assert.ok(sent.rows.every((x) => !x.blocked));
+  const a = sent.output.changes.find((x) => x.kind === "oauth");
+  assert.equal(sent.output.changes.at(-1).settings.auth.key, a.id);
+  const q = sent.output.changes[2];
+  assert.equal(q.request.method, "QUERY");
+  assert.equal(q.settings.scripts.pre.enabled, false);
+  assert.equal(
+    resolveBase(q.request, (s) => s),
+    "{{labUrl}}/products/a%2Fb",
+  );
+  assert.equal(q.request.params[2].bare, true);
+  assert.equal(q.request.params.at(-1).enabled, false);
+  const repeated = plan(snapshot, native, {}, new Map());
+  assert.deepEqual(repeated.output.changes, []);
+  assert.deepEqual(repeated.output.links, []);
+  const again = pack(snapshot, ids);
+  assert.equal(again.items.at(-1).settings.auth.key, "oauth");
+  assert.equal(again.items[3].settings.book.examples[0].publication, "Full");
+  assert.ok(
+    !output(initial.format, { omit: ["OAuth", "Scripts"] }).source.includes(
+      "client_secret_basic",
+    ),
+  );
+});
+test("independent changes merge and conflicts require choices, absence never silently deletes", () => {
+  const incoming = study("02-changes.tgam.json");
+  const local = structuredClone(snapshot);
+  local.items[3].description = "local";
+  local.items[3].request.body = "local";
+  const first = plan(local, incoming, {}, new Map());
+  assert.ok(first.rows.find((x) => x.uid === "find").blocked);
+  assert.deepEqual(first.output.remove, []);
+  const next = plan(
+    local,
+    incoming,
+    {
+      find: { fields: { "request.body": "incoming" } },
+      ping: { mode: "delete" },
+    },
+    new Map(),
+  );
+  assert.ok(next.rows.every((r) => !r.blocked));
+  const changed = next.output.changes.find(
+    (u) => u.name === "Find matching products",
+  );
+  assert.equal(changed.description, "local");
+  assert.match(changed.request.body, /tools/);
+  assert.equal(next.output.remove.length, 1);
+});
+test("publication respects audience and preserves method, paths and schema closure", () => {
+  const { source, data } = output("OpenAPI 3.2.0");
+  assert.ok(data.paths["/products/{region}"].query);
+  assert.ok(data.components.schemas.Filter);
+  assert.match(source, /Books/);
+  assert.doesNotMatch(
+    source,
+    /Internal search|Private response|X-Lab|client_secret|Requires private/,
+  );
+  assert.throws(() => output("OpenAPI 3.1.0"), /QUERY/);
+  assert.throws(() => output("Requestly Collection 1.0.0"), /QUERY/);
+  const pm = output("Postman Collection 2.1", { registration: "Web" });
+  assert.match(pm.source, /"method": "QUERY"/);
+  assert.doesNotMatch(pm.source, /X-Lab/);
+  const yaml = output("OpenAPI 3.2.0", { yaml: true });
+  const restored = read([{ name: "api.yaml", content: yaml.source }], defaults);
+  assert.ok(restored.items.some((i) => i.request.method === "QUERY"));
+});
+test("vendor import separates scripts, URL choices, unsupported bodies and credentials", () => {
+  const b = study("03-postman.json", "04-requestly.json", "07-env.json");
+  assert.equal(b.mismatches.length, 1);
+  assert.equal(b.items[1].settings.scripts.post.enabled, false);
+  assert.match(
+    b.items[1].settings.scripts.post.code,
+    /\/\/ pm.sessionUnsupported/,
+  );
+  assert.match(b.items[1].settings.scripts.post.code, /tgam.session.set/);
+  assert.match(b.items[2].settings.book.unsupportedBody, /placeholder.txt/);
+  assert.equal(b.items[4].request.body, "hello");
+  assert.doesNotMatch(JSON.stringify(b), /EXCLUDE-ME/);
+  const finding = scan(b.items).find((f) =>
+    f.label.endsWith("headers / 0 / value"),
+  );
+  assert.ok(finding);
+  assert.doesNotMatch(
+    JSON.stringify(replace(b.items, finding.path, "{{API_KEY}}")),
+    /DEMO-ONLY/,
+  );
+});
+test("references stay local and bad inputs produce diagnostics", () => {
+  const s = study("05-api.yaml", "model.yaml", "06-broken.yaml");
+  assert.equal(s.items[0].settings.book.schemas.length, 1);
+  assert.equal(s.items[1].request.method, "QUERY");
+  assert.equal(s.items[1].settings.book.examples[0].publication, "None");
+  assert.doesNotMatch(s.items[1].settings.book.publish.body, /hello/);
+  assert.match(s.issues.join(" "), /broken/);
+  const remote = read(
+    [
+      {
+        name: "x.yaml",
+        content: files["05-api.yaml"].replace(
+          "./model.yaml",
+          "https://example.invalid/test",
+        ),
+      },
+    ],
+    defaults,
+  );
+  assert.deepEqual(remote.remote, ["https://example.invalid/test"]);
+  assert.throws(() => study("05-api.yaml", "05-api.yaml"), /Duplicate/);
+  assert.ok(
+    read([{ name: "x.yaml", content: "a: &x [*x]" }], defaults).issues.length,
+  );
+});
+
+test("reimport cannot enable edited code, and a skipped item has no base update", () => {
+  const local = structuredClone(snapshot);
+  const incoming = structuredClone(native);
+  local.items[3].settings.scripts.pre.enabled = true;
+  incoming.items[2].settings.scripts.pre.code = "throw new Error('edited')";
+  const updated = plan(local, incoming, {}, new Map());
+  assert.equal(
+    updated.rows.find((x) => x.uid === "find").result.settings.scripts.pre
+      .enabled,
+    false,
+  );
+  const skipped = plan(local, incoming, { find: { mode: "skip" } }, new Map());
+  assert.equal(skipped.output.changes.length, 0);
+  assert.equal(skipped.output.links.length, 0);
+  assert.ok(
+    plan(blank, native, {}, new Map(), true).output.changes[2].settings.scripts
+      .pre.enabled,
+  );
+});
+test("export and reimport of environment files and supported Requestly records", () => {
+  const b = study("04-requestly.json", "07-env.json");
+  const items = b.items;
+  const picked = new Set(items.map((x) => x.id));
+  for (const format of [
+    "Requestly Collection 1.0.0",
+    "Postman Environment",
+    "Requestly Environment",
+  ]) {
+    const exp = generate({ items, links: [] }, picked, { ...initial, format });
+    const after = read(
+      [{ name: "vendor.json", content: exp.source }],
+      defaults,
+    );
+    assert.doesNotMatch(exp.source, /EXCLUDE-ME/);
+    if (format.includes("Collection")) {
+      assert.equal(after.items[1].request.method, "POST");
+      assert.equal(after.items[1].request.body, "hello");
+    } else
+      assert.equal(
+        after.items[0].settings.variables[0].value,
+        "http://127.0.0.1:9081",
+      );
+  }
+});
+test("older operation and collection formats, unsupported versions and unsafe keys", () => {
+  for (const head of [
+    { swagger: "2.0", host: "example.invalid" },
+    { openapi: "3.0.3" },
+    { openapi: "3.1.1" },
+  ]) {
+    const content = JSON.stringify({
+      ...head,
+      info: { title: "Legacy" },
+      paths: {
+        "/test": {
+          post: { summary: "Input", responses: { 200: { description: "OK" } } },
+        },
+      },
+    });
+    assert.equal(
+      read([{ name: "legacy.json", content }], defaults).items[1].request
+        .method,
+      "POST",
+    );
+  }
+  const older = files["03-postman.json"].replace("v2.1.0", "v2.0.0");
+  assert.equal(
+    read([{ name: "c.json", content: older }], defaults).items[1].request
+      .method,
+    "QUERY",
+  );
+  for (const content of [
+    '{"__proto__":{"polluted":1}}',
+    '{"format":"TGAM","version":"999","items":[]}',
+    '{"openapi":"4.0.0"}',
+  ]) {
+    const result = read([{ name: "bad.json", content }], defaults);
+    assert.ok(result.issues.length);
+    assert.equal(result.items.length, 0);
+  }
+});

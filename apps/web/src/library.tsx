@@ -1,3 +1,6 @@
+import { capture } from "./exchange/book";
+import { Exchange } from "./exchange/dialog";
+import "./exchange/book.less";
 import { desktop, platform } from "./platform";
 import { History } from "./controls";
 import { Split, useLayout, useSize } from "./split";
@@ -308,6 +311,7 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
     c.treeSearch(value);
   }
   const [menu, select] = useState("");
+  const [expandedExamples, toggleExamples] = useState<string[]>([]);
   const closed = c.closed;
   function collapse(value: string[]) {
     c.collapse(value);
@@ -347,8 +351,10 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
     if (
       query &&
       e.kind !== "environment" &&
-      ![e, ...children(tree, e.id)].some((t) =>
-        t.name.toLowerCase().includes(query),
+      ![e, ...children(tree, e.id)].some(
+        (t) =>
+          t.name.toLowerCase().includes(query) ||
+          t.exampleNames?.some((e) => e.name.toLowerCase().includes(query)),
       )
     )
       return null;
@@ -373,6 +379,21 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
             if (e.kind !== "environment") drop(ev, e);
           }}
         >
+          {!!e.exampleNames?.length && (
+            <button
+              className="icon"
+              aria-label={"Examples " + e.name}
+              onClick={() => {
+                toggleExamples(
+                  expandedExamples.includes(e.id)
+                    ? expandedExamples.filter((x) => x !== e.id)
+                    : [...expandedExamples, e.id],
+                );
+              }}
+            >
+              <Icon name={expandedExamples.includes(e.id) ? "down" : "next"} />
+            </button>
+          )}
           {container && (
             <button
               className="icon"
@@ -422,6 +443,54 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
               select("");
             }}
           >
+            <button
+              onClick={() => {
+                c.interchange("Export", e.id);
+              }}
+            >
+              Export…
+            </button>
+            {container && (
+              <button
+                onClick={() => {
+                  c.interchange("Import", e.id);
+                }}
+              >
+                Import into…
+              </button>
+            )}
+            {e.kind === "collection" && (
+              <>
+                <button
+                  onClick={() => {
+                    c.interchange("Preview", e.id);
+                  }}
+                >
+                  Preview Swagger UI
+                </button>
+                <button
+                  onClick={() => {
+                    c.interchange("ZIP", e.id);
+                  }}
+                >
+                  Export Swagger UI
+                </button>
+              </>
+            )}
+            {e.kind === "request" && (
+              <button
+                onClick={() => {
+                  c.run(async () => {
+                    await c.open(e.id);
+                    if (c.active) {
+                      capture({ c, t: c.active });
+                    }
+                  });
+                }}
+              >
+                Add example
+              </button>
+            )}
             {desktop && e.kind === "collection" && (
               <button
                 onClick={() => {
@@ -489,6 +558,28 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
             )}
           </div>
         )}
+        {(expandedExamples.includes(e.id) || query) &&
+          e.exampleNames?.map((x) => (
+            <div
+              className="tree-row"
+              style={{ paddingLeft: Math.min(level + 2, 8) * 13 }}
+              key={x.id}
+            >
+              <button
+                className="tree-link"
+                onClick={() => {
+                  c.run(() => c.example(e.id, x.id));
+                }}
+              >
+                <strong
+                  className={x.status && x.status >= 400 ? "bad" : "good"}
+                >
+                  {x.status ?? "◇"}
+                </strong>
+                <span>{x.name}</span>
+              </button>
+            </div>
+          ))}
         {container && expanded && sub.map((child) => row(child, level + 1))}
       </div>
     );
@@ -526,6 +617,23 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
             <button
               className="mini"
               onClick={() => {
+                c.interchange("Import");
+              }}
+            >
+              Import
+            </button>
+            <button
+              className="icon"
+              aria-label="Interchange options"
+              onClick={() => {
+                select(menu === "more" ? "" : "more");
+              }}
+            >
+              ···
+            </button>
+            <button
+              className="mini"
+              onClick={() => {
                 select(menu === "new" ? "" : "new");
               }}
             >
@@ -533,6 +641,26 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
               New
             </button>
           </div>
+          {menu === "more" && (
+            <div className="options">
+              <button
+                onClick={() => {
+                  select("");
+                  c.interchange("Export");
+                }}
+              >
+                Export…
+              </button>
+              <button
+                onClick={() => {
+                  select("");
+                  c.interchange("History");
+                }}
+              >
+                Import history
+              </button>
+            </div>
+          )}
           {menu === "new" && (
             <div
               className="options"
@@ -802,6 +930,13 @@ export function LibraryView({
           </div>
         </div>
       </Split>
+      {c.exchange && (
+        <Exchange
+          key={c.exchange.view + c.exchange.id}
+          c={c}
+          mode={c.exchange}
+        />
+      )}
       {c.prompt && <Prompt c={c} />}
     </main>
   );

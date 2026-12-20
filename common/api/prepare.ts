@@ -44,6 +44,34 @@ export function urlText(d: Definition) {
   return d.base + (params.length ? "?" + params.join("&") : "") + d.fragment;
 }
 // Keep the original spelling of untouched pairs and metadata for duplicate keys.
+const pathPattern = /(?<!\{)\{([^{}\/?#]+)\}(?!\})/g;
+export function pathRows(base: string, previous: Field[] = []) {
+  const names = new Set(
+    Array.from(base.matchAll(pathPattern), (m) => m[1] ?? ""),
+  );
+  return Array.from(
+    names,
+    (key) =>
+      previous.find((f) => f.key === key) ?? { ...field(key), unset: true },
+  );
+}
+export function resolveBase(d: Definition, resolve: (s: string) => string) {
+  const rows = pathRows(d.base, d.paths);
+  let start = 0,
+    base = "";
+  for (const match of d.base.matchAll(pathPattern)) {
+    const name = match[1],
+      f = rows.find((r) => r.key === name);
+    if (!f || f.unset)
+      throw new PreparationError("Missing path parameter: " + String(name));
+    const v = resolve(f.value);
+    base +=
+      resolve(d.base.slice(start, match.index)) +
+      (f.literal ? v : encodeURIComponent(v.toWellFormed()));
+    start = match.index + match[0].length;
+  }
+  return base + resolve(d.base.slice(start));
+}
 export function editUrl(d: Definition, url: string): Definition {
   const hash = url.indexOf("#");
   const fragment = hash < 0 ? "" : url.slice(hash);
@@ -63,7 +91,7 @@ export function editUrl(d: Definition, url: string): Definition {
   d.params.forEach((row, i) => {
     if (!row.enabled) params.splice(i, 0, row);
   });
-  return { ...d, base, fragment, params };
+  return { ...d, base, fragment, params, paths: pathRows(base, d.paths) };
 }
 export function effective(chain: (Entry | Item)[]) {
   let headers: { row: Field; source: string }[] = [];
@@ -166,7 +194,7 @@ export function prepare(
     }
   }
   const address =
-    substitute(d.base) + (params.length ? "?" + params.join("&") : "");
+    resolveBase(d, substitute) + (params.length ? "?" + params.join("&") : "");
   let body = "";
   if (d.mode === "Form") {
     const data = new URLSearchParams();
@@ -196,6 +224,7 @@ export function referencedTemporary(
   }
   const d = item.request;
   scan(d.base);
+  for (const path of d.paths ?? []) scan(path.value);
   for (const row of d.params) if (row.enabled) scan(encoded(row));
   const { headers, auth } = effective([...parents, item]);
   for (const { row } of headers) {

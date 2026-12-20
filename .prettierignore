@@ -8,3 +8,4 @@ apps/desktop/src-tauri/gen
 package-lock.json
 apps/desktop/src-tauri/Cargo.lock
 *.sql
+apps/web/public/swagger/

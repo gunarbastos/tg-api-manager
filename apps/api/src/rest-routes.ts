@@ -1,3 +1,8 @@
+import { snapshot, applyImport, undoImport } from "./interchange.js";
+import type {
+  ImportPlan,
+  ImportRecord,
+} from "../../../common/api/interchange.js";
 import type { OAuth, OAuthCommand, Plan } from "../../../common/api/oauth.js";
 import { commitVariables, scriptWorkers } from "./scripts.js";
 import type { Change, PhaseInput } from "../../../common/api/scripts.js";
@@ -26,6 +31,7 @@ import {
 import { readValues, storeValue } from "./personal.js";
 import { execute } from "./execute.js";
 import {
+  methods,
   lineage,
   tlsPolicy,
   type TlsSettings,
@@ -75,6 +81,56 @@ export function restRoutes(
       return result;
     });
   }
+  app.get<{ Params: Params }>(path + "/exchange", async (req) =>
+    scoped(req, "read", snapshot),
+  );
+  app.get<{ Params: Params }>(path + "/imports", async (req) =>
+    scoped(
+      req,
+      "read",
+      async ({ db, w }) =>
+        (
+          await db.query<ImportRecord>(
+            "SELECT id,label,created,version,undone FROM import_log WHERE workspace_id=$1 ORDER BY created DESC LIMIT 100",
+            [w],
+          )
+        ).rows,
+    ),
+  );
+  app.post<{ Params: Params; Body: ImportPlan }>(
+    path + "/exchange",
+    { bodyLimit: 256 * 1024 * 1024 },
+    async (req) => scoped(req, "write", (c) => applyImport(c, req.body)),
+  );
+  app.post<{ Params: Params }>(path + "/imports/:id/undo", async (req) =>
+    scoped(req, "write", (c) => undoImport(c, req.params.id)),
+  );
+  app.post<{
+    Params: Params;
+    Body: import("../../../common/api/prepare.js").Prepared;
+  }>(path + "/transfer", large, async (req) => {
+    await scoped(req, "read", () => Promise.resolve());
+    const b = req.body;
+    if (
+      Object.is(b, null) ||
+      !methods.includes(b.method) ||
+      typeof b.address !== "string" ||
+      typeof b.body !== "string" ||
+      !Array.isArray(b.headers) ||
+      b.headers.some(
+        (h) =>
+          !Array.isArray(h) ||
+          !Object.is(h.length, 2) ||
+          h.some((v) => typeof v !== "string"),
+      )
+    )
+      throw new Problem("Invalid transfer.");
+    const controller = new AbortController();
+    req.raw.on("aborted", () => {
+      controller.abort();
+    });
+    return execute(b, 30, controller.signal, undefined, true, false);
+  });
   const workers = scriptWorkers();
   app.addHook("onClose", () => {
     workers.clear();
@@ -246,7 +302,7 @@ export function restRoutes(
   );
   app.post<{ Params: Params; Body: Item }>(
     path + "/items",
-    large,
+    { bodyLimit: 32 * 1024 * 1024 },
     async (req) =>
       scoped(req, "write", ({ db, w, user }) => save(db, w, user, req.body)),
   );

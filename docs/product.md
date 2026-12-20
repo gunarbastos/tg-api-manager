@@ -101,16 +101,19 @@ Local history is encrypted and scoped to this installation and account. An
 interrupted session can offer draft recovery. Preserving unsaved edits on a
 normal exit is opt-in. See [desktop behavior and checks](desktop-qa.md).
 
+## Interchange and Documentation
+
+Use [Native JSON](interchange.md) for shared TGAM work. Review imports before
+applying them. Keep internal Markdown separate from published OpenAPI and
+Swagger UI documentation. Export and review use saved versions.
+
 ## Longer-term scope
 
 - Workspaces grouping collections, environments, documentation, and automation.
 - REST and SOAP request execution.
 - Automation plans supporting chained and conditional execution and, later,
   isolated stress execution.
-- Internal and external documentation.
 - A possible visual API editor, subject to later design.
-- Import and export for Postman, Requestly, and OpenAPI.
-- Previewed, conflict-aware merging during imports.
 - Collaborative updates through a shared backend, as close to real time as is
   practical.
 

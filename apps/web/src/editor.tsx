@@ -1,3 +1,11 @@
+import {
+  Examples,
+  Paths,
+  capture,
+  Documentation,
+  Alternatives,
+} from "./exchange/book";
+import { Preview } from "./exchange/preview";
 import { Scripts, ReportView, SendControls } from "./scripts";
 import { OAuthPanel, Familiar } from "./oauth";
 import { Modal } from "./controls";
@@ -112,6 +120,46 @@ export function Editor({
       {!verify && "⚠"}
     </label>
   );
+  if (t.preview) return <Preview c={c} data={t.preview} />;
+  if (t.example)
+    return (
+      <div className="editor">
+        <div className="crumb">
+          <b>Example · {item.name}</b>
+          {t.conflict && (
+            <>
+              <span>Changed elsewhere. Draft preserved.</span>
+              <button
+                onClick={() => {
+                  c.run(() => c.reload(t));
+                }}
+              >
+                Reload
+              </button>
+              <button
+                onClick={() => {
+                  c.copy(t);
+                }}
+              >
+                Save as copy
+              </button>
+            </>
+          )}
+          <button
+            className="primary save"
+            disabled={t.saving || !t.modified}
+            onClick={() => {
+              c.requestSave(t);
+            }}
+          >
+            Save
+          </button>
+        </div>
+        <div className="configuration">
+          <Examples t={t} c={c} />
+        </div>
+      </div>
+    );
   if (t.historical)
     return (
       <div className="history-detail">
@@ -161,6 +209,8 @@ export function Editor({
       ? ["Headers", "Authorization", "Variables", "Settings"]
       : ["Variables"];
   if (item.kind !== "environment") tabs.push("Scripts");
+  if (request) tabs.push("Examples");
+  if (item.kind !== "environment") tabs.push("Docs", "Swagger UI");
   return (
     <div className="editor">
       {t.confirm && (
@@ -330,11 +380,17 @@ export function Editor({
                   </button>
                 ))}
               </div>
+              <Alternatives c={c} t={t} parents={parents} />
+              {(t.pane === "Docs" || t.pane === "Swagger UI") && (
+                <Documentation key={t.pane} c={c} t={t} parents={parents} />
+              )}
+              {t.pane === "Examples" && <Examples c={c} t={t} />}
               {t.pane === "Scripts" && (
                 <Scripts key={t.key} t={t} c={c} parents={parents} />
               )}
               {t.pane === "Params" && (
                 <>
+                  <Paths d={d} change={change} />
                   <h3>Query parameters</h3>
                   <Rows
                     rows={d.params}
@@ -345,7 +401,9 @@ export function Editor({
                   />
                 </>
               )}
-              {t.pane === "Body" && <Body d={d} change={change} />}
+              {t.pane === "Body" && !s.book?.unsupportedBody && (
+                <Body d={d} change={change} />
+              )}
               {t.pane === "Headers" && (
                 <Headers
                   parents={parents}
@@ -415,7 +473,14 @@ export function Editor({
           </section>
           {request &&
             (t.result ? (
-              <ResponseView key={t.key} result={t.result} report={t.report} />
+              <ResponseView
+                capture={() => {
+                  capture({ c, t }, true);
+                }}
+                key={t.key}
+                result={t.result}
+                report={t.report}
+              />
             ) : t.report ? (
               <section className="response">
                 <ReportView report={t.report} />
@@ -440,6 +505,9 @@ export function Editor({
               />
             </label>
             {tls}
+            {(t.alternative || t.authChoice) && (
+              <small>Temporary settings active</small>
+            )}
             <span role="alert">{t.failure}</span>
             {t.running && <small>{t.report?.phase ?? "Sending"}…</small>}
             {t.report?.verify === false && (
