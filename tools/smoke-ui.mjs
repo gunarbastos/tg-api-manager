@@ -9,6 +9,7 @@ export async function smoke({
   recovery,
   port,
   resume,
+  oauth,
 }) {
   const wait = async (find, description) => {
     for (let i = 0; i < 140; i++) {
@@ -16,7 +17,12 @@ export async function smoke({
       if (el) return el;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw new Error("Missing " + description);
+    throw new Error(
+      "Missing " +
+        description +
+        " " +
+        (document.querySelector(".oauth [role=alert]")?.textContent ?? ""),
+    );
   };
   const el = (s) => document.querySelector(s);
   const button = (name) =>
@@ -122,6 +128,150 @@ export async function smoke({
     data.headers.origin
   )
     throw Error("Wrong wire result");
+  if (oauth && !recovery) {
+    for (const name of ["Inventory service", "User consent", "Device code"]) {
+      await click('.tree-link[title="QUERY · ' + name + '"]');
+      await wait(
+        () =>
+          document.querySelector(".crumb .rename")?.textContent.includes(name),
+        "OAuth editor",
+      );
+      (await wait(() => button("Authorization"), "authorization tab")).click();
+      if (name === "Inventory service") {
+        // Exercise the shared editor on a disposable, unsaved request override.
+        const mode = await wait(() => el(".narrow select"), "auth mode");
+        const selectMode = (value) => {
+          mode.value = value;
+          mode.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        selectMode("OAuth 2.0");
+        (await wait(() => button("+ New"), "new configuration")).click();
+        const title = "Smoke " + String(Date.now());
+        await wait(() => el("dialog .oauth"), "shared OAuth dialog");
+        input("dialog .oauth label input", title);
+        await click("dialog .oauth details summary");
+        await click("dialog .oauth details details summary");
+        await click("dialog .oauth .add-row");
+        await wait(() => el('dialog [aria-label="Key 1"]'), "extra parameter");
+        input('dialog [aria-label="Key 1"]', "state");
+        input('dialog [aria-label="Value 1"]', "sample");
+        const save = button("Save configuration");
+        const position = save.getBoundingClientRect().top;
+        save.click();
+        await wait(
+          () => el("dialog [role=alert]")?.textContent.includes("Managed"),
+          "reserved parameter error",
+        );
+        if (save.getBoundingClientRect().top !== position)
+          throw Error("Validation displaced controls");
+        input('dialog [aria-label="Key 1"]', "audience");
+        save.click();
+        await wait(
+          () =>
+            !el("dialog") &&
+            el(".oauth select")?.selectedOptions[0]?.textContent === title,
+          "save extra parameters",
+        );
+        await click(".oauth-line button");
+        await wait(
+          () => el('dialog [aria-label="Value 1"]')?.value === "sample",
+          "saved parameter",
+        );
+        await click("dialog .oauth footer button");
+        (
+          await wait(() => button("Confirm deletion"), "delete configuration")
+        ).click();
+        await wait(
+          () => !el("dialog") && !el(".oauth select")?.value,
+          "configuration deleted",
+        );
+        selectMode("Inherit");
+        await wait(() => el(".oauth select")?.disabled, "restore inheritance");
+      }
+      (
+        await wait(() => button("Personal credentials"), "credential controls")
+      ).click();
+      const http = await wait(
+        () => el("dialog .oauth .check:last-of-type input"),
+        "development HTTP",
+      );
+      if (!http.checked) http.click();
+      if (name === "Inventory service")
+        input("dialog input[type=password]", oauth);
+      button("Save privately").click();
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      (
+        await wait(
+          () => button("Get token") || button("Replace token"),
+          "get token",
+        )
+      ).click();
+      if (desktop && name === "Device code") {
+        const code = await wait(
+          () => el(".oauth strong")?.textContent,
+          "device code",
+        );
+        if (!/^[A-F0-9]{8}$/.test(code)) throw Error("Expected fixture code");
+        document.title = "TGAM-device-" + code;
+      }
+      await wait(
+        () =>
+          button("Replace token") &&
+          el(".oauth-state")?.textContent.includes("Authorized"),
+        "authorized " + name,
+      );
+      if (name === "User consent") {
+        button("Refresh").click();
+        await new Promise((resolve) => setTimeout(resolve, 220));
+        await wait(
+          () =>
+            button("Refresh") &&
+            !button("Cancel authorization") &&
+            el(".oauth-state")?.textContent.includes("Authorized"),
+          "manual refresh",
+        );
+      }
+      button("Send").click();
+      await click("dialog[open] .primary");
+      const protectedData = JSON.parse(
+        (await wait(() => el(".response pre"), "OAuth QUERY result"))
+          .textContent,
+      );
+      if (
+        protectedData.executionHost !== expected ||
+        protectedData.method !== "QUERY" ||
+        protectedData.headers?.authorization !== "Bearer [redacted]" ||
+        protectedData.headers["content-type"] !== "application/json" ||
+        protectedData.headers["x-region"] !== "south" ||
+        protectedData.body !== data.body ||
+        protectedData.generation !== (name === "User consent" ? 2 : 1)
+      )
+        throw Error("OAuth wire result");
+      if (name === "User consent") {
+        button("Details").click();
+        (await wait(() => button("Reveal"), "token details")).click();
+        await wait(
+          () => /^[a-zA-Z0-9_-]{32}$/.test(el("dialog textarea")?.value),
+          "deliberate reveal",
+        );
+        button("Hide").click();
+        await wait(
+          () => el("dialog textarea")?.value.startsWith("•"),
+          "mask token",
+        );
+        button("Close").click();
+        await wait(() => !el("dialog"), "close details");
+      }
+      button("Revoke").click();
+      (await wait(() => button("Confirm"), "revocation")).click();
+      await wait(() => button("Get token"), "revoked token");
+    }
+    await click('.tree-link[title="Find products"]');
+    await wait(
+      () => el(".crumb .rename")?.textContent.includes("Find products"),
+      "return to editor",
+    );
+  }
   if (!desktop) {
     const select = el('[aria-label="Active environment"]');
     select.selectedIndex = 1;

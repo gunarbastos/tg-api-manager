@@ -1,3 +1,4 @@
+import { provider } from "./oauth-fixture.js";
 import { echoService } from "./echo.js";
 if (
   process.env.TGAM_ENV !== "development" ||
@@ -5,7 +6,8 @@ if (
 )
   throw new Error("Requires a development multi-user fixture.");
 const port = Number(process.env.TGAM_ECHO_PORT ?? 9081);
-echoService(process.platform === "win32" ? "windows" : "desktop").listen(
+const host = process.platform === "win32" ? "windows" : "desktop";
+echoService(host, provider("desktop", "", port)).listen(
   port,
   "127.0.0.1",
   () => {

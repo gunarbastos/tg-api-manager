@@ -1,3 +1,9 @@
+import { provider } from "../oauth-fixture.js";
+import type {
+  OAuthStatus,
+  Confirmation,
+} from "../../../../common/api/oauth.js";
+
 import { once } from "node:events";
 import { echoService } from "../fixture.js";
 import {
@@ -336,6 +342,7 @@ void test("appearance migration preserves original colors including supplementar
       "INSERT INTO sessions SELECT decode('deadbeef','hex'),id,now()+interval '1 hour' FROM users",
     );
     await migrate("005_desktop.sql");
+    await migrate("006_oauth.sql");
     assert.equal(
       (
         await client.query(
@@ -821,4 +828,272 @@ void test("remembered cookies, desktop expiry and crossed credentials", async (t
   );
   assert.equal((await who(token)).statusCode, 401);
   assert.equal((await get("/auth/me", cookie)).statusCode, 200);
+});
+
+void test("OAuth code, device, service grants, personal storage and concurrent rotation on actual QUERY", async (t) => {
+  const {
+    db,
+    path,
+    app,
+    get,
+    post,
+    alice,
+    bob,
+    charlie,
+    login,
+    library,
+    save,
+    origin,
+  } = await sharedFixture(t);
+  const original = process.env.TGAM_PRIVATE_TARGETS;
+  const previous = process.env.TGAM_OAUTH_PASSWORD;
+  const secret = randomBytes(12).toString("hex");
+  process.env.TGAM_OAUTH_PASSWORD = secret;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TGAM_OAUTH_PASSWORD;
+    else process.env.TGAM_OAUTH_PASSWORD = previous;
+  });
+  const fixture = echoService("server", provider("server", origin, 0)).listen(
+    0,
+    "127.0.0.1",
+  );
+  await once(fixture, "listening");
+  const addr = fixture.address();
+  assert.ok(addr && typeof addr !== "string");
+  const authority = "127.0.0.1:" + String(addr.port);
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    fixture.close();
+    if (original === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = original;
+  });
+  const tree = await library();
+  const itemFor = async (name: string) => {
+    const id = tree.entries.find((e) => e.name === name)?.id;
+    assert.ok(id);
+    return (await get(path + "/items/" + id, alice)).json<Item>();
+  };
+  const root = await itemFor("OAuth Playground");
+  const base = "http://" + authority;
+  root.settings.variables[0] = {
+    key: "provider",
+    value: base,
+    enabled: true,
+    description: "",
+  };
+  root.settings.familiar = ["https://example.org"];
+  await save(root);
+  let item = await itemFor("QUERY · Short lifetime");
+  const env = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(env);
+  const op = (op: string, params: object = {}, who = alice) =>
+    post(path + "/oauth", { item, environment: null, op, ...params }, who);
+  const status = async () => {
+    const res = await op("status");
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json<OAuthStatus>();
+  };
+  const settings = async (extra: object = {}) => {
+    const { stamp } = await status();
+    const res = await op("settings", { stamp, allowHttp: true, ...extra });
+    assert.equal(res.statusCode, 200, res.body);
+    return stamp;
+  };
+  const send = async (confirmed?: string) =>
+    post(
+      path + "/execute",
+      { item, environment: null, confirmed, timeout: 3 },
+      alice,
+    );
+  assert.equal((await op("status", {}, charlie)).statusCode, 404);
+  assert.equal(
+    (await op("get", { stamp: (await status()).stamp })).statusCode,
+    400,
+  );
+  const stamp = await settings();
+  const start = async () => {
+    const res = await op("get", { stamp });
+    assert.equal(res.statusCode, 200, res.body);
+    const { url, attempt } = res.json<OAuthStatus>();
+    assert.ok(url && attempt);
+    const cookie = res.headers["set-cookie"];
+    assert.equal(typeof cookie, "string");
+    assert.ok(typeof cookie === "string");
+    const flow = cookie.split(";")[0];
+    assert.ok(flow);
+    const urlObj = new URL(url);
+    assert.equal(urlObj.searchParams.get("code_challenge_method"), "S256");
+    const page = await fetch(base + urlObj.pathname + urlObj.search);
+    const ticket = (await page.text()).match(
+      /name="ticket" value="([^"]+)"/,
+    )?.[1];
+    assert.ok(ticket);
+    const consent = async (decision: string) => {
+      const result = await fetch(base + urlObj.pathname, {
+        method: "POST",
+        redirect: "manual",
+        body: new URLSearchParams({
+          decision,
+          ticket,
+          username: "olivia",
+          password: secret,
+        }),
+      });
+      const location = result.headers.get("location");
+      assert.ok(location);
+      return location.slice(origin.length + 4);
+    };
+    return { flow, attempt, consent };
+  };
+  const cancelled = await start();
+  assert.equal(
+    (await op("cancel", { attempt: cancelled.attempt })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await get(await cancelled.consent("allow"), cancelled.flow)).statusCode,
+    400,
+  );
+  const denied = await start();
+  const denial = await denied.consent("deny");
+  assert.equal((await get(denial, denied.flow)).statusCode, 200);
+  assert.match(
+    (await op("poll", { stamp, attempt: denied.attempt })).body,
+    /access_denied/,
+  );
+  const { flow, attempt, consent } = await start();
+  const cb = await consent("allow");
+  assert.equal((await get(cb)).statusCode, 400);
+  assert.equal(
+    (await get(cb.replace("state=", "state=x"), flow)).statusCode,
+    400,
+  );
+  assert.equal((await get(cb, flow)).statusCode, 200);
+  assert.equal((await get(cb, flow)).statusCode, 400);
+  assert.equal(
+    (await op("poll", { stamp, attempt }, await login("alice"))).statusCode,
+    400,
+  );
+  const done = await op("poll", { stamp, attempt });
+  assert.equal(done.statusCode, 200, done.body);
+  assert.ok(done.json<OAuthStatus>().acquired);
+  assert.equal((await op("poll", { stamp, attempt })).statusCode, 400);
+  assert.ok(!(await op("status", {}, bob)).json<OAuthStatus>().acquired);
+  assert.ok(
+    !(await op("status", { environment: env })).json<OAuthStatus>().acquired,
+  );
+  const token = (await op("reveal", { stamp })).json<OAuthStatus>().access;
+  assert.ok(token);
+  const rows = await db.query<{ sealed: Buffer }>(
+    "SELECT sealed FROM oauth_private",
+  );
+  assert.equal(rows.rows.length, 1);
+  assert.equal(rows.rows[0]?.sealed.includes(token), false);
+  assert.ok(!JSON.stringify(await library()).includes(token));
+  const first = (await send()).json<Confirmation>();
+  assert.match(first.confirm, /Unfamiliar/);
+  const child = await itemFor("Short lifetime");
+  child.settings.familiar = [];
+  await save(child);
+  const warning = (await send()).json<Confirmation>();
+  assert.doesNotMatch(warning.confirm, /Unfamiliar/);
+  const sent = await send(warning.stamp);
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.ok(!sent.body.includes(token));
+  const wire = JSON.parse(sent.json<Result>().body) as {
+    count: number;
+    body: string;
+    method: string;
+    headers: Record<string, string>;
+    identity: string;
+  };
+  assert.equal(wire.method, "QUERY");
+  assert.equal(wire.identity, "olivia");
+  assert.equal(wire.count, 1);
+  assert.equal(wire.body, item.request.body);
+  assert.equal(wire.headers["content-type"], "application/json");
+  assert.equal(wire.headers["x-region"], "south");
+  assert.equal(wire.headers.authorization, "Bearer [redacted]");
+  await new Promise((resolve) => setTimeout(resolve, 6100));
+  const expired = (await send()).json<Confirmation>();
+  assert.match(expired.confirm, /Expired/);
+  assert.equal((await send(expired.stamp)).json<Result>().status, 401);
+  await settings({ auto: true });
+  const before = (await send()).json<Confirmation>();
+  const replies = await Promise.all([send(before.stamp), send(before.stamp)]);
+  for (const r of replies) {
+    assert.equal(r.statusCode, 200, r.body);
+    const result = r.json<Result | Confirmation>();
+    const response =
+      "stamp" in result ? (await send(result.stamp)).json<Result>() : result;
+    assert.equal(response.status, 200);
+    assert.match(response.body, /"generation":2/);
+  }
+  item.request.method = "POST";
+  item.request.base = "{{provider}}/protected/401";
+  for (const count of [1, 2]) {
+    const confirmation = (await send()).json<Confirmation>();
+    const rejected = (await send(confirmation.stamp)).json<Result>();
+    assert.equal(rejected.status, 401);
+    assert.equal((JSON.parse(rejected.body) as { count: number }).count, count);
+  }
+  assert.equal((await op("refresh", { stamp })).statusCode, 200);
+  assert.equal((await op("revoke", { stamp })).statusCode, 200);
+  assert.ok(!(await status()).acquired);
+  item = await itemFor("QUERY · Inventory service");
+  const clientStamp = await settings({ secret: "wrong" });
+  assert.match(
+    (await op("get", { stamp: clientStamp })).body,
+    /invalid_client/,
+  );
+  await settings({ secret });
+  assert.ok(
+    (await op("get", { stamp: clientStamp })).json<OAuthStatus>().acquired,
+  );
+  assert.equal((await op("remove", { stamp: clientStamp })).statusCode, 200);
+  item = await itemFor("QUERY · Device code");
+  const device = await settings();
+  const d = (await op("get", { stamp: device })).json<OAuthStatus>();
+  assert.ok(d.code);
+  const poll = () => op("poll", { stamp: device, attempt: d.attempt });
+  assert.ok((await poll()).json<OAuthStatus>().attempt);
+  await fetch(base + "/activate", {
+    method: "POST",
+    body: new URLSearchParams({
+      username: "daniel",
+      password: secret,
+      decision: "allow",
+      code: d.code,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.ok((await poll()).json<OAuthStatus>().acquired);
+  const cfg = tree.oauth?.find((c) => c.name === "Device code");
+  assert.ok(cfg);
+  assert.equal(
+    (await post(path + "/oauth-config", { ...cfg, secret }, alice)).statusCode,
+    400,
+  );
+  assert.equal(
+    (await post(path + "/oauth-config", { ...cfg, scope: "changed" }, alice))
+      .statusCode,
+    200,
+  );
+  assert.equal(
+    (await post(path + "/oauth-config", cfg, alice)).statusCode,
+    409,
+  );
+  assert.equal((await status()).changed, true);
+  assert.equal((await send()).statusCode, 400);
+  assert.equal(
+    (
+      await app.inject({
+        method: "DELETE",
+        url: path + "/oauth-config",
+        headers: { origin, cookie: alice },
+        payload: { ...cfg, revision: 2 },
+      })
+    ).statusCode,
+    400,
+  );
 });

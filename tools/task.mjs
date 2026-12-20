@@ -62,7 +62,7 @@ async function findTaskWorktree(branch) {
 async function createTask(taskName) {
   const branch = `task/${taskName}`;
   const worktree = requestedPath(taskName);
-  const ports = await reserveAvailablePorts(5);
+  const ports = await reserveAvailablePorts(6);
 
   await mkdir(path.dirname(worktree), { recursive: true });
   await run("git", ["show-ref", "--verify", "refs/heads/develop"], {

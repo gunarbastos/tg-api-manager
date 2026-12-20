@@ -1,3 +1,4 @@
+import { provider } from "./oauth-fixture.js";
 import { echoService } from "./fixture.js";
 import pg from "pg";
 import { buildApp } from "./app.js";
@@ -31,7 +32,20 @@ async function start(): Promise<void> {
     process.env.TGAM_ENV === "development" &&
     process.env.TGAM_FIXTURE === "multi-user"
   ) {
-    const echo = echoService().listen(
+    const oauth = provider(
+      "server",
+      (process.env.TGAM_WEB_ORIGIN ?? "http://127.0.0.1:5173").replace(
+        /\/$/,
+        "",
+      ),
+      Number(process.env.TGAM_ECHO_PORT ?? 9081),
+    );
+    const consent = echoService("server", oauth, true).listen(9082, "0.0.0.0");
+    app.addHook("onClose", (_app, done) => {
+      consent.close();
+      done();
+    });
+    const echo = echoService("server", oauth).listen(
       Number(process.env.TGAM_ECHO_PORT ?? 9081),
       "127.0.0.1",
     );

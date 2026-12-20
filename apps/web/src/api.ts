@@ -1,6 +1,7 @@
 import { restore } from "./session";
 import {
   call,
+  prefix,
   desktop,
   platform,
   profiles,
@@ -55,7 +56,9 @@ export async function load() {
       return null;
     });
     let current;
-    const path = window.location.pathname.replace(/\/requests\/[^/]+$/, "");
+    const path = window.location.pathname
+      .slice(prefix.length)
+      .replace(/\/requests\/[^/]+$/, "");
     if (/^\/workspaces\/[a-f0-9-]+$/i.test(path)) {
       try {
         current = (await api<WorkspaceResponse>(path)).workspace;
@@ -80,7 +83,7 @@ export async function load() {
 }
 export type Page = Awaited<ReturnType<typeof load>>;
 
-const channel = desktop ? null : new BroadcastChannel("tgam-auth");
+const channel = desktop ? null : new BroadcastChannel("tgam-auth" + prefix);
 if (channel)
   channel.onmessage = () => {
     if (platform.user) {

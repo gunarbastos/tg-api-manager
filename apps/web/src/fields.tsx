@@ -65,7 +65,10 @@ export function Rows({
                   placeholder={r.bare ? "Bare flag" : "Value"}
                   value={r.value}
                   onChange={(e) => {
-                    update(i, { value: e.target.value, bare: false });
+                    update(i, {
+                      value: e.target.value,
+                      ...(params ? { bare: false } : {}),
+                    });
                   }}
                 />
                 {params && !r.value && (
@@ -191,7 +194,12 @@ export function Headers({
         {generated && (
           <div className="effective">
             <span>{generated}</span>
-            <code>{a?.mode === "Bearer token" ? "Bearer " : ""}••••••</code>
+            <code>
+              {a?.mode === "Bearer token" || a?.mode === "OAuth 2.0"
+                ? "Bearer "
+                : ""}
+              ••••••
+            </code>
             <small>{auth?.source} · Auth</small>
             <button className="mini" onClick={viewAuth}>
               View auth
@@ -278,31 +286,33 @@ export function Auth({
           />
         </label>
       )}
-      {a.mode !== "Inherit" && a.mode !== "No Auth" && (
-        <>
-          <label>
-            {a.mode === "Basic"
-              ? "Password"
-              : a.mode === "API key"
-                ? "Value"
-                : "Token"}
-            <input
-              type={a.value.startsWith("{{") ? "text" : "password"}
-              value={a.value}
-              autoComplete="new-password"
-              spellCheck={false}
-              placeholder="{{token}}"
-              onChange={(e) => {
-                patch({ value: e.target.value });
-              }}
-            />
-          </label>
-          <p className="note">
-            These fields are shared. Reference a personal override such as{" "}
-            {"{{token}}"} to keep its value private.
-          </p>
-        </>
-      )}
+      {a.mode !== "OAuth 2.0" &&
+        a.mode !== "Inherit" &&
+        a.mode !== "No Auth" && (
+          <>
+            <label>
+              {a.mode === "Basic"
+                ? "Password"
+                : a.mode === "API key"
+                  ? "Value"
+                  : "Token"}
+              <input
+                type={a.value.startsWith("{{") ? "text" : "password"}
+                value={a.value}
+                autoComplete="new-password"
+                spellCheck={false}
+                placeholder="{{token}}"
+                onChange={(e) => {
+                  patch({ value: e.target.value });
+                }}
+              />
+            </label>
+            <p className="note">
+              These fields are shared. Reference a personal override such as{" "}
+              {"{{token}}"} to keep its value private.
+            </p>
+          </>
+        )}
     </div>
   );
 }

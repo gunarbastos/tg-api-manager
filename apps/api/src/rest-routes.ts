@@ -1,3 +1,7 @@
+import type { OAuth, OAuthCommand, Plan } from "../../../common/api/oauth.js";
+import { effective } from "../../../common/api/prepare.js";
+import { configure, resolveOAuth, fingerprint } from "./oauth-config.js";
+import { mask, oauthService } from "./oauth.js";
 import { desktop } from "./session.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -44,6 +48,8 @@ export function restRoutes(
   pool: Pool,
   current: Auth,
   master: Buffer,
+  origin: URL,
+  binding: (req: FastifyRequest) => Promise<string | undefined>,
 ) {
   const path = "/workspaces/:workspace/rest";
   const large = { bodyLimit: 2097152 };
@@ -66,6 +72,83 @@ export function restRoutes(
       return result;
     });
   }
+  const oauth = oauthService(app, pool, master);
+  async function context(
+    req: FastifyRequest<{
+      Params: Params;
+      Body: Execution | OAuthCommand | null;
+    }>,
+    plan: Plan,
+    signal: AbortSignal,
+  ) {
+    const input = req.body;
+    const session = await binding(req),
+      w = req.params.workspace.toLowerCase(),
+      user = (await current(req))?.id;
+    if (!session || !user) throw new Problem("Sign in to continue.", 401);
+    return {
+      plan,
+      w,
+      user,
+      session,
+      signal,
+      valid: async () =>
+        !!input &&
+        session === (await binding(req)) &&
+        (await scoped(
+          req,
+          "read",
+          async ({ db, w }) =>
+            fingerprint(
+              (
+                await resolveOAuth(
+                  db,
+                  w,
+                  input.item,
+                  input.environment,
+                  false,
+                  origin,
+                )
+              ).plan,
+            ) === fingerprint(plan),
+        )),
+    };
+  }
+  for (const method of ["POST", "DELETE"] as const)
+    app.route<{ Params: Params; Body: OAuth }>({
+      method,
+      url: path + "/oauth-config",
+      ...large,
+      handler: async (req) =>
+        scoped(
+          req,
+          "write",
+          async ({ db, w }) =>
+            (await configure(db, w, req.body, method === "DELETE")) ?? {},
+        ),
+    });
+  app.post<{ Params: Params; Body: OAuthCommand | null }>(
+    path + "/oauth",
+    large,
+    async (req, reply) => {
+      if (!req.body) throw new Problem("Invalid OAuth operation.");
+      const abort = new AbortController();
+      reply.raw.once("close", () => {
+        if (!reply.raw.writableEnded) abort.abort();
+      });
+      const native = desktop(req);
+      const payload = req.body;
+      const { plan } = await scoped(req, "read", ({ db, w }) =>
+        resolveOAuth(db, w, payload.item, payload.environment, native, origin),
+      );
+      if (native) return plan;
+      return oauth.action(
+        await context(req, plan, abort.signal),
+        req.body,
+        reply,
+      );
+    },
+  );
   async function tls(
     db: PoolClient,
     w: string,
@@ -233,6 +316,20 @@ export function restRoutes(
           try {
             const parents = [workspace, ...lineage(tree, item.parent)];
             return {
+              ...(effective([...parents, item]).auth?.config.mode ===
+              "OAuth 2.0"
+                ? {
+                    oauth: await resolveOAuth(
+                      db,
+                      w,
+                      item,
+                      environment,
+                      native,
+                      origin,
+                      tree,
+                    ),
+                  }
+                : {}),
               ...tlsPolicy(await tls(db, w, user), parents, verify),
               ...prepare(
                 item,
@@ -242,6 +339,7 @@ export function restRoutes(
               ),
             };
           } catch (err) {
+            if (err instanceof Problem) throw err;
             throw new Problem(
               err instanceof PreparationError
                 ? err.message
@@ -249,14 +347,34 @@ export function restRoutes(
             );
           }
         });
-        if (native) return prepared;
-        return execute(
-          prepared,
-          req.body?.timeout ?? 30,
-          abort.signal,
-          undefined,
-          prepared.verify,
+        if (native) {
+          if (prepared.oauth && req.headers["x-tgam-oauth"] !== "1")
+            throw new Problem("Upgrade the desktop client for OAuth.");
+          return prepared;
+        }
+        let values: string[] = [];
+        if (prepared.oauth) {
+          const auth = await oauth.send(
+            await context(req, prepared.oauth.plan, abort.signal),
+            prepared,
+            prepared.oauth.familiar,
+            prepared.verify,
+            req.body?.confirmed,
+          );
+          if ("confirm" in auth) return auth;
+          values = auth.values;
+        }
+        return mask(
+          await execute(
+            prepared,
+            req.body?.timeout ?? 30,
+            abort.signal,
+            undefined,
+            prepared.verify,
+          ),
+          values,
         );
       },
     );
+  return oauth.logout;
 }

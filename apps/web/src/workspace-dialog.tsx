@@ -1,3 +1,4 @@
+import { prefix } from "./platform";
 import { desktop } from "./platform";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
@@ -113,7 +114,8 @@ export function WorkspaceDialog({
       if (workspace || desktop) {
         onSaved(saved.workspace);
         close();
-      } else window.location.assign("/workspaces/" + saved.workspace.id);
+      } else
+        window.location.assign(prefix + "/workspaces/" + saved.workspace.id);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

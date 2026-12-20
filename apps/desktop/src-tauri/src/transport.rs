@@ -304,6 +304,19 @@ fn once(
     })
 }
 
+pub fn oauth(req: Request, cancel: &Cancel) -> Outcome<Response> {
+    let url = parse(&req.address)?;
+    if req.body.len() > MIB {
+        return Err("OAuth request too large.".into());
+    }
+    once(
+        &req,
+        &url,
+        cancel,
+        Instant::now() + Duration::from_secs(30),
+        MIB,
+    )
+}
 pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
     let url = parse(&req.address)?;
     if !req.verify {

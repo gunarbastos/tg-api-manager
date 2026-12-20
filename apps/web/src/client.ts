@@ -1,5 +1,6 @@
 import {
   desktop,
+  prefix,
   platform,
   call,
   local,
@@ -19,7 +20,12 @@ import {
   type Move,
 } from "../../../common/api/rest";
 import { RequestError, errorMessage } from "./api";
+import type { OAuthStatus, Confirmation } from "../../../common/api/oauth";
 export interface Tab {
+  oauth?: { controller: AbortController; status?: OAuthStatus } | undefined;
+  oauthMessage?: string | undefined;
+  oauthVersion?: number;
+  confirm?: { message: string; finish: (answer: boolean) => void } | undefined;
   key: string;
   item: Item;
   saved: Item | null;
@@ -177,7 +183,7 @@ export class Client {
     user: string,
   ) {
     this.path = "/workspaces/" + workspace;
-    this.base = "/api" + this.path + "/rest";
+    this.base = prefix + "/api" + this.path + "/rest";
     this.user = user;
     this.environment = desktop
       ? null
@@ -195,7 +201,12 @@ export class Client {
     this.changed();
     for (const listener of this.listeners) listener();
   }
+  cancelAuthorization(t: Tab) {
+    t.oauth?.controller.abort();
+    t.confirm?.finish(false);
+  }
   setEnvironment(id: string | null) {
+    for (const t of this.tabs) this.cancelAuthorization(t);
     this.environment = id;
     if (desktop) {
       this.notify();
@@ -235,7 +246,10 @@ export class Client {
   }
   reset = () => {
     this.generation++;
-    for (const t of this.tabs) t.running?.abort();
+    for (const t of this.tabs) {
+      t.running?.abort();
+      this.cancelAuthorization(t);
+    }
     this.tabs = [];
     this.active = undefined;
     this.library = { version: -1, entries: [], personal: [] };
@@ -405,6 +419,7 @@ export class Client {
     document.addEventListener("keydown", keys);
     return () => {
       stopped = true;
+      for (const t of this.tabs) this.cancelAuthorization(t);
       window.clearTimeout(timer);
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", links);
@@ -415,7 +430,11 @@ export class Client {
     this.active = t;
     const id = t?.item.kind === "request" ? t.item.id : "";
     if (!desktop)
-      history.replaceState(null, "", this.path + (id ? "/requests/" + id : ""));
+      history.replaceState(
+        null,
+        "",
+        prefix + this.path + (id ? "/requests/" + id : ""),
+      );
     this.report("");
   }
   patch(t: Tab, changes: Partial<Tab>) {
@@ -457,6 +476,7 @@ export class Client {
     this.focus(t);
   }
   drop(t: Tab) {
+    this.cancelAuthorization(t);
     t.running?.abort();
     this.tabs = this.tabs.filter((tab) => tab !== t);
     if (t === this.active) this.focus(this.tabs.at(-1));
@@ -632,12 +652,42 @@ export class Client {
           ? lineage(this.library.entries, item.parent)
           : [];
       const { verify } = tlsPolicy(this.tls, parents, t.verify);
-      const result = await this.call<Result>(
-        "/execute",
-        { item, environment, timeout: t.timeout, verify },
-        "POST",
-        running.signal,
-      );
+      const execute = (confirmed?: string) =>
+        this.call<Result | Confirmation>(
+          "/execute",
+          { item, environment, timeout: t.timeout, verify, confirmed },
+          "POST",
+          running.signal,
+        );
+      let result = await execute();
+      if ("confirm" in result) {
+        const message = result.confirm;
+        const accepted = await new Promise<boolean>((finish) => {
+          if (running.signal.aborted || this.environment !== environment) {
+            finish(false);
+            return;
+          }
+          running.signal.addEventListener(
+            "abort",
+            () => {
+              finish(false);
+            },
+            { once: true },
+          );
+          this.patch(t, { confirm: { message, finish } });
+        });
+        this.patch(t, { confirm: undefined });
+        if (!accepted) {
+          running.abort();
+          return;
+        }
+        result = await execute(result.stamp);
+        if ("confirm" in result)
+          throw new RequestError(
+            409,
+            "Destination or token changed. Review and send again.",
+          );
+      }
       if (!running.signal.aborted) this.patch(t, { result });
       else this.patch(t, { failure: "Request cancelled." });
     } catch (err) {
@@ -647,7 +697,7 @@ export class Client {
           : errorMessage(err),
       });
     } finally {
-      this.patch(t, { running: null });
+      this.patch(t, { running: null, oauthVersion: (t.oauthVersion ?? 0) + 1 });
       if (
         desktop &&
         platform.access &&

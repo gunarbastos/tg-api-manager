@@ -17,6 +17,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     root: webRoot,
+    base:
+      environment.TGAM_DESKTOP_DEV || process.env.TGAM_DESKTOP_BUILD
+        ? "/"
+        : environment.TGAM_WEB_PREFIX || "/",
     envDir: repositoryRoot,
     plugins: [react()],
     server: {
@@ -26,7 +30,7 @@ export default defineConfig(({ mode }) => {
       // Keep native API state outside the development server's file roots.
       fs: { allow: [webRoot, "../../common", "../../node_modules"] },
       proxy: {
-        "/api": {
+        [(environment.TGAM_WEB_PREFIX ?? "").replace(/\/$/, "") + "/api"]: {
           target: apiTarget,
           changeOrigin: true,
           configure(proxy) {
@@ -37,7 +41,10 @@ export default defineConfig(({ mode }) => {
               });
             });
           },
-          rewrite: (path) => path.replace(/^\/api/, ""),
+          rewrite: (path) =>
+            path.slice(
+              (environment.TGAM_WEB_PREFIX ?? "").replace(/\/$/, "").length + 4,
+            ),
         },
       },
     },

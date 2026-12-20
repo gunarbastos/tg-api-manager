@@ -10,10 +10,12 @@ have settled designs.
    - **2.2** Web collections, folders, REST definitions including `QUERY`,
      inherited headers and authentication, environments, personal overrides,
      backend execution and collaboration on saved changes.
-   - **2.3** In progress. Tauri desktop for x86-64 Linux and Windows, server
+   - **2.3** Complete. Tauri desktop for x86-64 Linux and Windows, server
      profiles, authentication, native QUERY, workspace tabs, encrypted
      recovery and history. Both clients support personal TLS policy.
-   - **2.4** OAuth 2.0 support within Core REST.
+   - **2.4** In QA. OAuth 2.0 for target APIs with PKCE, client credentials,
+     device authorization, inherited configurations, private credentials,
+     refresh, revocation and a local test provider.
 3. **Safe scripting** — pre-request and post-request scripts with controlled
    environment access.
 4. **Interchange** — OpenAPI, Postman, and Requestly import/export with merge

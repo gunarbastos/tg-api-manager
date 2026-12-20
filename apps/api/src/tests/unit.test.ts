@@ -1,3 +1,4 @@
+import { challenge, mask } from "../oauth.js";
 import "./rest.test.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -23,4 +24,22 @@ void test("throttles repeated failures without blocking a second account", () =>
   }
   assert.equal(limiter.enter("alice"), false);
   assert.ok(limiter.enter("bob"));
+});
+
+void test("PKCE RFC 7636 appendix B and reflected OAuth secrets", () => {
+  assert.equal(
+    challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+  );
+  const response = mask(
+    {
+      status: 200,
+      body: "Bearer fixture-token",
+      headers: [["X-Echo", "fixture-token"]],
+      elapsed: 0,
+      bytes: 20,
+    },
+    ["fixture-token"],
+  );
+  assert.ok(!JSON.stringify(response).includes("fixture-token"));
 });

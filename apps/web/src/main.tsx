@@ -1,3 +1,4 @@
+import { prefix } from "./platform";
 import { desktop, platform } from "./platform";
 import { Session } from "./session";
 import { Servers, Settings, Modal } from "./controls";
@@ -36,7 +37,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
     );
     if (!workspaces.some((w) => w.id === saved.id)) {
       if (desktop) session.open(saved.id);
-      else window.location.assign("/workspaces/" + saved.id);
+      else window.location.assign(prefix + "/workspaces/" + saved.id);
     }
   }
   function go(id: string) {
@@ -65,7 +66,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
         window.alert(
           "Signed out locally. Remote revocation could not be confirmed.",
         );
-      if (!desktop) window.history.replaceState(null, "", "/");
+      if (!desktop) window.history.replaceState(null, "", prefix + "/");
       authChanged();
     } catch (err) {
       setError(errorMessage(err));
@@ -118,7 +119,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
       )}
       <div hidden={session.locked} inert={session.locked}>
         <header>
-          <a href="/" aria-label="TG API Manager home">
+          <a href={prefix + "/"} aria-label="TG API Manager home">
             <Brand />
           </a>
           <span className="divider" />
@@ -144,14 +145,14 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             <Icon name="down" />
           </button>
           <div popover="auto" className="menu" ref={switcher} id="switcher">
-            <a href="/">
+            <a href={prefix + "/"}>
               <Icon name="grid" />
               All workspaces
             </a>
             {workspaces.length > 0 && (
               <div className="choices">
                 {workspaces.map((w) => (
-                  <a key={w.id} href={"/workspaces/" + w.id}>
+                  <a key={w.id} href={prefix + "/workspaces/" + w.id}>
                     <Badge workspace={w} />
                     <span>
                       {w.name}
@@ -282,7 +283,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                     <a
                       key={w.id}
                       className="columns row"
-                      href={"/workspaces/" + w.id}
+                      href={prefix + "/workspaces/" + w.id}
                     >
                       <span className="title">
                         <Badge workspace={w} />
@@ -299,7 +300,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           ) : (
             <>
               {!current && (
-                <a className="back" href="/">
+                <a className="back" href={prefix + "/"}>
                   <Icon name="back" />
                   All workspaces
                 </a>

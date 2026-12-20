@@ -8,6 +8,11 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- OAuth 2.0 for target APIs with authorization code and S256 PKCE, device authorization, client credentials, refresh, revocation and access token inspection.
+- Reusable inherited OAuth configurations, separate encrypted web and desktop authorizations, opt-in renewal and collection or folder destination warnings.
+- Local OAuth Playground with consent, token rotation and protected QUERY examples. Browser and native smoke checks exercise all three grants.
+- Web deployment under a configured path prefix and standalone desktop builds with the Windows release console suppressed.
+
 - Tauri desktop server profiles, per-installation sessions, workspace tabs and native HTTP/1.1 execution with QUERY bodies.
 - Optional 30-day Remember me on both clients, desktop keyring integration, encrypted recovery and configurable local history.
 - Personal target TLS verification settings with collection, folder and temporary request-tab overrides.

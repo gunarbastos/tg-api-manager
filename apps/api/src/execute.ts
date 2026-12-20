@@ -146,6 +146,7 @@ export async function execute(
   cancel: AbortSignal,
   config: Policy = policy(),
   verify = true,
+  redirectsAllowed = true,
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
@@ -201,7 +202,11 @@ export async function execute(
       const location = response.headers.find(
         ([k]) => k.toLowerCase() === "location",
       )?.[1];
-      if (!location || ![301, 302, 303, 307, 308].includes(response.status))
+      if (
+        !redirectsAllowed ||
+        !location ||
+        ![301, 302, 303, 307, 308].includes(response.status)
+      )
         return { ...response, elapsed: Math.round(performance.now() - start) };
       const next = URL.parse(location, target);
       if (

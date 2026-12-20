@@ -2,6 +2,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Item, Result } from "../../../common/api/rest";
 
 export const desktop = isTauri();
+export const prefix = desktop
+  ? ""
+  : import.meta.env.BASE_URL.replace(/\/$/, "");
 export interface Profile {
   id: string;
   name: string;
@@ -119,7 +122,7 @@ export async function call<T>(
         signal?.removeEventListener("abort", abort);
       }
     }
-    const res = await fetch("/api" + path, {
+    const res = await fetch(prefix + "/api" + path, {
       method,
       headers: {
         ...(user ? { "X-TGAM-User": user } : {}),

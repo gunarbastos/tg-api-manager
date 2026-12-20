@@ -57,7 +57,8 @@ export function renderTaskEnvironment(
   ports,
   password = randomBytes(24).toString("hex"),
 ) {
-  const [webPort, apiPort, postgresPort, desktopPort, echoPort] = ports;
+  const [webPort, apiPort, postgresPort, desktopPort, echoPort, consentPort] =
+    ports;
   if (
     webPort === undefined ||
     apiPort === undefined ||
@@ -75,6 +76,12 @@ export function renderTaskEnvironment(
     `POSTGRES_PORT=${String(postgresPort)}`,
     ...(desktopPort && echoPort
       ? [`DESKTOP_PORT=${desktopPort}`, `TGAM_ECHO_PORT=${echoPort}`]
+      : []),
+    ...(consentPort
+      ? [
+          `TGAM_CONSENT_PORT=${String(consentPort)}`,
+          `TGAM_OAUTH_PASSWORD=${randomBytes(9).toString("hex")}`,
+        ]
       : []),
     "POSTGRES_DB=tgam",
     "POSTGRES_USER=tgam",

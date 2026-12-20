@@ -27,8 +27,12 @@ export function sessions(pool: Pool, origin: URL) {
   ) {
     throw new Error("TGAM_WEB_ORIGIN must use HTTPS outside loopback");
   }
+  const prefix = origin.pathname.replace(/\/$/, "");
   const name =
-    (secure ? "__Host-" : "") + "tgam_session_" + (origin.port || "default");
+    (secure ? "__Host-" : "") +
+    "tgam_session_" +
+    (origin.port || "default") +
+    (prefix ? "_" + digest(prefix).toString("hex").slice(0, 16) : "");
   const flags =
     "; Path=/; SameSite=Strict; HttpOnly" + (secure ? "; Secure" : "");
 
@@ -72,6 +76,13 @@ export function sessions(pool: Pool, origin: URL) {
         [digest(value), userId, age, native, remember],
       );
       return issue(native, value, remember ? age : undefined);
+    },
+    async binding(request: FastifyRequest) {
+      const { rows } = await pool.query<{ id: string }>(
+        `SELECT id FROM sessions WHERE expires_at>now() AND ${matches}`,
+        [token(request), desktop(request)],
+      );
+      return rows[0]?.id;
     },
     async current(request: FastifyRequest) {
       const key = token(request);

@@ -687,3 +687,73 @@
     }
   }
 }
+.studio {
+  dialog:has(.oauth) {
+    width: min(650px, 94vw);
+  }
+  .oauth {
+    overflow-wrap: anywhere;
+    margin-top: 10px;
+    .warning {
+      min-height: 20px;
+    }
+    label:not(.check) {
+      display: grid;
+      gap: 5px;
+      margin: 10px 0 0;
+      min-width: 0;
+      flex: 1;
+    }
+    input:not([type="checkbox"]),
+    select,
+    textarea {
+      width: 100%;
+      min-width: 0;
+    }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 14px 0;
+    }
+    .check input {
+      width: auto;
+      margin: 0;
+    }
+    .oauth-buttons,
+    .oauth-line {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: end;
+      margin: 12px 0;
+    }
+    .oauth-registration {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: 1fr 1fr;
+    }
+    .oauth-state {
+      color: #85d8be;
+      font-weight: 550;
+    }
+    [role="alert"],
+    .warning {
+      color: #efb574;
+    }
+    [role="alert"] {
+      height: 45px;
+      line-height: 18px;
+      padding-top: 6px;
+      overflow: auto;
+    }
+    summary {
+      cursor: pointer;
+      color: @link;
+      margin: 12px 0;
+    }
+    footer {
+      justify-content: end;
+    }
+  }
+}

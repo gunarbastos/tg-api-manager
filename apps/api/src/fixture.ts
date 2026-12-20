@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
 import { field, newItem } from "../../../common/api/rest.js";
+import { configure } from "./oauth-config.js";
+import { blankOAuth, grants } from "../../../common/api/oauth.js";
 import { save } from "./library.js";
 
 export { echoService } from "./echo.js";
@@ -85,5 +87,70 @@ export async function examples(db: PoolClient, w: string, user: string) {
     const test = newItem("request", checks.id, name);
     test.request.base = "{{baseUrl}}/" + name.toLowerCase();
     await save(db, w, user, test);
+  }
+  const base = "http://127.0.0.1:" + (process.env.TGAM_ECHO_PORT ?? "9081");
+  const playground = newItem("collection", null, "OAuth Playground");
+  playground.settings.variables = [field("provider", base)];
+  playground.settings.headers = [
+    field("X-Region", "south"),
+    field("Content-Type", "application/json"),
+  ];
+  const parent = await save(db, w, user, playground);
+  for (const [name, grant, scope] of [
+    ["User consent", grants[0], "products.read"],
+    ["Inventory service", grants[1], "products.read"],
+    ["Device code", grants[2], "products.read"],
+    ["Short lifetime", grants[0], "products.read short"],
+    ["Insufficient scope", grants[0], "profile"],
+    ["Invalid scope", grants[2], "invalid"],
+  ] as const) {
+    const c = blankOAuth();
+    c.name = name;
+    c.grant = grant;
+    c.scope = scope;
+    c.authorization =
+      "http://localhost:" +
+      (process.env.TGAM_CONSENT_PORT ?? "9082") +
+      "/authorize";
+    c.desktopAuthorization =
+      "http://localhost:" +
+      (process.env.TGAM_ECHO_PORT ?? "9081") +
+      "/authorize";
+    c.token = "{{provider}}/token";
+    c.device = "{{provider}}/device";
+    c.revoke = "{{provider}}/revoke";
+    const service = grant === grants[1];
+    for (const location of ["web", "desktop"] as const)
+      c[location] = {
+        client:
+          (service ? "service-" : "store-") +
+          (location === "web" ? "server" : "desktop"),
+        auth: service ? "client_secret_basic" : "none",
+      };
+    const config = await configure(db, w, c);
+    if (!config) throw new Error("Missing OAuth fixture");
+    const folder = newItem("folder", parent.id, name);
+    folder.settings.auth = {
+      mode: "OAuth 2.0",
+      key: config.id,
+      value: "",
+      query: false,
+    };
+    const saved = await save(db, w, user, folder);
+    for (const suffix of name === "User consent"
+      ? ["products", "401"]
+      : ["products"]) {
+      const request = newItem(
+        "request",
+        saved.id,
+        suffix === "401" ? "Reject once (401)" : "QUERY · " + name,
+      );
+      request.request = {
+        ...query.request,
+        base: "{{provider}}/protected/" + suffix,
+        method: suffix === "401" ? "POST" : "QUERY",
+      };
+      await save(db, w, user, request);
+    }
   }
 }

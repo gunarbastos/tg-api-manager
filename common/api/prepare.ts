@@ -129,7 +129,10 @@ export function prepare(
     substitute(row.value),
   ]);
   const a = auth?.config;
-  if (a && a.mode !== "No Auth" && a.mode !== "Inherit") {
+  if (a?.mode === "OAuth 2.0") {
+    for (let i = pairs.length - 1; i >= 0; i--)
+      if (pairs[i]?.[0].toLowerCase() === "authorization") pairs.splice(i, 1);
+  } else if (a && a.mode !== "No Auth" && a.mode !== "Inherit") {
     const value = substitute(a.value);
     const key = a.mode === "API key" ? substitute(a.key) : "Authorization";
     if (!key || !value)

@@ -34,7 +34,7 @@ export function isText(s: unknown, max = 8192): s is string {
     s.isWellFormed()
   );
 }
-function validRows(rows: (Field | null)[]) {
+export function validRows(rows: (Field | null)[]) {
   return (
     Array.isArray(rows) &&
     rows.length <= 500 &&
@@ -120,6 +120,24 @@ export function validate(
     throw new Problem(
       "Variables belong to a workspace, collection, folder or environment.",
     );
+  if (
+    a.mode === "OAuth 2.0" &&
+    (a.value ||
+      a.query ||
+      (!uuid.test(a.key) && !(send && !a.key)) ||
+      Object.keys(a).some(
+        (k) => !["mode", "key", "value", "query"].includes(k),
+      ))
+  )
+    throw new Problem("Choose an OAuth configuration.");
+  if (
+    s.familiar !== undefined &&
+    (!["collection", "folder"].includes(item.kind) ||
+      !Array.isArray(s.familiar) ||
+      s.familiar.length > 100 ||
+      s.familiar.some((v) => !isText(v, 2048)))
+  )
+    throw new Problem("Invalid familiar destinations.");
   if (s.headers.some((h) => !h.key.trim() || h.key.trim() !== h.key))
     throw new Problem("Enter a header name without surrounding spaces.");
 }
@@ -177,7 +195,18 @@ export async function library(
     "SELECT id,key,environment,revision FROM personal_values WHERE workspace_id=$1 AND user_id=$2 ORDER BY key",
     [w, user],
   );
-  return { entries: await entries(db, w), personal: personal.rows, version };
+  const oauth = (
+    await db.query<{ data: import("../../../common/api/oauth.js").OAuth }>(
+      `SELECT definition || jsonb_build_object('id',id,'name',name,'revision',revision) AS data FROM oauth_configurations WHERE workspace_id=$1 ORDER BY lower(name)`,
+      [w],
+    )
+  ).rows;
+  return {
+    entries: await entries(db, w),
+    personal: personal.rows,
+    version,
+    oauth: oauth.map((row) => row.data),
+  };
 }
 function height(tree: Entry[], id: string): number {
   return tree
@@ -213,6 +242,16 @@ export async function save(
   item: Item,
 ) {
   validate(item);
+  if (
+    item.settings.auth.mode === "OAuth 2.0" &&
+    !(
+      await db.query(
+        "SELECT 1 FROM oauth_configurations WHERE workspace_id=$1 AND id=$2",
+        [w, item.settings.auth.key],
+      )
+    ).rowCount
+  )
+    unavailable();
   const tree = await entries(db, w);
   const old = tree.find((e) => e.id === item.id);
   if (item.id && !old) unavailable();

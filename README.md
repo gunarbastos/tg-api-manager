@@ -9,7 +9,9 @@ using inherited headers, authorization and environment variables. See the
 [browser walkthrough](docs/rest-qa.md) and [outbound configuration](docs/development.md#outbound-http).
 The desktop client connects to a named TGAM installation and sends the
 prepared request directly from the user's machine. See the
-[desktop walkthrough](docs/desktop-qa.md).
+[desktop walkthrough](docs/desktop-qa.md). Both clients support OAuth 2.0
+for target APIs. Try the [local OAuth Playground](docs/oauth-qa.md) without
+registering an external client.
 
 ## Repository layout
 

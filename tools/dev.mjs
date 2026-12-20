@@ -50,11 +50,12 @@ async function main() {
     case "ports":
       process.stdout.write(
         [
-          `Web: http://${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.WEB_PORT}`,
+          `Web: http://${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.WEB_PORT}${environment.TGAM_WEB_PREFIX ?? "/"}`,
           `API: http://${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.API_PORT}/health`,
           `PostgreSQL: ${environment.BIND_ADDRESS ?? "127.0.0.1"}:${environment.POSTGRES_PORT}`,
           `Desktop dev: http://127.0.0.1:${environment.DESKTOP_PORT ?? "5174"}`,
           `Fixture echo: http://127.0.0.1:${environment.TGAM_ECHO_PORT ?? "9081"}`,
+          `OAuth consent: http://localhost:${environment.TGAM_CONSENT_PORT ?? "9082"}`,
           "",
         ].join("\n"),
       );

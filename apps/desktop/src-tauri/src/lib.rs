@@ -1,3 +1,4 @@
+mod oauth;
 mod storage;
 mod transport;
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ struct Session {
     remember: bool,
     warning: String,
     workspaces: HashSet<String>,
+    oauth: oauth::Slots,
     tasks: HashMap<String, Cancel>,
 }
 impl Drop for Session {
@@ -80,6 +82,7 @@ fn window(app: &AppHandle, label: String) -> Result<()> {
         builder.initialization_script(format!(
             "{script}\nwindow.addEventListener('DOMContentLoaded',()=>smoke({fixture}).then(result=>document.title='TGAM-smoke-'+result).catch(()=>document.title='TGAM-smoke-failed'))"
         )).on_document_title_changed(|_,title|{
+            if let Some(code)=title.strip_prefix("TGAM-device-") && code.len()==8 && code.bytes().all(|b|b.is_ascii_hexdigit()){println!("TGAM-device-{code}");}
             if matches!(title.as_str(),"TGAM-smoke-pass"|"TGAM-smoke-failed"|"TGAM-smoke-window"|"TGAM-smoke-draft"|"TGAM-smoke-restored"){
                 println!("{title}");
             }
@@ -296,7 +299,9 @@ fn route(method: &str, path: &str) -> bool {
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
-            ("GET", []) | ("POST", ["items" | "personal" | "execute"]) => true,
+            ("GET", [])
+            | ("POST", ["items" | "personal" | "execute" | "oauth" | "oauth-config"]) => true,
+            ("DELETE", ["oauth-config"]) => true,
             ("GET" | "DELETE", ["items", v])
             | ("POST", ["items", v, "move"] | ["tls", v])
             | ("DELETE", ["personal", v]) => uuid(v),
@@ -309,6 +314,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     let method = text(data, "method");
     let path = text(data, "path");
     let body = &data["body"];
+    let oauth_action = path.ends_with("/oauth");
     let execution = path.ends_with("/execute");
     if !route(method, path) {
         return Err("Invalid API operation.".into());
@@ -323,6 +329,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         (lock.store.url(server)?, s.token.clone(), s.user.clone())
     };
     let mut headers = vec![
+        ("X-TGAM-OAuth".into(), "1".into()),
         ("X-TGAM-Desktop".into(), "1".into()),
         ("Content-Type".into(), "application/json".into()),
     ];
@@ -335,7 +342,9 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     let req = Request {
         method: method.into(),
         address: format!("{url}/api{}", path.replace("/execute", "/prepare")),
-        body: if body.is_null() {
+        body: if oauth_action {
+            json!({"item":body["item"],"environment":body["environment"]}).to_string()
+        } else if body.is_null() {
             String::new()
         } else {
             body.to_string()
@@ -355,6 +364,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .as_ref()
             .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
     {
+        s.oauth.clear();
         s.user.clear();
         s.workspaces.clear();
         s.key = None;
@@ -427,6 +437,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         if s.user != account {
             s.workspaces.clear();
+            s.oauth.clear();
             s.user = account.into();
             s.key = match store.key(server, account) {
                 Ok(k) => Some(k),
@@ -450,15 +461,54 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             s.workspaces.insert(id.into());
         }
     }
+    if method == "GET"
+        && path.split('?').next().is_some_and(|p| p.ends_with("/rest"))
+        && let (Some(configs), Some(entries), Some(workspace)) = (
+            data_out["oauth"].as_array(),
+            data_out["entries"].as_array(),
+            path.split('/').nth(2),
+        )
+    {
+        let ids: HashSet<_> = configs.iter().map(|c| text(c, "id")).collect();
+        let envs: HashSet<_> = entries
+            .iter()
+            .filter(|e| e["kind"] == "environment")
+            .map(|e| text(e, "id"))
+            .collect();
+        let valid = |r: &str| {
+            r.split_once(':')
+                .is_some_and(|(id, env)| ids.contains(id) && (env.is_empty() || envs.contains(env)))
+        };
+        s.oauth.retain(|k, _| {
+            k.split_once(':')
+                .is_none_or(|(w, r)| w != workspace || valid(r))
+        });
+        if let Some(key) = &s.key {
+            Vault {
+                db: &store.db,
+                server,
+                user: &s.user,
+                key,
+            }
+            .prune_oauth(workspace, valid)?;
+        }
+    }
+    if oauth_action {
+        drop(lock);
+        return oauth::run(d, label, data, &data_out, None, &cancel);
+    }
     if execution {
         drop(lock);
         let request: Request =
-            serde_json::from_value(data_out).map_err(|_| "Invalid prepared request.")?;
+            serde_json::from_value(data_out.clone()).map_err(|_| "Invalid prepared request.")?;
         if body["item"]["request"]["method"] != request.method {
             return Err("Unexpected prepared method.".into());
         }
         if body["verify"] != request.verify {
             return Err("Unexpected prepared TLS policy.".into());
+        }
+        if data_out.get("oauth").is_some() {
+            return oauth::run(d, label, data, &data_out, Some(request), &cancel);
         }
         let result = transport::execute(request, body["timeout"].as_u64().unwrap_or(0), &cancel)?;
         return Ok(json!({"status":200,"data":result}));

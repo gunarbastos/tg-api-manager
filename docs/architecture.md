@@ -160,9 +160,81 @@ the workspace IDs. Restoration filters these against current membership
 before exposing drafts and compares saved revisions before editing.
 Deleting history never evicts recovery state.
 
-OAuth 2.0 in 2.4 will need separate target grants and callback handling.
-Keep them independent of installation authentication. Authorization,
-refresh policy, scopes and token ownership remain design decisions.
+## OAuth 2.0 for target services
+
+TGAM sign-in remains local. The shared item references a revisioned workspace
+configuration by ID. The API resolves active public fields using a single
+pass over shared workspace, collection, folder and environment variables.
+Private request overrides cannot reach the authorization URL. The plan
+fingerprint covers the resolved endpoints, client registration, callback,
+parameters, headers, grant, scope and resources. A mismatch blocks reuse
+and resets trust defaults for review. Personal settings, secrets and tokens
+belong to one user, workspace, configuration, environment and execution location.
+
+| Operation                                              | Browser                                                            | Desktop                                                                         |
+| ------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Shared definition and membership                       | TGAM API                                                           | TGAM API                                                                        |
+| Interactive consent                                    | Separate browser page                                              | System browser via xdg-open or ShellExecuteW                                    |
+| Callback                                               | Trusted web base and provider-specific API path                    | Temporary IPv4 loopback socket, automatic or fixed port                         |
+| Exchange, device polling, refresh, revocation and Send | API HTTP client                                                    | Rust and native libcurl                                                         |
+| Private persistence                                    | PostgreSQL AES-256-GCM with personal.key and bound record identity | Local encrypted SQLite and OS-protected account key, memory only if unavailable |
+
+Browser sessions on this installation share their user's web grants.
+Desktop grants stay on that profile and device. Removing a profile erases its
+local records. Logout locks persisted data and ends in-memory state. Saved
+drafts contain references only. Deleted configurations and environments
+cascade in PostgreSQL. Native records are pruned on a full library read.
+Access to the workspace and preparation remain online requirements.
+
+Authorization code uses random state, S256 PKCE, an exact callback path
+bound to the provider and optional required issuer validation. A short-lived
+HttpOnly SameSite=Lax cookie binds the web callback to the initiating browser.
+The regular session stays Strict. Only the authenticated initiating session can
+complete the exchange. Native code binds 127.0.0.1 before opening the browser,
+checks Host, path and state and consumes the reply once. No arbitrary browser
+launcher is exposed over IPC. Each attempt belongs to its initiating context.
+Code attempts expire after five minutes. Device attempts obey provider expiry
+up to one hour, the polling interval and slow_down. Closing a tab cancels
+pending work where possible. After a crash, wait for an abandoned attempt
+to expire. Restarting the API drops unfinished browser attempts.
+
+Endpoint POSTs have a 30-second deadline and never follow redirects. HTTP
+and TLS bypass require separate personal settings. Browser consent still uses
+the browser's trust policy. Installation TLS rules are independent.
+The target retains the existing redirect, timeout, TLS and method behavior.
+A nonempty list of familiar origins warns on a scheme, host or effective port
+mismatch. Only collection and folder settings supply this list. The nearest
+explicit setting wins, including an empty list. HTTP and unverified targets
+have an independent confirmation. Workspace editors can change both URLs
+and warnings. Inspect shared changes and trust the installation and editors.
+
+Refresh is manual by default. Opt-in renewal runs before Send within the
+smaller of 60 seconds and 10% of a known lifetime. Unknown expiry never
+triggers renewal. Client credentials can be reacquired. Per-record locks
+serialize renewal in the API process or native window. Store a pending
+rotation marker before using a refresh token. Replace the encrypted record
+on success, keeping the previous refresh token only if the provider omitted
+a replacement. An ambiguous outcome or invalid grant requires a new token.
+A 401 or 403 is a target response. TGAM never retries on that basis.
+Run one API process per installation and one desktop process per profile.
+Multiple replicas would require shared attempt state and distributed locking.
+
+Only explicit reveal or copy returns access token text to React. Exact
+reflections of known credentials in response headers and body are masked
+before display and history. Transformed or unrelated secrets can still
+appear. Protect clipboard, logs, browser history, profiles and backups.
+A compromised installation can read server credentials and influence
+prepared requests. Local storage alone cannot make a hostile installation
+safe. Future scripts, exports and documentation should carry public references
+only. Automated runs need an explicit principal and renewal policy.
+
+The implementation follows [OAuth security BCP](https://www.rfc-editor.org/rfc/rfc9700),
+[PKCE](https://www.rfc-editor.org/rfc/rfc7636), [native apps](https://www.rfc-editor.org/rfc/rfc8252),
+[device authorization](https://www.rfc-editor.org/rfc/rfc8628) and
+[revocation](https://www.rfc-editor.org/rfc/rfc7009). The development
+transport exceptions require explicit opt-in. Implicit, password and
+unprotected code flows are excluded. Discovery, dynamic registration,
+JWT assertions, mTLS, DPoP and TGAM OIDC sign-in remain outside 2.4.
 
 ## Deferred decisions
 

@@ -269,6 +269,16 @@ impl Vault<'_> {
             .map_err(|_| "Local record authentication failed.")?;
         serde_json::from_slice(&plain).map_err(|_| STORAGE.into())
     }
+    pub fn prune_oauth(&self, w: &str, valid: impl Fn(&str) -> bool) -> Result<()> {
+        let records=self.db.prepare("SELECT record FROM records WHERE server=? AND account=? AND workspace=? AND kind='oauth'").map_err(sql)?
+           .query_map([self.server,self.user,w],|row|row.get::<_,String>(0)).map_err(sql)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql)?;
+        for record in records {
+            if !valid(&record) {
+                self.db.execute("DELETE FROM records WHERE server=? AND account=? AND workspace=? AND kind='oauth' AND record=?",[self.server,self.user,w,&record]).map_err(sql)?;
+            }
+        }
+        Ok(())
+    }
     pub fn prune(&self, p: &Value) -> Result<()> {
         let limit =
             |name: &str, default: i64, max: i64| p[name].as_i64().unwrap_or(default).clamp(1, max);
@@ -361,7 +371,7 @@ mod tests {
             key: &key,
             db: &store.db,
         };
-        for k in ["history", "draft"] {
+        for k in ["history", "draft", "oauth"] {
             for r in ["1", "2"] {
                 v.put("w", k, r, &json!("secret")).unwrap();
             }
@@ -369,6 +379,15 @@ mod tests {
         v.prune(&json!({"entries":1})).unwrap();
         assert_eq!(v.history("w").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(v.get("w", "draft", "1").unwrap(), "secret");
+        v.prune_oauth("w", |r| r == "1").unwrap();
+        assert_eq!(v.get("w", "oauth", "1").unwrap(), "secret");
+        assert!(v.get("w", "oauth", "2").unwrap().is_null());
+        assert!(
+            Vault { user: "bob", ..v }
+                .get("w", "oauth", "1")
+                .unwrap()
+                .is_null()
+        );
         store
             .db
             .execute("UPDATE records SET workspace='other'", [])

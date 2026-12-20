@@ -15,6 +15,7 @@ export const authModes = [
   "Bearer token",
   "Basic",
   "API key",
+  "OAuth 2.0",
 ] as const;
 export type Method = (typeof methods)[number];
 export type Kind =
@@ -38,6 +39,7 @@ export interface Authorization {
   query: boolean;
 }
 export interface Settings {
+  familiar?: string[];
   variables: Field[];
   headers: Field[];
   auth: Authorization;
@@ -63,6 +65,7 @@ export interface Item {
 }
 export type Entry = Omit<Item, "request"> & { method: Method };
 export interface Library {
+  oauth?: import("./oauth.js").OAuth[];
   entries: Entry[];
   version: number;
   personal: {
@@ -96,6 +99,7 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  confirmed?: string;
   verify?: boolean;
   item: Item;
   environment: string | null;

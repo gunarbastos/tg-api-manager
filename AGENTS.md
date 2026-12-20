@@ -12,12 +12,24 @@ These instructions apply to the entire repository.
 
 ## Task workflow
 
+- The approved discussion defines the implementation scope. Start work as
+  soon as the owner authorizes implementation and the relevant design
+  questions are resolved. Continue independently approved work while
+  questions affecting other parts remain open.
+- Run Redmine review in parallel. A pending ticket preview, creation or
+  edit never blocks authorized engineering. Use the redmine-local skill
+  and follow its review rules and status exceptions. Once the
+  ticket exists and authorized implementation is underway, mark it
+  In Progress when the skill's conditions are satisfied. A ticket alone
+  never authorizes implementation or expands the agreed scope.
 - Start task branches from `develop` using the `task/<description>` convention.
 - Give every task its own Git worktree and Compose project.
 - Never share task databases, mutable fixtures, host ports, or Compose volumes.
 - Keep unrelated changes out of a task branch.
 - Before requesting approval, run `npm run check` and the relevant stack smoke
   test.
+- Include a suggested commit message in every QA handoff. Follow the
+  project's commit style and include the Redmine ticket number when available.
 - Approved task branches are squash-merged into `develop`.
 - `develop` reaches `main` only when the owner decides to publish a tested
   release.

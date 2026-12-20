@@ -150,3 +150,33 @@ from proxy logs.
   `method`, `address`, ordered `headers`, `body`, `verify` and `source`.
   This sensitive response may contain resolved secrets. Consume it directly
   in Rust. A target's HTTP error is still a successful transport result.
+
+## OAuth
+
+Shared types live in `common/api/oauth.ts`. Migration 006 adds a stable
+session ID, revisioned public configurations and encrypted per-user records.
+Existing item authorization types and personal override records remain valid.
+Within `/workspaces/:workspace/rest`, a full library read includes `oauth`.
+OAuth item auth uses mode `OAuth 2.0`, the configuration UUID in `key`, an
+empty `value` and `query: false`. Optional `settings.familiar` belongs to
+collections and folders only.
+
+- POST `/oauth-config` with a complete public configuration creates it
+  (empty ID, revision zero) or updates the expected revision. DELETE uses
+  ID and revision and refuses referenced configurations. Conflicts return 409.
+- POST `/oauth` with `item`, `environment` and `op`. Browser operations are
+  `status`, `settings`, `get`, `poll`, `cancel`, `refresh`, `reveal`, `remove`
+  and `revoke`. Use the status stamp for mutations and reveal. Poll and
+  cancel identify the attempt. Only settings takes private credentials.
+  Only reveal returns access token text. Raw provider responses stay private.
+- GET `/oauth/callback/:provider` at the API root receives the web code or
+  denial. A bound browser attempt must still complete through authenticated
+  polling. The response contains no token or code.
+- Native `/oauth` sends only the template and environment to the API and
+  receives a public plan. Rust handles the original operation locally.
+  OAuth `/prepare` requires `X-TGAM-OAuth: 1` and returns the plan alongside
+  the prepared request. Existing clients fail closed on OAuth requests.
+- A Send may first return `{confirm, stamp}` without touching the target.
+  After user confirmation, resubmit with `confirmed` set to this stamp.
+  The execution service checks the policy again. An actual target response,
+  including 401, ends the send.

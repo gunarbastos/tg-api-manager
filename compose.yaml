@@ -28,6 +28,8 @@ services:
       TGAM_API_PORT: 3000
       TGAM_WEB_ORIGIN: ${TGAM_WEB_ORIGIN:-http://127.0.0.1:${WEB_PORT}}
       TGAM_ENV: ${TGAM_ENV:-production}
+      TGAM_CONSENT_PORT: ${TGAM_CONSENT_PORT:-9082}
+      TGAM_OAUTH_PASSWORD: ${TGAM_OAUTH_PASSWORD:-}
       TGAM_ECHO_PORT: ${TGAM_ECHO_PORT:-9081}
       TGAM_FIXTURE: ${TGAM_FIXTURE:-empty}
       TGAM_PRIVATE_DIR: /var/lib/tgam
@@ -50,6 +52,7 @@ services:
       retries: 20
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-3000}:3000"
+      - "127.0.0.1:${TGAM_CONSENT_PORT:-9082}:9082"
 
   web:
     build:
@@ -61,6 +64,7 @@ services:
     environment:
       TGAM_API_INTERNAL_URL: http://api:3000
       TGAM_WEB_INTERNAL_PORT: 5173
+      TGAM_WEB_PREFIX: ${TGAM_WEB_PREFIX:-/}
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-5173}:5173"
 

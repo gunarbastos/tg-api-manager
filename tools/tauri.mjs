@@ -23,6 +23,7 @@ async function main() {
     ? await readEnvironment(environmentFile)
     : {};
   const config = {};
+  environment.TGAM_DESKTOP_BUILD = "1";
   if (local.TGAM_ENV === "development" || command === "dev") {
     const suffix = (local.COMPOSE_PROJECT_NAME ?? "local").replace(
       /[^a-zA-Z0-9-]/g,

@@ -125,14 +125,43 @@ Only the development multi-user fixture starts and permits the echo service
 on loopback inside the API container at `TGAM_ECHO_PORT` (default 9081). It accepts every supported method.
 The paths `/redirect`, `/blocked`, `/slow` and `/error` exercise a same-origin
 redirect, a forbidden redirect, a five-second delay and HTTP 422. Other paths
-echo method, URL, headers and body as JSON. No extra host port is published.
+echo method, URL, headers and body as JSON. The OAuth consent and device
+pages are published separately on host loopback at `TGAM_CONSENT_PORT`.
+The desktop echo process provides its own independent provider.
+
+## OAuth configuration and development tests
+
+Use a fresh multi-user environment with a unique, disposable alphanumeric
+`TGAM_OAUTH_PASSWORD` and unused `TGAM_CONSENT_PORT`. Task creation
+generates both. These enable the [OAuth Playground](oauth-qa.md).
+Keep them private. Existing data is never reseeded by a migration.
+
+For a prefixed web installation set `TGAM_WEB_ORIGIN=https://host.example/tgam`
+and `TGAM_WEB_PREFIX=/tgam/` before starting the stack or building the web
+client. Serve assets and SPA fallback at that prefix. Strip `/tgam/api`
+before forwarding to Fastify, preserve Origin, cookies and query strings
+and exclude sensitive paths and query parameters from proxy logs.
+The callback uses the configured public base, never forwarded host headers.
+Use verified HTTPS outside loopback. Different installations should
+use separate origins for browser isolation.
+
+Run `npm run test:stack` for isolated PostgreSQL schemas and a disposable
+provider. Use `npm run test:browser` for headless Chromium, including real
+consent pages when the fixture password is set. For a Linux desktop test,
+start the host echo as below, run `npm run desktop:smoke:build` and then
+`npm run desktop:smoke`. The latter needs an available Xvfb (or set `XVFB`
+to its path), dbus-run-session and gnome-keyring-daemon. It creates a
+temporary home, display, bus and credential store. A fixture-only xdg-open
+substitute submits consent and follows the real native loopback callback.
+Set `TGAM_TEST_ENV` to a different ignored env file for a second test stack.
+Use only disposable accounts. These tests change private fixture settings.
 
 ## Personal key and backups
 
 Protect the API private volume separately from PostgreSQL. Back up
 `/var/lib/tgam/personal.key` securely and restore the matching key with the
 database. The API refuses to create a replacement if encrypted rows exist.
-A lost key makes existing overrides unreadable. Shared fields, including
+A lost key makes existing overrides and web OAuth records unreadable. Shared fields, including
 literal authorization values, remain accessible to workspace members.
 Use placeholders such as `{{token}}` and set the actual value in **Personal
 overrides**. Only the intended recipient and the sending user’s client
@@ -161,26 +190,31 @@ a compatible system library is unavailable.
    `npm run test:browser`. This uses a disposable browser profile and the
    generated development credentials. The test clears cookies in this
    profile to exercise reauthentication.
-5. Use `npm run desktop:build` for a native release build. The platform
-   bundle lives below `apps/desktop/src-tauri/target/release/bundle`.
-   Linux produces an executable and RPM. Windows produces an executable
-   and NSIS installer. An alternative is the
-   [cross-build](https://v2.tauri.app/distribute/windows-installer/#build-windows-apps-on-linux-and-macos)
-   using cargo-xwin, LLVM, LLD, NSIS and the MSVC target. Check the
-   Microsoft license first and test the result on Windows. Local builds
-   are unsigned. No publishing, signing or automatic updates are configured.
+5. Use `npm run desktop:build -- --no-bundle` for a standalone Linux
+   binary at `apps/desktop/src-tauri/target/release/tgam`. Windows builds
+   use the GUI subsystem in release. For an x64 MSVC cross-build with an
+   existing licensed SDK, LLVM, LLD, the matching Rust target and cargo-xwin
+   0.25.0, run the following from the worktree root.
 
-Task tooling allocates web, API, PostgreSQL, desktop Vite and echo ports.
+   ```bash
+   npm run desktop:build -- --no-bundle --runner cargo-xwin --target x86_64-pc-windows-msvc
+   ```
+
+   The executable is under `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/tgam.exe`.
+   Builds are unsigned. System runtime libraries still apply. No installers,
+   signing, publishing or automatic updates are configured.
+
+Task tooling allocates web, API, PostgreSQL, desktop Vite, echo and consent ports.
 The development application identifier and OS secret namespace include
 the Compose project name. Never share a project name across checkouts.
 An installation's URL and display name are local metadata. Keep secrets
 out of both. Test builds and fixtures should use disposable accounts.
 
-For Windows fixture testing, the two compiled files `desktop-echo.js`
-and `echo.js` under `dist/api/apps/api/src` run together using Node 26
+For Windows fixture testing, the compiled files `desktop-echo.js`,
+`oauth-fixture.js` and `echo.js` under `dist/api/apps/api/src` run together using Node 26
 and no installed packages. Set `TGAM_ENV=development`,
 `TGAM_FIXTURE=multi-user` and `TGAM_ECHO_PORT` to the installation's echo
-port in the guest. Launch `node desktop-echo.js` there. The installation
+port in the guest. Match `TGAM_OAUTH_PASSWORD` to the test installation. Launch `node desktop-echo.js` there. The installation
 must also be reachable from the guest via verified HTTPS or a private
 development tunnel terminating on guest loopback. Never point the desktop
 profile at the echo port.

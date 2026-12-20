@@ -14,7 +14,13 @@ export async function loadMaster(directory: string, db: PoolClient) {
   } catch (err) {
     if (!(err instanceof Error && "code" in err && err.code === "ENOENT"))
       throw err;
-    if ((await db.query("SELECT 1 FROM personal_values LIMIT 1")).rowCount)
+    if (
+      (
+        await db.query(
+          "SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM oauth_private LIMIT 1",
+        )
+      ).rowCount
+    )
       throw new Error("Restore the personal key before starting TGAM.");
     const key = randomBytes(32);
     await writeFile(path, key, { mode: 0o600, flag: "wx" });

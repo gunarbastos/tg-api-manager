@@ -190,7 +190,9 @@ export function buildApp(
   });
 
   app.post("/auth/logout", async (request, reply) => {
+    const binding = await session.binding(request);
     const header = await session.destroy(request);
+    if (binding) cancelOAuth(binding);
     return reply.header(header.name, header.value).code(204).send();
   });
 
@@ -317,6 +319,13 @@ export function buildApp(
       }
     },
   );
-  restRoutes(app, pool, (r) => session.current(r), setup.master);
+  const cancelOAuth = restRoutes(
+    app,
+    pool,
+    (r) => session.current(r),
+    setup.master,
+    origin,
+    (req) => session.binding(req),
+  );
   return app;
 }

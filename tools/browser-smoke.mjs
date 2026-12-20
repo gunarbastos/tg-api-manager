@@ -5,13 +5,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { smoke } from "./smoke-ui.mjs";
 import { readEnvironment } from "./lib/config.mjs";
-const config = await readEnvironment(".env");
+const envFile = process.env.TGAM_TEST_ENV ?? ".env";
+const config = await readEnvironment(envFile);
 if (config.TGAM_ENV !== "development" || config.TGAM_FIXTURE !== "multi-user")
   throw Error("Requires multi-user development stack.");
-const url = "http://127.0.0.1:" + config.WEB_PORT;
+const origin = "http://127.0.0.1:" + config.WEB_PORT;
+const url = origin + (config.TGAM_WEB_PREFIX ?? "/");
 const password = execFileSync(
   "docker",
-  ["compose", "exec", "-T", "api", "cat", "/var/lib/tgam/fixture-users"],
+  [
+    "compose",
+    "--env-file",
+    envFile,
+    "exec",
+    "-T",
+    "api",
+    "cat",
+    "/var/lib/tgam/fixture-users",
+  ],
   { encoding: "utf8" },
 ).match(/^alice (\S+)/m)?.[1];
 if (!password) throw Error("No fixture account");
@@ -45,12 +56,12 @@ child.stdio[4].setEncoding("utf8").on("data", (chunk) => {
     }
   }
 });
-function command(method, params = {}) {
+function command(method, params = {}, session = sessionId) {
   return new Promise((resolve, reject) => {
     const id = ++serial;
     const timeout = setTimeout(
       () => reject(Error("Timed out " + method)),
-      20000,
+      55000,
     );
     pending.set(id, (msg) => {
       clearTimeout(timeout);
@@ -58,10 +69,58 @@ function command(method, params = {}) {
       else resolve(msg.result);
     });
     child.stdio[3].write(
-      JSON.stringify({ method, params, id, sessionId }) + "\0",
+      JSON.stringify({ method, params, id, sessionId: session ?? undefined }) +
+        "\0",
     );
   });
 }
+const seen = new Set();
+let checking = false;
+async function consent() {
+  if (checking || !sessionId || !config.TGAM_OAUTH_PASSWORD) return;
+  checking = true;
+  try {
+    const { targetInfos } = await command("Target.getTargets", {}, null);
+    for (const tab of targetInfos) {
+      const provider = "http://localhost:" + config.TGAM_CONSENT_PORT;
+      const device = tab.url === provider + "/activate";
+      if (
+        (!device && !tab.url.startsWith(provider + "/authorize?")) ||
+        seen.has(tab.targetId)
+      )
+        continue;
+      const code = device
+        ? (
+            await command("Runtime.evaluate", {
+              expression:
+                "document.querySelector('.oauth strong')?.textContent",
+              returnByValue: true,
+            })
+          ).result.value
+        : "";
+      if (device && !code) continue;
+      const { sessionId: id } = await command(
+        "Target.attachToTarget",
+        { targetId: tab.targetId, flatten: true },
+        null,
+      );
+      const { result } = await command(
+        "Runtime.evaluate",
+        {
+          expression: `(()=>{const f=document.querySelector('form'); if(!f||location.origin!=="http://localhost:${config.TGAM_CONSENT_PORT}")return false;if(f.elements.code)f.elements.code.value=${JSON.stringify(code)};f.elements.username.value="olivia";f.elements.password.value=${JSON.stringify(config.TGAM_OAUTH_PASSWORD)};f.querySelector('button').click();return true})()`,
+          returnByValue: true,
+        },
+        id,
+      );
+      if (result.value) seen.add(tab.targetId);
+    }
+  } finally {
+    checking = false;
+  }
+}
+const watch = setInterval(() => {
+  void consent().catch(() => undefined);
+}, 250);
 try {
   await once(child, "spawn");
   const { targetId } = await command("Target.createTarget", {
@@ -81,7 +140,13 @@ try {
         "(" +
         smoke.toString() +
         ")(" +
-        JSON.stringify({ url, password, expected: "server", resume }) +
+        JSON.stringify({
+          url: origin,
+          password,
+          expected: "server",
+          resume,
+          oauth: config.TGAM_OAUTH_PASSWORD,
+        }) +
         ")",
       awaitPromise: true,
       returnByValue: true,
@@ -92,7 +157,7 @@ try {
       );
     if (result.value === "pass") {
       console.log(
-        "Browser QUERY, headers, environment, cancellation and timeout verified on server",
+        "Browser QUERY, OAuth (when configured), headers, environment, cancellation and timeout verified on server",
       );
       await command("Network.clearBrowserCookies");
       resume = true;
@@ -103,6 +168,7 @@ try {
     if (i === 4) throw Error("Too many navigations");
   }
 } finally {
+  clearInterval(watch);
   if (child.pid && child.exitCode === null) {
     child.kill();
     await once(child, "exit");

@@ -210,7 +210,10 @@ export class Session {
         });
       for (const c of this.clients) {
         c.show(null);
-        for (const t of c.tabs) t.running?.abort();
+        for (const t of c.tabs) {
+          t.running?.abort();
+          c.cancelAuthorization(t);
+        }
       }
       this.changed();
     };

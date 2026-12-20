@@ -37,6 +37,41 @@ Shared settings apply at send time. Use personal overrides for credentials
 and check the destination and inherited settings before sending. The
 [browser walkthrough](rest-qa.md) includes examples and expected results.
 
+## OAuth for target APIs
+
+Open **Authorization** on a collection, folder or request and choose
+**OAuth 2.0**. Create or select a named workspace configuration. Saving
+the configuration updates it for everyone. Save the containing item to
+share its selection. Inherited requests show the source and let you manage
+your own token. Set **No Auth** to stop inheriting authorization.
+
+Choose authorization code with PKCE for interactive sign-in, device authorization
+for a code entered on another page, or client credentials for a service.
+Set the client ID and authentication method for each execution location you
+use. Client credentials requires Basic or form authentication. Public clients
+use **none**. Use Advanced settings for a fixed desktop callback port,
+an expected issuer, a separate desktop consent URL, revocation, resources,
+extra parameters such as audience, and token headers. Register the exact
+displayed callback with your provider. Desktop automatic ports need provider
+support for variable loopback ports. If the provider returns an issuer,
+configure its exact value.
+
+Everything in the configuration, including headers and parameter values, is
+shared. Put client secrets only in **Personal credentials**. Verify the
+resolved endpoints there. Changing the effective provider settings requires
+a new review. Each environment, including no selection, has separate credentials.
+The same configuration can serve many requests. If they resolve different
+provider settings, use separate configurations or environments to keep both
+authorizations.
+
+**Get token** starts authorization without sending your request. Complete
+consent in a separate browser page. If the popup is blocked, use **Open
+authorization page**. The original editor receives the result. Use **Details**
+to inspect the token, **Refresh** to renew it, or **Replace token** to
+authorize again. **Remove** forgets the local grant. **Revoke** contacts
+the provider and removes the grant on success. Sign-out does not revoke
+provider grants. See the [OAuth walkthrough](oauth-qa.md).
+
 ## Desktop workflow
 
 Use the server menu to connect to another installation in the current or a

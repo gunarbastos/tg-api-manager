@@ -1,3 +1,5 @@
+import { OAuthPanel, Familiar } from "./oauth";
+import { Modal } from "./controls";
 import { desktop } from "./platform";
 import { tlsPolicy } from "../../../common/api/rest";
 import { Split, type Preferences } from "./split";
@@ -159,6 +161,18 @@ export function Editor({
       : ["Variables"];
   return (
     <div className="editor">
+      {t.confirm && (
+        <Modal close={() => t.confirm?.finish(false)}>
+          <h2>Confirm OAuth request</h2>
+          <p>{t.confirm.message}</p>
+          <footer>
+            <button onClick={() => t.confirm?.finish(false)}>Cancel</button>
+            <button className="primary" onClick={() => t.confirm?.finish(true)}>
+              Send
+            </button>
+          </footer>
+        </Modal>
+      )}
       <div className="crumb">
         {parents.length > 0 && (
           <small>{parents.map((p) => p.name).join(" / ")} /</small>
@@ -352,6 +366,15 @@ export function Editor({
                   change={settings}
                 />
               )}
+              {t.pane === "Authorization" && (
+                <OAuthPanel
+                  key={t.key + (c.environment ?? "")}
+                  c={c}
+                  t={t}
+                  parents={parents}
+                  change={settings}
+                />
+              )}
               {t.pane === "Settings" && (
                 <>
                   <h3>Personal execution settings</h3>
@@ -363,6 +386,7 @@ export function Editor({
                         ". Changes apply immediately to your account."
                       : "Save this item before setting an override."}
                   </p>
+                  <Familiar c={c} t={t} />
                 </>
               )}
               {t.pane === "Variables" && (

@@ -94,5 +94,7 @@ sensitive information while verification is disabled.
   1,000 entries and 500 MiB. Test a small entry limit with disposable history
   and restore it afterward. Turning history off stops new entries.
 
-Syntax diagnostics, scripting, offline synchronization, OAuth, automatic
+For authorization, follow the [OAuth checklist](oauth-qa.md).
+
+Syntax diagnostics, scripting, offline synchronization, automatic
 updates, SOAP and import/export are outside this milestone.
