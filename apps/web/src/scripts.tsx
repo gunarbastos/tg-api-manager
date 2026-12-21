@@ -134,6 +134,12 @@ export function Scripts({
         >
           Session variables
         </button>
+        <button
+          className="mini"
+          onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
+        >
+          Reference
+        </button>
       </div>
       {session && (
         <SessionEditor

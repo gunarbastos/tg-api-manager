@@ -77,21 +77,21 @@ export function sessions(pool: Pool, origin: URL) {
       );
       return issue(native, value, remember ? age : undefined);
     },
-    async binding(request: FastifyRequest) {
-      const { rows } = await pool.query<{ id: string }>(
+    async binding(request: FastifyRequest, db: Pool | PoolClient = pool) {
+      const { rows } = await db.query<{ id: string }>(
         `SELECT id FROM sessions WHERE expires_at>now() AND ${matches}`,
         [token(request), desktop(request)],
       );
       return rows[0]?.id;
     },
-    async current(request: FastifyRequest) {
+    async current(request: FastifyRequest, db: Pool | PoolClient = pool) {
       const key = token(request);
       if (!key) return undefined;
-      const { rows } = await pool.query<User>(
+      const { rows } = await db.query<User>(
         `
         SELECT u.id,u.username,u.display_name AS "displayName"
         FROM sessions JOIN users u ON u.id=user_id
-        WHERE expires_at>now() AND ${matches}`,
+        WHERE u.enabled AND u.activated AND expires_at>now() AND ${matches}`,
         [key, desktop(request)],
       );
       const expected = request.headers["x-tgam-user"];

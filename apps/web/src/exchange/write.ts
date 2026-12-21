@@ -605,7 +605,14 @@ export async function portable(
       "NOTICE",
       "swagger-ui-bundle.js.LICENSE.txt",
     ].map(async (name) => {
-      const r = await fetch(import.meta.env.BASE_URL + "swagger/" + name);
+      const r = await fetch(
+        ((typeof document === "undefined"
+          ? undefined
+          : document.querySelector("base")?.getAttribute("href")) ??
+          import.meta.env.BASE_URL) +
+          "swagger/" +
+          name,
+      );
       if (!r.ok) throw Error("Missing Swagger UI asset " + name);
       files[name] = new Uint8Array(await r.arrayBuffer());
     }),

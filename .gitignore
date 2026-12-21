@@ -24,3 +24,6 @@ coverage/
 .DS_Store
 Thumbs.db
 apps/web/public/swagger/
+
+apps/web/public/docs/
+/release/

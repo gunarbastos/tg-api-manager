@@ -8,6 +8,10 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Offline Linux server deployment, direct HTTPS and reverse proxy support, operator diagnostics, encrypted backups, restore, upgrades and rollback (#11).
+- Administration, one-time activation and password recovery, workspace membership controls, optional OpenID Connect with Google preset and authenticator codes with single-use backups.
+- Generic Linux, Nobara 44 and Windows 10+ x64 desktop releases with matching MCP companions, encrypted local backup and bilingual offline scripting guides. Update desktop and server together for protocol 2. Existing installations need explicit administrator selection.
+
 - Advanced Editing for browser and desktop, with Visual, Markdown and Preview views, protected source, managed raster images, reviewed publication, portable OpenAPI assets and TGAM Native JSON 1.2 (#10).
 - Source and byte editors, script and variable assistance, personal shortcuts, optional JSON comment removal on the execution copy, read-only inspection, conflict comparison and a local Advanced Editing Lab.
 

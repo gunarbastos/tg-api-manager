@@ -1,3 +1,4 @@
+import { Access, Help } from "./accounts";
 import { Mcp } from "./mcp/panel";
 import { prefix } from "./platform";
 import { desktop, platform } from "./platform";
@@ -25,6 +26,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   useSyncExternalStore(session.subscribe, session.snapshot);
   useEffect(() => session.start(), [session]);
   const [workspaces, setWorkspaces] = useState(page.workspaces);
+  const [access, openAccess] = useState("");
   const [panel, show] = useState<"servers" | "settings" | null>(null);
   const current = workspaces.find((w) => w.id === session.active?.workspace);
   const home = desktop ? !current : page.home;
@@ -85,11 +87,21 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
       onClickCapture={(e) => {
         if (!desktop || !(e.target instanceof Element)) return;
         const link = e.target.closest("a");
-        if (!link) return;
+        if (!link || link.target === "_blank") return;
         e.preventDefault();
         go(link.getAttribute("href")?.split("/")[2] ?? "");
       }}
     >
+      <Help />
+      {access && !session.locked && (
+        <Access
+          mode={access}
+          workspace={current?.id ?? ""}
+          close={() => {
+            openAccess("");
+          }}
+        />
+      )}
       {session.locked && (
         <div className="locked">
           <Authentication setup={false} reauth={(id) => session.unlock(id)} />
@@ -196,6 +208,25 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               }}
             >
               Settings
+            </button>
+            <button
+              onClick={() => {
+                openAccess("Account security");
+              }}
+            >
+              Account security &amp; administration
+            </button>
+            <button
+              onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
+            >
+              Scripting reference
+            </button>
+            <button
+              onClick={() => {
+                openAccess("About TGAM");
+              }}
+            >
+              About TGAM
             </button>
             {desktop && (
               <button
@@ -339,6 +370,15 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                         </button>
                       )}
                     </div>
+                    {current.role === "owner" && (
+                      <button
+                        onClick={() => {
+                          openAccess("Members");
+                        }}
+                      >
+                        Manage members
+                      </button>
+                    )}
                     {current.description && <p>{current.description}</p>}
                     <dl>
                       <dt>Owner</dt>
@@ -457,7 +497,10 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) window.location.reload();
 });
 app.render(<main className="center">Loading…</main>);
-load()
+(location.hash.startsWith("#reset=")
+  ? Promise.resolve({ view: "login" } as const)
+  : load()
+)
   .then((page) => {
     app.render(
       page.view === "signedIn" ? (

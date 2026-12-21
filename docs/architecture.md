@@ -236,14 +236,13 @@ transport exceptions require explicit opt-in. Implicit, password and
 unprotected code flows are excluded. Discovery, dynamic registration,
 JWT assertions, mTLS, DPoP and TGAM OIDC sign-in remain outside 2.4.
 
-## Deferred decisions
+## Packaged installation
 
-The following are intentionally deferred until their features are designed:
+The single production Node process serves static content and routes the configured path plus /api to Fastify. It uses the configured public origin for cookies and callbacks. It ignores forwarded origin claims. PostgreSQL has a private network endpoint. The application connects as the database owner without cluster administration privileges. Persistent state consists of PostgreSQL, the private volume with the personal encryption key, operator configuration and external TLS material. A key fingerprint detects mismatched restores from this version onward.
 
-- User administration, invitations, additional roles and OpenID Connect.
-- Script isolation.
-- Import identity and merge semantics.
-- Production deployment and secret delivery.
+Migration 012 leaves existing accounts active with no administrator privilege. The first account on a new database becomes administrator in the setup transaction. Recovery and activation credentials are random, stored as digests and consumed under row locks. Password replacement revokes sessions and pending challenges. TOTP uses a 30-second step, an adjacent-step allowance and monotonic replay protection. Factor secrets and provider credentials use authenticated encryption with distinct context labels. Challenge and provider state is transient in the single API process.
+
+OIDC links use provider key and verified subject. Issuer and client ID stay fixed for a provider. Discovery, keys and token requests use HTTPS with a separately scoped private target policy. Authorization uses the external browser, state, nonce and PKCE. Only the initiating client holds the receipt required alongside the returned code. Local account access requires membership as before.
 
 ## Safe scripting
 

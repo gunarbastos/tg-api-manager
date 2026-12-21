@@ -38,6 +38,14 @@ export async function runMigrations(pool: Pool): Promise<void> {
       .filter((file) => file.endsWith(".sql"))
       .sort((left, right) => left.localeCompare(right));
 
+    for (const [index, name] of [...applied.keys()].sort().entries()) {
+      if (files[index] !== name)
+        throw new Error(
+          "Unsupported database migration history at " +
+            name +
+            ". Restore matching application and database versions.",
+        );
+    }
     for (const file of files) {
       const sql = await readFile(
         new URL(`../../migrations/${file}`, import.meta.url),

@@ -13,3 +13,6 @@ common/engine/target
 .env.*
 .tgam-task.json
 apps/web/public/swagger/
+
+apps/web/public/docs/
+/release/

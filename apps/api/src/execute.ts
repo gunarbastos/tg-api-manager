@@ -44,6 +44,7 @@ blocked.addSubnet("ff00::", 8, "ipv6");
 blocked.addSubnet("64:ff9b::", 96, "ipv6");
 blocked.addSubnet("2002::", 16, "ipv6");
 blocked.addSubnet("2001::", 32, "ipv6");
+blocked.addAddress("fd20:ce::254", "ipv6");
 blocked.addAddress("fd00:ec2::254", "ipv6");
 internal.addSubnet("10.0.0.0", 8);
 internal.addSubnet("127.0.0.0", 8);

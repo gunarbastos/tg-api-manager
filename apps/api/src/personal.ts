@@ -1,4 +1,9 @@
-import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  createCipheriv,
+  createDecipheriv,
+} from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PoolClient } from "pg";
@@ -6,6 +11,26 @@ import { field } from "../../../common/api/rest.js";
 import { Problem, conflict, isText, unavailable, uuid } from "./library.js";
 
 export async function loadMaster(directory: string, db: PoolClient) {
+  const key = await loadKey(directory, db);
+  const fingerprint = createHash("sha256").update(key).digest("hex");
+  await db.query(
+    "INSERT INTO tgam_metadata(key,value) VALUES('master_digest',$1) ON CONFLICT DO NOTHING",
+    [fingerprint],
+  );
+  if (
+    !(
+      await db.query(
+        "SELECT 1 FROM tgam_metadata WHERE key='master_digest' AND value=$1",
+        [fingerprint],
+      )
+    ).rowCount
+  )
+    throw Error(
+      "Personal key mismatch. Restore the original key with its database.",
+    );
+  return key;
+}
+async function loadKey(directory: string, db: PoolClient) {
   const path = join(directory, "personal.key");
   try {
     const key = await readFile(path);
@@ -17,7 +42,7 @@ export async function loadMaster(directory: string, db: PoolClient) {
     if (
       (
         await db.query(
-          "SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM oauth_private LIMIT 1",
+          "SELECT 1 FROM tgam_metadata WHERE key='master_digest' UNION ALL SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM oauth_private UNION ALL SELECT 1 FROM users WHERE factor IS NOT NULL UNION ALL SELECT 1 FROM providers LIMIT 1",
         )
       ).rowCount
     )

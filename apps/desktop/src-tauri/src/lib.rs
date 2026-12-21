@@ -1,4 +1,5 @@
 mod agents;
+mod backup;
 mod bridge;
 mod oauth;
 mod payload;
@@ -299,11 +300,19 @@ fn route(method: &str, path: &str) -> bool {
                 "",
                 "health" | "desktop" | "setup" | "settings" | "workspaces",
             ]
-            | ["", "auth", "me"],
+            | ["", "auth", "me" | "providers"],
         )
         | (
             "POST",
-            ["", "setup" | "settings" | "workspaces"] | ["", "auth", "login" | "logout" | "renew"],
+            [
+                "",
+                "setup" | "settings" | "workspaces" | "admin" | "account",
+            ]
+            | [
+                "",
+                "auth",
+                "login" | "logout" | "renew" | "start" | "finish" | "recover" | "factor",
+            ],
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
@@ -463,7 +472,22 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         return Ok(json!({"status":status,"error":error}));
     }
-    if method == "POST" && matches!(path, "/auth/login" | "/setup" | "/auth/renew") {
+    if path == "/auth/start" {
+        let target = transport::parse(text(&data_out, "url"))?;
+        if target.scheme() != "https" {
+            return Err("Invalid provider URL.".into());
+        }
+        drop(lock);
+        oauth::launch(&target)?;
+        return Ok(json!({"status":status,"data":{"receipt":data_out["receipt"]}}));
+    }
+    let signed_in = status != 202
+        && data_out["linked"] != true
+        && matches!(
+            path,
+            "/auth/login" | "/auth/factor" | "/auth/finish" | "/setup"
+        );
+    if method == "POST" && (signed_in || path == "/auth/renew") {
         if let Some(new) = response.header("x-tgam-session") {
             if new.len() != 43
                 || !new
@@ -483,7 +507,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             return Err("Missing desktop session.".into());
         }
     }
-    if path == "/auth/me" || method == "POST" && matches!(path, "/auth/login" | "/setup") {
+    if path == "/auth/me" || method == "POST" && signed_in {
         let account = text(&data_out["user"], "id");
         if !uuid(account) {
             return Err("Invalid TGAM account.".into());
@@ -691,6 +715,13 @@ async fn local(
 ) -> Result<Value> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let file = match text(&data, "action") {
+            "backup" => rfd::FileDialog::new()
+                .set_file_name("account.tgam-backup")
+                .save_file(),
+            "import-backup" => rfd::FileDialog::new().pick_file(),
+            _ => None,
+        };
         let mut d = state.lock().unwrap();
         let s = d.windows.get_mut(window.label()).ok_or(EXPIRED)?;
         if text(&data, "action") == "bridge-stop" {
@@ -761,6 +792,25 @@ async fn local(
             return Err("Workspace unavailable.".into());
         }
         match action {
+            "backup" | "import-backup" => {
+                let Some(path) = file else {
+                    return Ok(json!(false));
+                };
+                let url = d.store.url(vault.server)?;
+                let password = text(&data, "value");
+                if action == "backup" {
+                    let f = std::fs::File::create_new(&path)
+                        .map_err(|_| "Choose a new writable file.")?;
+                    if let Err(e) = backup::write(&vault, &url, password, f) {
+                        let _ = std::fs::remove_file(path);
+                        return Err(e);
+                    }
+                } else {
+                    let f = std::fs::File::open(path).map_err(|_| "Cannot open backup.")?;
+                    backup::restore(&vault, &url, password, f)?;
+                }
+                return Ok(json!(true));
+            }
             "mcp-load" => return vault.get("", "state", "mcp"),
             "mcp-store" => vault.put("", "state", "mcp", value)?,
             "layout" => return vault.get("", "state", "layout"),

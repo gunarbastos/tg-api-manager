@@ -1,3 +1,6 @@
+import { accountRoutes, active } from "./accounts.js";
+import { build } from "../../../common/api/version.js";
+import { desktopProtocol } from "../../../common/api/accounts.js";
 import { restRoutes } from "./rest-routes.js";
 import { Problem } from "./library.js";
 import { timingSafeEqual } from "node:crypto";
@@ -88,9 +91,27 @@ export function buildApp(
       return fail(reply, 403, "Invalid request origin.");
   });
 
+  app.addHook("preValidation", async (req, reply) => {
+    if (
+      [
+        "/account",
+        "/admin",
+        "/auth/recover",
+        "/auth/factor",
+        "/auth/start",
+        "/auth/finish",
+      ].includes(req.routeOptions.url ?? "") &&
+      (!req.body || typeof req.body !== "object" || Array.isArray(req.body))
+    )
+      return fail(reply, 400, "Invalid request.");
+  });
   app.get("/desktop", async () => {
     await pool.query("SELECT 1");
-    return { service: "tgam-api", protocol: 1 };
+    return {
+      service: "tgam-api",
+      protocol: desktopProtocol,
+      version: build.version,
+    };
   });
   app.get("/health", async (): Promise<HealthResponse> => {
     await pool.query("SELECT 1");
@@ -98,7 +119,7 @@ export function buildApp(
       status: "ok",
       service: "tgam-api",
       database: "ok",
-      version: "0.0.1",
+      version: build.version,
       timestamp: new Date().toISOString(),
     };
   });
@@ -126,6 +147,9 @@ export function buildApp(
       await db.query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE");
       if (!(await needsSetup(db))) return undefined;
       const user = await addUser(db, body);
+      await db.query("UPDATE users SET administrator=true WHERE id=$1", [
+        user.id,
+      ]);
       return {
         user,
         cookie: await session.create(
@@ -147,6 +171,7 @@ export function buildApp(
       .send({ user: result.user } satisfies AuthResponse);
   });
 
+  const signIn = accountRoutes(app, pool, origin, setup.master, session);
   app.post<{ Body: LoginRequest }>("/auth/login", async (request, reply) => {
     const body = request.body;
     if (!validLogin(body))
@@ -160,7 +185,7 @@ export function buildApp(
         rows: [row],
       } = await pool.query<User & { password_hash: string }>(
         `
-        SELECT id,username,display_name AS "displayName",password_hash FROM users WHERE lower(username)=lower($1)`,
+        SELECT id,username,display_name AS "displayName",password_hash FROM users WHERE lower(username)=lower($1) AND enabled AND activated`,
         [body.username.trim()],
       );
       const verified = await verifyPassword(body.password, row?.password_hash);
@@ -172,18 +197,14 @@ export function buildApp(
           403,
           "Sign in with the original account to resume this session.",
         );
-      const user: User = {
-        id: row.id,
-        username: row.username,
-        displayName: row.displayName,
-      };
-      const cookie = await transaction(pool, (db) =>
-        session.create(db, user.id, request, body.remember === true),
-      );
+      const result = await transaction(pool, async (db) => {
+        const current = await active(db, row.id);
+        if (current.password_hash !== row.password_hash)
+          throw new Problem("Sign in again.", 401);
+        return signIn(db, current, request, reply, body.remember === true);
+      });
       success = true;
-      return await reply
-        .header(cookie.name, cookie.value)
-        .send({ user } satisfies AuthResponse);
+      return result;
     } finally {
       limiter.leave(name, success);
     }

@@ -1,4 +1,5 @@
-import { access } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, readFile, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,6 +59,26 @@ async function main() {
     ],
     { cwd: desktopRoot, env: environment },
   );
+  if (environment.TGAM_RELEASE === "1") {
+    if (
+      !environment.CARGO_TARGET_DIR ||
+      command !== "build" ||
+      flags.includes("--debug") ||
+      Object.keys(local).length
+    )
+      throw Error("Unsafe release environment");
+    const name = target < 0 ? "tgam-mcp" : "tgam-mcp.exe";
+    const file = path.join(
+      environment.CARGO_TARGET_DIR,
+      target < 0 ? "" : flags[target + 1],
+      "release",
+      name,
+    );
+    await copyFile(file, file + ".bound");
+    environment.TGAM_MCP_SHA256 = createHash("sha256")
+      .update(await readFile(file + ".bound"))
+      .digest("hex");
+  }
   const arguments_ = [
     command,
     "--config",

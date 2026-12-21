@@ -67,6 +67,13 @@ fn call(mut socket: TcpStream, params: &Value, agent: &str) -> io::Result<Value>
     Ok(serde_json::from_slice(&bytes)?)
 }
 fn main() -> io::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!(
+            "{}",
+            concat!(env!("CARGO_BIN_NAME"), " ", env!("CARGO_PKG_VERSION"))
+        );
+        return Ok(());
+    }
     let path = std::env::args_os()
         .nth(1)
         .map(std::path::PathBuf::from)

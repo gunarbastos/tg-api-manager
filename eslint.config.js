@@ -9,6 +9,8 @@ export default tseslint.config(
       "apps/desktop/src-tauri/target/**",
       "dist/**",
       "apps/web/public/swagger/**",
+      "apps/web/public/docs/**",
+      "release/**",
       ".tgam-private/**",
       "node_modules/**",
       "target/**",
@@ -36,7 +38,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/api/**/*.ts", "apps/web/vite.config.ts", "common/**/*.ts"],
+    files: [
+      "tools/release/**/*.ts",
+      "apps/api/**/*.ts",
+      "apps/web/vite.config.ts",
+      "common/**/*.ts",
+    ],
     languageOptions: {
       globals: globals.node,
     },

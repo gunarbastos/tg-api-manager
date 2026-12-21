@@ -1,0 +1,12 @@
+TG API Manager is distributed under the MIT license in LICENSE.
+Third-party packages retain their own terms. See the accompanying licenses,
+Rust inventory, editor and engine notices, Swagger UI distribution and SBOM.
+Rust package archives in the matching tgam-sources tar include original
+sources (including Mozilla Public License components) and upstream metadata.
+Extract .crate files with tar xzf. The API and database images retain Debian
+copyright notices under /usr/share/doc and licenses under /usr/share/common-licenses.
+The matching source tar contains exact Debian and PostgreSQL source archives
+and packaging. Use dpkg-source -x on the applicable .dsc for a source tree.
+Distribute this source archive alongside the same version of the binaries.
+The WebView2 runtime, operating system libraries, credential services, Docker,
+Windows SDK and build tools are separate prerequisites.

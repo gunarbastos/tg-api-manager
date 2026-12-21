@@ -44,3 +44,41 @@ void test("PKCE RFC 7636 appendix B and reflected OAuth secrets", () => {
   );
   assert.ok(!JSON.stringify(response).includes("fixture-token"));
 });
+
+import { validate } from "../production.js";
+import { allowed } from "../execute.js";
+void test("production rejects insecure exposure, invalid secrets, fixtures and unsafe limits", () => {
+  const env = {
+    TGAM_ENV: "production",
+    TGAM_MODE: "local",
+    TGAM_PUBLIC_URL: "http://127.0.0.1:9000/dev",
+    TGAM_BIND_ADDRESS: "127.0.0.1",
+    TGAM_DB_PASSWORD: "a".repeat(64),
+    TGAM_ALLOW_PUBLIC: "true",
+    TGAM_TEMP_MIB: "30",
+    TGAM_REQUEST_MIB: "10",
+    TGAM_RESPONSE_MIB: "20",
+  };
+  assert.equal(validate(env).pathname, "/dev");
+  for (const value of [
+    { TGAM_MODE: "proxy" },
+    { TGAM_BIND_ADDRESS: "0.0.0.0" },
+    { TGAM_DB_PASSWORD: "" },
+    { TGAM_DB_PASSWORD: "wrong" },
+    { TGAM_TEMP_MIB: "0" },
+    { TGAM_FIXTURE: "multi-user" },
+    { TGAM_SMOKE: "1" },
+    { TGAM_PRIVATE_TARGETS: "*" },
+  ])
+    assert.throws(() => validate({ ...env, ...value }));
+  for (const ip of [
+    "169.254.169.254",
+    "fd20:ce::254",
+    "fd00:ec2::254",
+    "100.100.100.200",
+  ])
+    assert.equal(
+      allowed(ip, "test:80", { public: true, privateTargets: ["test:80"] }),
+      false,
+    );
+});

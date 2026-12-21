@@ -4,7 +4,7 @@
 
 ## First Send
 
-Open **Shared Workspace → Scripting Lab → 1 · Create a product → Scripts**. In **Pre-request**, the collection has already generated a trace. Try this in the request.
+Open a POST request to a test endpoint you control that echoes a JSON body and returns an ID. Choose JSON body mode. Open **Scripts** and add this pre-request script.
 
 ```js
 const req = tgam.request;
@@ -13,7 +13,7 @@ req.body.setJson({ name: "Book", trace: tgam.run.trace });
 console.log(req.method, req.url);
 ```
 
-Switch to **Post-response** and try the following. Send with Ctrl/Cmd+Enter. Look at **Body** and **Results**. Send **2 · Find that product** in the same environment to reuse the ID. Ctrl/Cmd+S shares your edits. Close and discard to leave the example unchanged.
+Add this post-response script. Send with Ctrl/Cmd+Enter and inspect Results. Adapt the response fields to your endpoint.
 
 ```js
 if (tgam.error) {

@@ -107,7 +107,10 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
         ref={frame}
         sandbox="allow-scripts"
         title="Swagger UI"
-        src={import.meta.env.BASE_URL + "swagger/preview.html"}
+        src={
+          (document.querySelector("base")?.getAttribute("href") ??
+            import.meta.env.BASE_URL) + "swagger/preview.html"
+        }
         onLoad={() => {
           setStage("loaded");
           frame.current?.contentWindow?.postMessage({ spec: data }, "*");

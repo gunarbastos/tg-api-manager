@@ -290,6 +290,15 @@ export function kit(
                 const dom = document.createElement("div");
                 dom.className = "editor-help";
                 dom.textContent = msg;
+                if (!m[1]) {
+                  const link = document.createElement("button");
+                  link.textContent = "Reference";
+                  link.onclick = () =>
+                    window.dispatchEvent(
+                      new CustomEvent("tgam-help", { detail: m[0] }),
+                    );
+                  dom.append(link);
+                }
                 for (const r of rows ?? []) {
                   const b = document.createElement("button");
                   b.textContent =

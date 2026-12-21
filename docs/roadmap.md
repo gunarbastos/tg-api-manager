@@ -48,12 +48,12 @@ Detailed designs and approval to implement later tasks remain separate.
    selection, per-machine bindings, missing files, limits, streaming, progress
    and cancellation on web and desktop, including QUERY. Complete execution
    support for definitions preserved by Interchange.
-2. **Codex integration.** Implemented for owner QA (#9). [Desktop MCP](mcp.md)
+2. **Codex integration.** Complete (#9). [Desktop MCP](mcp.md)
    connects Codex, Claude Code and Antigravity to the serving window.
    [MCP Lab](mcp-qa.md) exercises permissions, drafts, native execution
    and guarded edits. Markdown remains the documentation contract.
-3. **7 — Advanced Editing.** Implemented for owner QA (#10). [Advanced Editing Lab](editing-qa.md) covers visual and source Markdown, image publication, highlighted request and response inspection, scripting assistance, configurable shortcuts, JSON comments, byte editing, explicit saves and conflicts. Native 1.2 adds attachments and comment preferences. The earlier documentation scope was completed in Milestone 4.
-4. **Build, packaging and release engineering.** Versioned standalone Linux
+3. **7 — Advanced Editing.** Complete (#10). [Advanced Editing Lab](editing-qa.md) covers visual and source Markdown, image publication, highlighted request and response inspection, scripting assistance, configurable shortcuts, JSON comments, byte editing, explicit saves and conflicts. Native 1.2 adds attachments and comment preferences. The earlier documentation scope was completed in Milestone 4.
+4. **Build, packaging and release engineering.** In progress (#11). Local assembly and manual owner publication. Generic Linux, CPU-specific Nobara 44 and Windows 10+ x64. Local accounts, explicit legacy administrator selection, activation, recovery, optional OIDC and TOTP. Versioned standalone Linux
    and Windows executables, API and web distribution, production Compose,
    installation, configuration, upgrades, backups and HTML scripting
    references in en-US and pt-BR. Include licenses, checksums and release
@@ -70,6 +70,7 @@ Detailed designs and approval to implement later tasks remain separate.
 
 ## Planned work outside the mandatory 1.0 scope
 
+- **Post-1.0 legacy migration.** Review the manual administrator selection and host-assisted migration of installations that predate packaged backups. Improve the guided transition without assigning privileges automatically.
 - **5 — SOAP.** Envelopes, WSDL-assisted workflows, authentication and tests.
 - **6 — Automation.** Chained and conditional plans, then isolated stress
   execution. Consider example-based regression testing and iteration data.

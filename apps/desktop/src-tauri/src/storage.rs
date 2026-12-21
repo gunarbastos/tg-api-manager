@@ -376,6 +376,16 @@ mod tests {
                 v.put("w", k, r, &json!("secret")).unwrap();
             }
         }
+        let mut bytes = Vec::new();
+        let password = "correct horse battery staple";
+        crate::backup::write(&v, "https://test", password, &mut bytes).unwrap();
+        v.put("w", "draft", "1", &json!("new")).unwrap();
+        assert!(
+            crate::backup::restore(&v, "https://test", password, &bytes[..bytes.len() - 1])
+                .is_err()
+        );
+        assert_eq!(v.get("w", "draft", "1").unwrap(), "new");
+        crate::backup::restore(&v, "https://test", password, &bytes[..]).unwrap();
         v.prune(&json!({"entries":1})).unwrap();
         assert_eq!(v.history("w").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(v.get("w", "draft", "1").unwrap(), "secret");

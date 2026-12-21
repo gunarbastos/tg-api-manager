@@ -3,6 +3,10 @@
 TG API Manager is a private, self-hosted API workspace intended for personal use
 and possible use by a trusted company team. It is not a public SaaS product.
 
+## Accounts and installations
+
+Administrators create, recover and disable accounts and configure trusted sign-in providers. Workspace owners manage membership. Users choose whether to enable an authenticator app, store recovery codes and link a provider. The [installation guide](installation.md) and [desktop guide](desktop.md) cover access, deployment and local data.
+
 ## Core REST
 
 Each person or organization runs an installation. Workspace membership grants

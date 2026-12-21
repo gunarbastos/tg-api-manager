@@ -1,5 +1,7 @@
 # Development
 
+For distribution builds and verification see [Contributing](../CONTRIBUTING.md). The development stack and fixture accounts below are separate from the [offline production distribution](installation.md). Development fixtures grant administration to Alice on initial creation only.
+
 ## Task isolation
 
 A task consists of a `task/<description>` branch, a Git worktree, and a Compose

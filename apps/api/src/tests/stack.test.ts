@@ -347,6 +347,17 @@ void test("appearance migration preserves original colors including supplementar
     await migrate("007_scripts.sql");
     await migrate("008_interchange.sql");
     await migrate("009_payloads.sql");
+    await migrate("010_mcp.sql");
+    await migrate("011_advanced_editing.sql");
+    await migrate("012_accounts.sql");
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM users WHERE enabled AND activated AND NOT administrator",
+        )
+      ).rowCount,
+      1,
+    );
     assert.equal(
       (
         await client.query(
@@ -1668,4 +1679,108 @@ void test("editor settings are personal and Markdown, images and comments follow
     assets: { "../escape.png": { type: "image/png", data: "AAAA" } },
   };
   assert.equal((await post(path + "/items", current, alice)).statusCode, 400);
+});
+
+import { TOTP } from "otpauth";
+import { writeFile } from "node:fs/promises";
+
+void test("activation, least privilege, recovery, TOTP replay and session revocation", async (t) => {
+  const { dir, post, get, db } = await instance(t);
+  const password = randomBytes(24).toString("hex");
+  const admin = cookieOf(
+    await post("/setup", {
+      username: "owner",
+      displayName: "Owner",
+      password,
+      confirmPassword: password,
+      setupKey: (await readFile(join(dir, "setup-key"), "utf8")).trim(),
+    }),
+  );
+  const manage = (body: object) => post("/admin", body, admin);
+  const login = { username: "member", password };
+  const activate = (
+    await manage({
+      action: "create",
+      username: login.username,
+      displayName: "Member",
+    })
+  ).json<{ code: string }>();
+  assert.ok(activate.code);
+  assert.equal((await post("/auth/login", login)).statusCode, 401);
+  const reset = (code: string) => post("/auth/recover", { code, password });
+  assert.equal((await reset(activate.code)).statusCode, 200);
+  assert.equal((await reset(activate.code)).statusCode, 403);
+  const member = cookieOf(await post("/auth/login", login));
+  assert.equal((await post("/admin", {}, member)).statusCode, 403);
+  const account = (action: string, code?: string) =>
+    post("/account", { action, password, code }, member);
+  const recovery = (await account("recovery")).json<{ code: string }>();
+  const secret = (await account("begin")).json<{ secret: string }>().secret;
+  assert.ok(secret);
+  const totp = new TOTP({ secret });
+  const codes = (
+    await account("enable", totp.generate({ timestamp: Date.now() - 30000 }))
+  ).json<{ codes: string[] }>().codes;
+  assert.equal(codes.length, 10);
+  async function challenge() {
+    const r = await post("/auth/login", login);
+    assert.equal(r.statusCode, 202);
+    assert.equal(r.headers["set-cookie"], undefined);
+    return r.json<{ challenge: string }>().challenge;
+  }
+  const factor = (challenge: string, code: string | undefined) =>
+    post("/auth/factor", { challenge, code });
+  const pending = await challenge();
+  assert.equal((await reset(recovery.code)).statusCode, 200);
+  assert.equal((await get("/auth/me", member)).statusCode, 401);
+  assert.equal((await factor(pending, codes[0])).statusCode, 403);
+  const a = await challenge(),
+    b = await challenge(),
+    code = totp.generate();
+  const results = await Promise.all([factor(a, code), factor(b, code)]);
+  assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 403]);
+  const fresh = cookieOf(await factor(await challenge(), codes[0]));
+  assert.equal((await factor(await challenge(), codes[0])).statusCode, 403);
+  const id = (await get("/auth/me", fresh)).json<{ user: { id: string } }>()
+    .user.id;
+  assert.equal((await manage({ action: "disable", id })).statusCode, 200);
+  assert.equal((await get("/auth/me", fresh)).statusCode, 401);
+  assert.equal((await post("/auth/login", login)).statusCode, 401);
+  const provider = {
+    action: "provider",
+    label: "QA",
+    key: "test",
+    issuer: "https://identity.invalid",
+    client: "test",
+    secret: password,
+    enabled: true,
+  };
+  assert.equal((await manage(provider)).statusCode, 200);
+  for (const r of [await manage({}), await get("/auth/providers")])
+    assert.ok(!r.body.includes(password));
+  const raw = await db.query<{ secret: Buffer }>(
+    "SELECT secret FROM providers",
+  );
+  assert.equal(raw.rows[0]?.secret.includes(password), false);
+  await writeFile(join(dir, "personal.key"), randomBytes(32));
+  await assert.rejects(provision(db, dir, "empty", false), /key mismatch/);
+});
+void test("migration history fails closed on modified, newer and failed SQL", async (t) => {
+  const { db } = await instance(t);
+  await db.query(
+    "INSERT INTO tgam_schema_migrations(name,checksum) VALUES('999_future.sql','x')",
+  );
+  await assert.rejects(runMigrations(db), /Unsupported/);
+  await db.query(
+    "DELETE FROM tgam_schema_migrations WHERE name='999_future.sql'; UPDATE tgam_schema_migrations SET checksum='changed' WHERE name='012_accounts.sql'",
+  );
+  await assert.rejects(runMigrations(db), /modified/);
+  await db.query(
+    "DELETE FROM tgam_schema_migrations WHERE name='012_accounts.sql'; ALTER TABLE users DROP COLUMN administrator",
+  );
+  await assert.rejects(runMigrations(db), /already exists/);
+  await assert.rejects(
+    db.query("SELECT administrator FROM users"),
+    /does not exist/,
+  );
 });

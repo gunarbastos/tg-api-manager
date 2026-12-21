@@ -4,7 +4,12 @@ import type { Item, Result } from "../../../common/api/rest";
 export const desktop = isTauri();
 export const prefix = desktop
   ? ""
-  : import.meta.env.BASE_URL.replace(/\/$/, "");
+  : (
+      (typeof document === "undefined"
+        ? undefined
+        : document.querySelector("base")?.getAttribute("href")) ??
+      import.meta.env.BASE_URL
+    ).replace(/\/$/, "");
 export interface Profile {
   id: string;
   name: string;
@@ -20,6 +25,7 @@ export interface Profiles {
   opened?: boolean;
 }
 export const platform = {
+  version: "",
   server: "",
   name: "",
   user: "",

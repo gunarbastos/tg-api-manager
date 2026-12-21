@@ -32,7 +32,7 @@ are marked `no-store`. The shared TypeScript types live in `common/api/`.
 | ------ | ----------------- | ----------------------------------------------------------------------- | --------------------------------------------------- |
 | GET    | `/setup`          | None                                                                    | 200 with `{ required }`                             |
 | POST   | `/setup`          | `setupKey`, `username`, `displayName`, `password`, `confirmPassword`    | 201 with `{ user }` and a session                   |
-| POST   | `/auth/login`     | `username`, `password`                                                  | 200 with `{ user }` and a new session               |
+| POST   | `/auth/login`     | `username`, `password`                                                  | 200 with `{ user }` or 202 with `{ challenge }`     |
 | GET    | `/auth/me`        | Session                                                                 | 200 with `{ user }`                                 |
 | POST   | `/auth/logout`    | Empty object                                                            | 204, clears the cookie and revokes the session      |
 | GET    | `/workspaces`     | Session                                                                 | 200 with `{ workspaces }` ordered by name and owner |
@@ -113,6 +113,14 @@ bounds template expansion. The transport manages Host, Connection,
 Content-Length, Accept-Encoding, Keep-Alive, Proxy-* headers, Upgrade, Expect,
 TE, Trailer and Transfer-Encoding.
 
+## Administration and authentication
+
+Production serves these paths below the public URL plus `/api`. Setup grants the first administrator. A password login or completed provider login with a second factor returns 202 and a short-lived challenge. Only POST `/auth/factor` with that challenge and a fresh authenticator or backup code then creates a session. POST `/auth/recover` takes a code and new password for activation or reset. The browser fragment keeps the code out of the web request URL.
+
+GET `/auth/providers` exposes enabled labels and branding. POST `/auth/start` takes a provider key and optional authenticated link flag and returns an authorization URL and receipt. GET `/auth/oidc/:key/callback` verifies the provider response and displays a one-time code. POST `/auth/finish` consumes the receipt and code. Linking creates an identity association without switching user.
+
+POST `/account` with an empty object returns account security status. Actions include recovery, begin, enable, regenerate, disable, unlink and owner-only members. POST `/admin` returns the directory to administrators and handles create, reset, enable, disable, promote, demote, clearFactor and provider actions. Secret values are write-only. See `common/api/accounts.ts`.
+
 ## Desktop protocol and shared settings
 
 A profile stores the externally reachable web URL, including an optional
@@ -122,7 +130,7 @@ disable caching. Exclude credentials, prepared requests and response bodies
 from proxy logs.
 
 - `GET /desktop` checks database readiness and returns
-  `{ "service": "tgam-api", "protocol": 1 }`. A different protocol is incompatible.
+  `{ "service": "tgam-api", "protocol": 2, "version": "0.0.1" }`. A different protocol is incompatible.
 - Setup and login accept optional `remember`. False or absent means a
   24-hour absolute limit and a nonpersistent client session. True means
   30 days from creation. A reauthentication login may supply `resumeUser`

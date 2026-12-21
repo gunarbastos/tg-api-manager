@@ -220,6 +220,14 @@ pub fn agent(window: &WebviewWindow, v: &Value) -> Result<Value> {
             .collect::<String>()
     };
     let hash = digest(&bytes);
+    if action != "remove"
+        && option_env!("TGAM_MCP_SHA256")
+            .is_some_and(|expected| std::hint::black_box(expected) != hash)
+    {
+        return Err(
+            "Companion mismatch. Extract both files from the same verified TGAM archive.".into(),
+        );
+    }
     let bin = root
         .join("bridges")
         .join(format!("{VERSION}-{hash}"))

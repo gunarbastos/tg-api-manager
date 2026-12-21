@@ -1,0 +1,62 @@
+x-service: &service
+  restart: unless-stopped
+  pull_policy: never
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+services:
+  postgres:
+    <<: *service
+    image: TGAM_POSTGRES_IMAGE
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?Run ./tgam init}
+      POSTGRES_DB: tgam
+      TGAM_DB_PASSWORD: ${TGAM_DB_PASSWORD:?Run ./tgam init}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./database.sh:/docker-entrypoint-initdb.d/10-tgam.sh:ro,Z
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "PGPASSWORD=$$TGAM_DB_PASSWORD psql -h 127.0.0.1 -U tgam -d tgam -c 'select 1' >/dev/null",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  api:
+    <<: *service
+    image: TGAM_APPLICATION_IMAGE
+    depends_on:
+      postgres: { condition: service_healthy }
+    stop_grace_period: 35s
+    cap_drop: [ALL]
+    read_only: true
+    environment:
+      TGAM_ENV: production
+      TGAM_DB_PASSWORD: ${TGAM_DB_PASSWORD:?Run ./tgam init}
+      TGAM_MODE: ${TGAM_MODE:?Set mode}
+      TGAM_BIND_ADDRESS: ${TGAM_BIND_ADDRESS:?Set bind address}
+      TGAM_PUBLIC_URL: ${TGAM_PUBLIC_URL:?Set public URL}
+      TGAM_REQUEST_MIB: ${TGAM_REQUEST_MIB-2048}
+      TGAM_RESPONSE_MIB: ${TGAM_RESPONSE_MIB-2048}
+      TGAM_TEMP_MIB: ${TGAM_TEMP_MIB-8192}
+      TGAM_ALLOW_PUBLIC: ${TGAM_ALLOW_PUBLIC-true}
+      TGAM_PRIVATE_TARGETS: ${TGAM_PRIVATE_TARGETS-}
+      TGAM_OIDC_PRIVATE_TARGETS: ${TGAM_OIDC_PRIVATE_TARGETS-}
+      NODE_EXTRA_CA_CERTS: /tls/ca.pem
+    volumes:
+      - api-private:/var/lib/tgam
+      - ./tls:/tls:ro,Z
+      - staging:/tmp
+    ports: ["${TGAM_BIND_ADDRESS:?}:${TGAM_PORT:?}:3000"]
+    healthcheck:
+      test: ["CMD", "node", "dist/api/apps/api/src/healthcheck.js"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+volumes:
+  postgres-data:
+  api-private:
+  staging:

@@ -1,3 +1,4 @@
+import { desktopProtocol } from "../../../common/api/accounts";
 import { configure } from "./edit/options";
 import { restore } from "./session";
 import {
@@ -27,11 +28,24 @@ export async function load() {
     platform.server = profile.id;
     platform.name = profile.name;
     platform.warning = config.warning;
-    const protocol = await api<{ service: string; protocol: number }>(
-      "/desktop",
-    );
-    if (protocol.service !== "tgam-api" || protocol.protocol !== 1)
-      throw new RequestError(0, "Incompatible TGAM installation.");
+  }
+  {
+    const protocol = await api<{
+      service: string;
+      protocol: number;
+      version: string;
+    }>("/desktop");
+    if (
+      protocol.service !== "tgam-api" ||
+      protocol.protocol !== desktopProtocol
+    )
+      throw new RequestError(
+        0,
+        protocol.protocol > desktopProtocol
+          ? "Upgrade TGAM Desktop to connect to this server."
+          : "Upgrade the TGAM server to connect this client.",
+      );
+    platform.version = protocol.version;
   }
   const { required } = await api<SetupStatus>("/setup");
   if (required) return { view: "setup" } as const;

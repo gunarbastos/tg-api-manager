@@ -1,92 +1,30 @@
 # TG API Manager
 
-Tio Gunny's API Manager (TGAM) is a private, self-hosted API workspace for the
-parts of Postman and Requestly that this project actually needs.
+TGAM is a self-hosted API development and debugging tool for an individual or a small trusted team. Connect a browser and the desktop client to the same installation. The browser sends API requests from the server. Desktop sends them from your computer, using its network and credentials.
 
-The browser and Tauri desktop clients support local accounts, shared workspaces, collections and a
-REST editor with first-class `QUERY` support. Send a draft through the TGAM API
-using inherited headers, authorization and environment variables. See the
-[browser walkthrough](docs/rest-qa.md) and [outbound configuration](docs/development.md#outbound-http).
-The desktop client connects to a named TGAM installation and sends the
-prepared request directly from the user's machine. See the
-[desktop walkthrough](docs/desktop-qa.md). Both clients support OAuth 2.0
-for target APIs. Try the [local OAuth Playground](docs/oauth-qa.md) without
-registering an external client.
+## Install
 
-Connect Codex, Claude Code or Antigravity through [local Desktop MCP](docs/mcp.md).
-Inspect drafts, run temporary requests and review changes with the [MCP Lab](docs/mcp-qa.md).
-Keep the matching `tgam-mcp` companion next to the desktop executable.
+1. Get the Linux x86-64 server archive and the matching checksums from the operator or release owner. Verify the archive, extract it to a private directory and enter `tgam-server`.
+2. Run `./tgam init`, then `./tgam start`. Use loopback HTTP locally, direct HTTPS or an existing HTTPS reverse proxy. The archive includes both Docker images. See [installation and administration](docs/installation.md).
+3. Run `./tgam setup-key`. Open the configured URL and create the first administrator. Create local accounts, pass activation links privately and add active users to workspaces. Configure a trusted OpenID Connect provider or an authenticator app if desired.
+4. For desktop, extract the matching [Linux or Windows archive](docs/desktop.md). Start `tgam` or `tgam.exe` and enter the installation URL, including its path. Keep the matching `tgam-mcp` alongside it.
 
-Try the [Advanced Editing Lab](docs/editing-qa.md) for visual Markdown, source editing, JSON comments, script assistance, keyboard preferences and byte inspection.
+For updates or a move to another machine see [maintenance and recovery](docs/maintenance.md).
 
-Write JavaScript before and after a Send with inherited scripts, scoped
-variables and named tests. Try the [Scripting Lab](docs/scripting-qa.md).
-The full reference is available in [English](docs/scripting-en-US.md)
-and [Português do Brasil](docs/scripting-pt-BR.md).
+## System requirements
 
-Exchange collections, merge changes and publish selected examples with
-[Interchange and Swagger UI](docs/interchange.md). Try the
-[Interchange Lab](docs/interchange-qa.md) on both clients.
+- Server on Linux x86-64 with Docker Engine and Compose. Estimated starting minimum for one person is two cores, 2 GiB RAM and 20 GiB free. For five people start with two to four cores, 4 GiB and 40 GiB. Budget separately for backups, concurrent uploads, large downloads and database growth.
+- Web needs a current browser. Desktop targets Linux x86-64 with WebKitGTK 4.1 and Secret Service or Windows 10+ x64 with WebView2 and Credential Manager. Start with 4 GiB RAM and allow additional disk space for local history. The generic build targets Debian 12. The separate Nobara 44 build uses the build host's CPU features.
 
-Send ordered multipart fields and files or raw binary data, including on
-QUERY. Shared requests keep file slots. Each user chooses their own files.
-Try the [Payload Lab](docs/payload-qa.md) for a zero-byte attachment,
-binary HTTP errors, replay and cancellation.
+## Use TGAM
 
-## Repository layout
+Create a workspace and collection, open **New**, choose the method and enter a URL. **Send** runs the current draft. **Save** records a named revision. You can send incomplete or deliberately invalid input, compare conflicts and keep private overrides separate from shared definitions.
 
-```text
-apps/api/       Fastify backend
-apps/web/       React web client
-apps/desktop/   Tauri, native HTTP transport and encrypted local storage
-common/api/     Shared contracts, request preparation and guest library
-common/engine/  Isolated scripting host for the server and desktop
-docs/           Project documentation
-tools/          Development and task-isolation tooling
-```
+- Work with REST, HTTP `QUERY` with bodies, inherited headers and authorization, environments, OAuth 2.0, multipart and binary data, original response downloads and local file bindings.
+- Edit Markdown and source, inspect bytes, add scripts and tests, and configure shortcuts. Read the scripting references in [English](docs/scripting-en-US.md) or [Português do Brasil](docs/scripting-pt-BR.md). Both are included offline under `docs/index.html`.
+- [Import, merge and export](docs/interchange.md) collections, including Native JSON 1.2, and review audience-specific Swagger UI publications.
+- Optionally enable [local Desktop MCP](docs/mcp.md) for Codex, Claude Code or Antigravity.
 
-## Local development
+## Build from source
 
-Requirements:
-
-- Node.js 26
-- npm
-- Docker with Docker Compose
-- Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-- OpenSSL CLI for self-signed loopback tests on Linux
-- For host builds and checks, an x86-64 Linux build host with Bash, curl,
-  sha256sum and tar for the [pinned scripting build](docs/development.md#scripting-build)
-
-Create the worktree-local configuration and start the stack:
-
-```bash
-cp .env.example .env
-npm ci
-npm run dev:up
-```
-
-On a fresh installation, retrieve the one-time setup key locally. Open the
-web URL and create the first account. The key is consumed on success.
-
-```bash
-docker compose exec api cat /var/lib/tgam/setup-key
-```
-
-The default endpoints are:
-
-- Web: <http://127.0.0.1:5173>
-- API: <http://127.0.0.1:3000/health>
-- PostgreSQL: `127.0.0.1:5432`
-
-Run every non-mutating project check with:
-
-```bash
-npm run check
-```
-
-See [the development guide](docs/development.md) for isolated task worktrees,
-database reset behavior, and the complete command reference.
-
-## License
-
-TGAM is licensed under the [MIT License](LICENSE).
+On Linux with Node.js 26, npm, Rust, Docker Compose and [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), run `npm ci`, then `npm run build`. For a standalone native client run `npm run desktop:build -- --no-bundle`. See [building the complete distribution](CONTRIBUTING.md#local-releases) for all targets and prerequisites.

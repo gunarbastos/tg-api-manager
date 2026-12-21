@@ -4,7 +4,7 @@
 
 ## Primeiro envio
 
-Abra **Shared Workspace → Scripting Lab → 1 · Create a product → Scripts**. Em **Pre-request**, a coleção já gerou um identificador de rastreamento. Experimente este código na requisição.
+Abra uma requisição POST para um serviço de testes sob seu controle que devolva o corpo JSON e um ID. Escolha o modo JSON e adicione este script em **Scripts → Pre-request**.
 
 ```js
 const req = tgam.request;
@@ -13,7 +13,7 @@ req.body.setJson({ name: "Book", trace: tgam.run.trace });
 console.log(req.method, req.url);
 ```
 
-Em **Post-response**, experimente o exemplo abaixo. Envie com Ctrl/Cmd+Enter. Confira **Body** e **Results**. Envie **2 · Find that product** no mesmo ambiente para reutilizar o ID. Ctrl/Cmd+S compartilha as alterações. Para manter o exemplo original, feche e descarte as edições.
+Adicione este script em Post-response. Envie com Ctrl/Cmd+Enter e confira Results. Adapte os campos ao seu serviço.
 
 ```js
 if (tgam.error) {
