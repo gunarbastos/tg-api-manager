@@ -8,6 +8,7 @@
     "allow-call",
     "allow-cancel",
     "allow-local",
+    "allow-agent",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-destroy",

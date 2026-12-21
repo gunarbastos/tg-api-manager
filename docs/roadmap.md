@@ -41,7 +41,7 @@ have settled designs.
 Numbers are stable identifiers. The work order after Milestone 4 is below.
 Detailed designs and approval to implement later tasks remain separate.
 
-1. **4.1 — Multipart and binary payloads.** Implemented for owner QA.
+1. **4.1 — Multipart and binary payloads.** Complete (#8).
    [Payload Lab](payload-qa.md) covers both clients. Native JSON 1.1 is now
    the default with 1.0 compatibility for older definitions. Ordered multipart text and file
    parts, repeated fields, per-part headers, filenames and content types.
@@ -49,8 +49,10 @@ Detailed designs and approval to implement later tasks remain separate.
    selection, per-machine bindings, missing files, limits, streaming, progress
    and cancellation on web and desktop, including QUERY. Complete execution
    support for definitions preserved by Interchange.
-2. **Codex integration.** Define use cases, authorization and boundaries in a
-   separate design discussion.
+2. **Codex integration.** Implemented for owner QA (#9). [Desktop MCP](mcp.md)
+   connects Codex, Claude Code and Antigravity to the serving window.
+   [MCP Lab](mcp-qa.md) exercises permissions, drafts, native execution
+   and guarded edits. Markdown remains the documentation contract.
 3. **7 — Advanced Editing.** Bidirectional Markdown source and WYSIWYG
    editing, syntax highlighting, diagnostics and related editor improvements.
    Preserve intentional invalid input and explicit saving.

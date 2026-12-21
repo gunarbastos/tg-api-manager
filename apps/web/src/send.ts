@@ -105,6 +105,7 @@ async function run(
   const root = snapshot.entries.find((e) => e.kind === "workspace");
   if (
     !root ||
+    (c.automation && c.automation.version !== snapshot.version) ||
     (!env && environment) ||
     (item.parent && !snapshot.entries.some((e) => e.id === item.parent))
   )
@@ -150,6 +151,10 @@ async function run(
     !skip &&
     (["pre", "post"] as const).some((k) =>
       scriptChain([...parents, item], k).some((s) => s.active),
+    );
+  if (scripted && c.automation && !c.automation.scripts)
+    throw Error(
+      "Script execution disabled. Explicitly skip scripts or request access.",
     );
   const seconds = snapshot.tls.scriptTimeout ?? 5;
   function update() {
@@ -274,10 +279,28 @@ async function run(
       update();
       await files.prepare(request.item.request);
       const execute = (confirmed?: string) =>
-        c.call<Result | Confirmation | Failure | { destination: string }>(
+        c.call<
+          | Result
+          | Confirmation
+          | Failure
+          | { destination: string }
+          | { review: string; tls: boolean; oauth: boolean }
+        >(
           "/execute",
           {
             ...request,
+            ...(c.automation
+              ? {
+                  automation: {
+                    origins: c.automation.origins,
+                    restricted: c.automation.restricted,
+                    insecure: c.automation.insecure,
+                    oauth: c.automation.oauth,
+                  },
+                  expectedVersion: c.automation.version,
+                  withoutPersonal: !c.automation.overrides,
+                }
+              : {}),
             confirmed,
             transfer:
               desktop || files.transfer.origin
@@ -289,7 +312,29 @@ async function run(
         );
       let result = await execute();
       let stamp: string | undefined;
-      for (let round = 0; round < 3; round++) {
+      for (let round = 0; round < 5; round++) {
+        if ("review" in result) {
+          const a = c.automation;
+          if (!a || (result.oauth && !a.oauth))
+            throw Error("OAuth use is disabled.");
+          const target = result.review;
+          const remember = a.restricted && !a.origins.includes(target);
+          const answer = await a.review(
+            "Send " +
+              request.item.request.method +
+              " to " +
+              target +
+              (result.tls ? "" : " without TLS verification") +
+              "?",
+            remember,
+          );
+          if (!answer) throw Error("Destination rejected.");
+          if (remember) a.origins.push(target);
+          if (answer === 2) a.trust(target);
+          if (!result.tls) a.insecure = target;
+          result = await execute(stamp);
+          continue;
+        }
         if ("destination" in result) {
           await files.destination(result.destination, request.timeout);
           result = await execute(stamp);
@@ -300,20 +345,22 @@ async function run(
           throw Error("Destination or token changed. Review and send again.");
 
         const message = result.confirm;
-        const accepted = await new Promise<boolean>((finish) => {
-          if (signal.aborted || c.environment !== environment) {
-            finish(false);
-            return;
-          }
-          signal.addEventListener(
-            "abort",
-            () => {
-              finish(false);
-            },
-            { once: true },
-          );
-          c.patch(t, { confirm: { message, finish } });
-        });
+        const accepted = c.automation
+          ? await c.automation.review(message)
+          : await new Promise<boolean>((finish) => {
+              if (signal.aborted || c.environment !== environment) {
+                finish(false);
+                return;
+              }
+              signal.addEventListener(
+                "abort",
+                () => {
+                  finish(false);
+                },
+                { once: true },
+              );
+              c.patch(t, { confirm: { message, finish } });
+            });
         c.patch(t, { confirm: undefined });
         if (!accepted) {
           controller.abort();
@@ -328,7 +375,7 @@ async function run(
           );
       }
       signal.throwIfAborted();
-      if ("destination" in result || "confirm" in result)
+      if ("review" in result || "destination" in result || "confirm" in result)
         throw Error("Review destination and send again.");
       report.http = (report.http ?? 0) + result.elapsed;
       const error = "transport" in result ? failure(result) : null;
@@ -388,8 +435,16 @@ async function run(
             throw new RequestError(409, "Session ended.");
           const current = sessions.get(environment) ?? [];
           const next = mergeSession(session, out.session, current);
-          if (out.changes.length)
+          if (out.changes.length && c.automation && !c.automation.variables)
+            throw Error("Shared variable writes are disabled.");
+          if (out.changes.length) {
             await c.call("/variables", out.changes, "POST", signal);
+            if (c.automation)
+              report.changedVariables = out.changes.map(({ id, key }) => ({
+                id,
+                key,
+              }));
+          }
           signal.throwIfAborted();
           sessions.set(environment, next);
         });

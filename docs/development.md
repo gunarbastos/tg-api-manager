@@ -201,6 +201,9 @@ a compatible system library is unavailable.
    ```
 
    The executable is under `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/tgam.exe`.
+   Keep the matching `tgam-mcp` or `tgam-mcp.exe` beside it. The build wrapper
+   compiles both from the locked Rust tree. Both Windows executables use the
+   GUI subsystem in release. The sidecar uses inherited pipes for stdio.
    Builds are unsigned. System runtime libraries still apply. No installers,
    signing, publishing or automatic updates are configured.
 
@@ -211,7 +214,7 @@ An installation's URL and display name are local metadata. Keep secrets
 out of both. Test builds and fixtures should use disposable accounts.
 
 For Windows fixture testing, the compiled files `desktop-echo.js`,
-`oauth-fixture.js` and `echo.js` under `dist/api/apps/api/src` run together using Node 26
+`oauth-fixture.js`, `payload-lab.js`, `inventory-lab.js` and `echo.js` under `dist/api/apps/api/src` run together using Node 26
 and no installed packages. Set `TGAM_ENV=development`,
 `TGAM_FIXTURE=multi-user` and `TGAM_ECHO_PORT` to the installation's echo
 port in the guest. Match `TGAM_OAUTH_PASSWORD` to the test installation. Launch `node desktop-echo.js` there. The installation
@@ -236,6 +239,12 @@ For a separate recovery test set `primary.recovery` to `draft`, terminate
 the app after the draft marker and relaunch with `restore` using the same
 profile and credential service. The restored marker checks the edited URL,
 remembered account and layout.
+
+For [MCP Lab](mcp-qa.md) use the multi-user fixture and the host echo service.
+After building the debug harness, run `npm run test:mcp` on Linux with Xvfb,
+D-Bus and GNOME Keyring. Set `TGAM_TEST_CODEX=1` to include the installed
+Codex app server in a temporary profile. No model or account is required.
+Development registrations always use the isolated agent-profiles directory.
 
 ## Scripting build
 

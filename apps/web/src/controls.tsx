@@ -443,6 +443,7 @@ export function Settings({ close }: { close: () => void }) {
 }
 
 interface Summary {
+  mcp?: string;
   id: string;
   name: string;
   time: number;
@@ -504,6 +505,7 @@ export function History({ c }: { c: Client }) {
                 }}
               >
                 <span>
+                  {r.mcp && <small>MCP · </small>}
                   <strong className={r.method}>{r.method}</strong>{" "}
                   {r.name || "Untitled"} · {r.status ?? "Failed"}
                 </span>

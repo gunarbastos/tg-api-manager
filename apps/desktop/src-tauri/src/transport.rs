@@ -386,6 +386,7 @@ fn once(
 }
 
 pub fn oauth(req: Request, cancel: &Cancel) -> Outcome<Response> {
+    crate::bridge::spend()?;
     let url = parse(&req.address)?;
     if req.body.len() > MIB {
         return Err("OAuth request too large.".into());
@@ -447,6 +448,7 @@ pub fn execute(req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response>
     let deadline = start + Duration::from_secs(seconds);
     let mut trace = vec![];
     for hop in 0..=5 {
+        crate::bridge::spend()?;
         let mut res = once(&req, &url, cancel, deadline, 2 * MIB)?;
         if let Some(job) = &req.job {
             let j = job.lock().unwrap();

@@ -800,6 +800,49 @@ void test("desktop preparation, private TLS policy, session rotation and browser
       ),
   );
   assert.ok(!resolved.body.includes(token));
+  const automation = { ...auth, "x-tgam-automation": "mcp" };
+  const isolated = await send(
+    path + "/prepare",
+    {
+      ...draft,
+      environment: env,
+      withoutPersonal: true,
+      expectedVersion: tree.version,
+    },
+    automation,
+  );
+  assert.equal(isolated.statusCode, 200);
+  assert.ok(!isolated.body.includes(secret));
+  assert.equal(
+    (
+      await send(
+        path + "/prepare",
+        { ...draft, expectedVersion: tree.version + 1 },
+        automation,
+      )
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (await send(path + "/validate", item, automation)).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await send(
+        path + "/items",
+        { ...item, description: "Reviewed MCP change" },
+        automation,
+      )
+    ).statusCode,
+    200,
+  );
+  const audit = (await get(path + "/changes", bob)).json<
+    { actor: string; operation: string; version: number }[]
+  >();
+  assert.equal(audit[0]?.actor, "alice");
+  assert.equal(audit[0].operation, "items");
+  assert.equal(audit[0].version, tree.version + 1);
   assert.equal(
     (
       await app.inject({

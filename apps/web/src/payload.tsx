@@ -66,7 +66,7 @@ function FileCell({
       if (rest.length) add?.(rest);
       c.run(() => remember(c, t, id, first));
     }
-    c.patch(t, { failure: "" });
+    c.patch(t, { failure: "", generation: (t.generation ?? 0) + 1 });
   }
   function pick(once: boolean) {
     if (desktop)
@@ -143,7 +143,7 @@ function FileCell({
                 }
                 view("");
                 show("");
-                c.patch(t, {});
+                c.patch(t, { generation: (t.generation ?? 0) + 1 });
               }}
             >
               {override ? "Clear override" : "Forget file"}

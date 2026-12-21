@@ -4,6 +4,7 @@ import { desktop, platform } from "./platform";
 import { slots } from "../../../common/api/payload";
 import type { Definition, Execution, Result } from "../../../common/api/rest";
 export interface Binding {
+  generated?: string;
   name: string;
   size: number;
   modified: string;
@@ -121,6 +122,11 @@ function choice(
   accept: string,
   other?: string,
 ) {
+  if (c.automation)
+    return c.automation.review(
+      message + " · " + accept,
+      !!other && other === "Trust this destination",
+    );
   return new Promise<number>((resolve) => {
     signal.throwIfAborted();
     const cancel = () => {
@@ -191,6 +197,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
   const bindings = new Map([...t.files, ...t.next]),
     overrides = new Map(t.next),
     initial = t.alternative ?? t.item.request;
+  if (t.next.size) t.generation = (t.generation ?? 0) + 1;
   t.next.clear();
   const transfer: NonNullable<Execution["transfer"]> = { id, files: {} };
   const trace: NonNullable<Result["trace"]> = [];
@@ -263,7 +270,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
           throw Error(
             "Choose a file for each enabled file part before sending.",
           );
-        if (desktop) {
+        if (desktop && b.generated === undefined) {
           const changed = await native<Binding | null>(c, "check", b.token);
           if (changed) {
             if (uploaded)
@@ -306,6 +313,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
         transfer.files[slot] = {
           name: b.name,
           size: b.size,
+          ...(b.generated !== undefined ? { generated: b.generated } : {}),
           ...(b.token ? { token: b.token } : {}),
         };
       }
@@ -316,7 +324,11 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
       const files = Object.keys(transfer.files);
       if (!files.length || transfer.origin === origin)
         throw Error("Unexpected file destination.");
-      const changed = files.filter((k) => bindings.get(k)?.origin !== origin);
+      const changed = files.filter(
+        (k) =>
+          bindings.get(k)?.generated === undefined &&
+          bindings.get(k)?.origin !== origin,
+      );
       if (changed.length) {
         const answer = await choice(
           c,

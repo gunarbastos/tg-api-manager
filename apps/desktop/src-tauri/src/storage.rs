@@ -305,7 +305,7 @@ impl Vault<'_> {
     }
     // Listing history must not decrypt hundreds of MiB of response bodies.
     fn summary(r: &str, v: &Value) -> Value {
-        json!({"id":r,"method":v["item"]["request"]["method"],"name":v["item"]["name"],
+        json!({"id":r,"mcp":v["mcp"],"method":v["item"]["request"]["method"],"name":v["item"]["name"],
                "time":v["time"],"status":v["result"]["status"]})
     }
     pub fn append(&self, w: &str, v: &Value, p: &Value) -> Result<()> {

@@ -39,6 +39,25 @@ async function main() {
     environment.TGAM_WEB_INTERNAL_PORT = port;
     config.build = { devUrl: `http://127.0.0.1:${port}` };
   }
+  const flags = process.argv.slice(3);
+  const target = flags.indexOf("--target");
+  await run(
+    "cargo",
+    [
+      ...(flags.includes("cargo-xwin") ? ["xwin"] : []),
+      "build",
+      "--locked",
+      "--manifest-path",
+      path.join(desktopRoot, "src-tauri/Cargo.toml"),
+      "--bin",
+      "tgam-mcp",
+      ...(command === "build" && !flags.includes("--debug")
+        ? ["--release"]
+        : []),
+      ...(target < 0 ? [] : ["--target", flags[target + 1]]),
+    ],
+    { cwd: desktopRoot, env: environment },
+  );
   const arguments_ = [
     command,
     "--config",

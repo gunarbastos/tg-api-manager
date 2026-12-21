@@ -30,6 +30,7 @@ import {
   type Binding,
 } from "./files";
 export interface Tab {
+  generation?: number;
   files: Map<string, Binding>;
   next: Map<string, Binding>;
   progress?: string;
@@ -82,7 +83,7 @@ export function pathName(tree: Entry[], id: string | null) {
     .map((e) => e.name)
     .join(" / ");
 }
-function makeTab(item: Item, modified: boolean): Tab {
+export function makeTab(item: Item, modified: boolean): Tab {
   return {
     files: new Map(),
     next: new Map(),
@@ -125,6 +126,21 @@ export interface SavedContext {
   }[];
 }
 export class Client {
+  automation?: {
+    http: number;
+    version: number;
+    trust: (origin: string) => void;
+    run: string;
+    scripts: boolean;
+    variables: boolean;
+    oauth: boolean;
+    overrides: boolean;
+    restricted: boolean;
+    origins: string[];
+    insecure?: string;
+    review: (message: string, remember?: boolean) => Promise<number>;
+    signal: AbortSignal;
+  };
   readonly key = crypto.randomUUID();
   visible = true;
   collection = "";
@@ -280,7 +296,10 @@ export class Client {
     t.confirm?.finish(false);
   }
   setEnvironment(id: string | null) {
-    for (const t of this.tabs) this.cancelAuthorization(t);
+    for (const t of this.tabs) {
+      this.cancelAuthorization(t);
+      if (this.environment !== id) t.generation = (t.generation ?? 0) + 1;
+    }
     this.environment = id;
     if (desktop) {
       this.notify();
@@ -314,8 +333,9 @@ export class Client {
       this.path + "/rest" + suffix,
       body,
       method,
-      signal,
+      signal ?? this.automation?.signal,
       this.user,
+      this.automation,
     );
   }
   sessions = new Map<string | null, Rows>();
@@ -553,6 +573,12 @@ export class Client {
     this.report("");
   }
   patch(t: Tab, changes: Partial<Tab>) {
+    if (
+      ["item", "alternative", "authChoice", "timeout", "verify"].some((key) =>
+        Object.hasOwn(changes, key),
+      )
+    )
+      t.generation = (t.generation ?? 0) + 1;
     Object.assign(t, changes);
     this.notify();
   }
@@ -772,6 +798,18 @@ export class Client {
       time = Date.now();
     release(this, t.result?.download);
     const running = new AbortController();
+    if (this.automation) {
+      this.automation.signal.throwIfAborted();
+      this.automation.signal.addEventListener(
+        "abort",
+        () => {
+          running.abort();
+        },
+        {
+          once: true,
+        },
+      );
+    }
     this.patch(t, {
       sent: item,
       running,
@@ -817,6 +855,7 @@ export class Client {
             "append",
             {
               item,
+              mcp: this.automation?.run,
               environment,
               time,
               result,

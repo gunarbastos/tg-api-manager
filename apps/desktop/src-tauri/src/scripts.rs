@@ -259,7 +259,10 @@ pub fn transfer(
                 }
             }
         }
-        if body["script"]["hooks"] != true && !oauth.iter().any(|v| v == secret) {
+        if body["script"]["hooks"] != true
+            && !body["automation"].is_object()
+            && !oauth.iter().any(|v| v == secret)
+        {
             continue;
         }
         if res.body.contains(secret) {
@@ -303,6 +306,13 @@ mod tests {
 
     #[test]
     fn native_script_masks_response_before_return_to_webview() {
+        masks_response(json!({"timeout":3,"script":{"hooks":true}}));
+    }
+    #[test]
+    fn automation_masks_personal_values_even_without_hooks() {
+        masks_response(json!({"timeout":3,"automation":{}}));
+    }
+    fn masks_response(body: Value) {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let secret = "private-test-token";
         let request = crate::transport::Request {
@@ -326,7 +336,7 @@ mod tests {
         let raw = Capture::default();
         let result = transfer(
             request,
-            &json!({"timeout":3,"script":{"hooks":true}}),
+            &body,
             &json!({"redact":[secret]}),
             &Cancel::default(),
             &[],

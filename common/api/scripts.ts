@@ -100,6 +100,7 @@ export interface Outcome {
   verify: boolean;
 }
 export interface Report {
+  changedVariables?: { id: string; key: string }[];
   verdict?: RequestVerdict;
   firstAttempt?: { status: string; elapsed: number; reason: string };
   events: EventLine[];

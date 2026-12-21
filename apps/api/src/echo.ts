@@ -1,3 +1,4 @@
+import { inventory } from "./inventory-lab.js";
 import { payloadLab } from "./payload-lab.js";
 import { createServer } from "node:http";
 
@@ -24,6 +25,15 @@ export function echoService(
     });
     req.on("end", () => {
       const path = req.url?.split("?")[0];
+      if (
+        !publicOnly &&
+        path?.startsWith("/inventory/") &&
+        process.env.TGAM_ENV === "development" &&
+        process.env.TGAM_FIXTURE === "multi-user"
+      ) {
+        inventory(req, res, path, Buffer.concat(parts));
+        return;
+      }
       if (
         oauth &&
         (publicOnly ||

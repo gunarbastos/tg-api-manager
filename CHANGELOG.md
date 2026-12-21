@@ -8,6 +8,9 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Local Desktop MCP for Codex, Claude Code and Antigravity with reviewed registration and companion updates, shared access controls, rate limits and activity (#9).
+- MCP tools for live drafts, versioned edits, Markdown, tests, interchange and native execution including QUERY, file bindings and bounded response inspection. Added a development-only MCP Lab.
+
 - Ordered multipart text and file fields, per-part overrides, machine-local file selection and binary file or hex bodies on web and desktop, including QUERY (#8).
 - Streamed transfers, origin review, progress, cancellation, an attempt inspector, bounded response previews and original downloads on HTTP errors. Exercise both clients in Payload Lab.
 - Native JSON 1.1 with 1.0 compatibility, reviewed conversion of preserved bodies, payload-aware publication and script access to part metadata and response bytes.

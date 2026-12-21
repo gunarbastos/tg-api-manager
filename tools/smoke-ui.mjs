@@ -6,6 +6,7 @@ export async function smoke({
   lab,
   password,
   expected,
+  mcp,
   second,
   recovery,
   port,
@@ -21,6 +22,8 @@ export async function smoke({
     throw new Error(
       "Missing " +
         description +
+        (document.querySelector(".mcp-button")?.textContent ?? "") +
+        (document.querySelector(".mcp-panel [role=alert]")?.textContent ?? "") +
         (document.querySelector(".x-preview")?.dataset.stage ?? "") +
         (document.querySelector(".exchange .warning")?.textContent ?? "") +
         " " +
@@ -81,6 +84,92 @@ export async function smoke({
     input('[name="password"]', password);
     el(".auth form").requestSubmit();
     return "navigation";
+  }
+  if (mcp && desktop) {
+    (await wait(() => button("MCP"), "MCP control")).click();
+    await wait(() => button("Enable MCP"), "Access");
+    if (mcp === "test") {
+      button("Agents").click();
+      await wait(
+        () => el(".mcp-panel section") && button("Install"),
+        "sandbox registrations",
+      );
+      if (!el(".mcp-panel").textContent.includes("Development profile"))
+        throw Error("Expected sandbox");
+      for (const action of ["install", "remove", "install"]) {
+        const label = action === "install" ? "Install" : "Remove";
+        for (let i = 0; i < 3; i++) {
+          const buttons = () =>
+            [...document.querySelectorAll(".mcp-panel section button")].filter(
+              (b) => b.textContent === label,
+            );
+          (await wait(() => buttons().find((b) => !b.disabled), label)).click();
+          (
+            await wait(() => button("Confirm " + action), "confirmation")
+          ).click();
+          await wait(() => buttons().length === 2 - i, "saved " + label);
+        }
+      }
+      button("Access").click();
+      await wait(() => button("Enable MCP"), "Access");
+    }
+    if (mcp === "qa") {
+      el(".mcp-panel details").open = true;
+      el(".mcp-panel details input[type=checkbox]").click();
+      const origins = await wait(
+        () => el(".mcp-panel textarea"),
+        "trusted origins",
+      );
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      ).set.call(origins, "http://127.0.0.1:" + port);
+      origins.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (mcp === "original") {
+      const select = document.querySelectorAll(".mcp-grid select")[1];
+      select.value = "Original content";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (mcp === "observer" || mcp === "limits") {
+      const select = (element, value) => {
+        element.value = value;
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const render = () => new Promise((resolve) => setTimeout(resolve, 100));
+      el(".mcp-panel details").open = true;
+      if (mcp === "observer") {
+        el(".mcp-modes button").click();
+        await render();
+        select(el(".mcp-grid select"), "None");
+        await render();
+        input(".mcp-panel input[type=number]", "2");
+        await render();
+        button("Enable MCP").click();
+        await wait(() => button("MCP · Observer"), "Observer");
+        return "pass";
+      }
+      select(document.querySelectorAll(".mcp-grid select")[1], "Metadata only");
+      await render();
+      input(".mcp-panel details .mcp-grid label:nth-child(2) input", "1");
+      await render();
+    }
+    document.querySelector(".mcp-modes button:last-child").click();
+    await wait(
+      () =>
+        document.querySelector(
+          '.mcp-modes button:last-child[aria-pressed="true"]',
+        ),
+      "selected Full access",
+    );
+    button("Enable MCP").click();
+    await wait(() => button("MCP · Full access"), "Active MCP");
+    // Only enabled in the disposable debug fixture. Never approve a real user session.
+    if (mcp === "test")
+      window.setInterval(() => button("Allow once")?.click(), 100);
+    return "pass";
   }
   if (recovery === "restore") {
     (await wait(() => button("Restore selected"), "crash recovery")).click();
@@ -334,7 +423,7 @@ export async function smoke({
       "import dialog",
     );
     Object.getOwnPropertyDescriptor(
-      window.HTMLTextAreaElement.prototype,
+      window.window.HTMLTextAreaElement.prototype,
       "value",
     ).set.call(area, lab ?? JSON.stringify(sample));
     area.dispatchEvent(new Event("input", { bubbles: true }));

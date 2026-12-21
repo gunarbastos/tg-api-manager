@@ -91,6 +91,35 @@ export async function examples(db: PoolClient, w: string, user: string) {
     await save(db, w, user, test);
   }
   const base = "http://127.0.0.1:" + (process.env.TGAM_ECHO_PORT ?? "9081");
+  const inventoryLab = newItem("collection", null, "MCP Lab");
+  inventoryLab.settings.variables = [field("inventory", base + "/inventory")];
+  inventoryLab.settings.headers = [field("Content-Type", "application/json")];
+  const inventory = await save(db, w, user, inventoryLab);
+  for (const [method, path, name, body] of [
+    ["GET", "products", "Browse inventory", ""],
+    ["QUERY", "products", "Search inventory", '{"available":true}'],
+    ["POST", "products", "Create inventory product", '{"name":"Paper"}'],
+    ["GET", "untrusted", "Untrusted note", ""],
+  ] as const) {
+    const item = newItem("request", inventory.id, name);
+    Object.assign(item.request, {
+      method,
+      base: "{{inventory}}/" + path,
+      mode: body ? "JSON" : "None",
+      body,
+    });
+    if (method === "QUERY") {
+      item.settings.book = {
+        docs: "## Search inventory\n\nSend an `available` boolean to filter stock.",
+      };
+      item.settings.scripts = {
+        post: exampleScript(
+          'tgam.test("Matches current API", () => tgam.expect(tgam.response.json().results).toBeDefined());',
+        ),
+      };
+    }
+    await save(db, w, user, item);
+  }
   const playground = newItem("collection", null, "OAuth Playground");
   playground.settings.variables = [field("provider", base)];
   playground.settings.headers = [

@@ -1,3 +1,5 @@
+mod agents;
+mod bridge;
 mod oauth;
 mod payload;
 mod scripts;
@@ -15,6 +17,8 @@ type Result<T> = std::result::Result<T, String>;
 const EXPIRED: &str = "Installation or user changed. Sign in again.";
 #[derive(Default)]
 struct Session {
+    bridge: Option<bridge::Bridge>,
+    budget: bridge::Budget,
     server: String,
     token: String,
     user: String,
@@ -303,12 +307,12 @@ fn route(method: &str, path: &str) -> bool {
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
-            ("GET", [] | ["exchange" | "imports"])
+            ("GET", [] | ["exchange" | "imports" | "changes"])
             | (
                 "POST",
                 [
-                    "items" | "personal" | "scripts" | "variables" | "execute" | "oauth"
-                    | "oauth-config" | "exchange" | "transfer",
+                    "validate" | "items" | "personal" | "scripts" | "variables" | "execute"
+                    | "oauth" | "oauth-config" | "exchange" | "transfer",
                 ],
             ) => true,
             ("DELETE", ["oauth-config"]) => true,
@@ -368,6 +372,9 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         ("X-TGAM-Desktop".into(), "1".into()),
         ("Content-Type".into(), "application/json".into()),
     ];
+    if data["automation"] == true {
+        headers.push(("X-TGAM-Automation".into(), "mcp".into()));
+    }
     if !token.is_empty() {
         headers.push(("Authorization".into(), format!("Bearer {token}")));
     }
@@ -407,6 +414,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .as_ref()
             .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
     {
+        s.bridge = None;
         s.oauth.clear();
         s.files = Default::default();
         s.scripts.clear();
@@ -482,6 +490,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         if s.user != account {
             s.workspaces.clear();
+            s.bridge = None;
             s.oauth.clear();
             s.files = Default::default();
             s.scripts.clear();
@@ -559,6 +568,43 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         if body["verify"] != request.verify {
             return Err("Unexpected prepared TLS policy.".into());
         }
+        if let Some(policy) = body.get("automation") {
+            let origin = tauri::Url::parse(&request.address)
+                .map_err(|_| "Invalid destination.")?
+                .origin()
+                .ascii_serialization();
+            if policy["preview"] == true {
+                let public = |value: &str| {
+                    if data_out["redact"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .any(|s| !s.is_empty() && value.contains(s))
+                    {
+                        "[TGAM masked]".to_owned()
+                    } else {
+                        value.to_owned()
+                    }
+                };
+                return Ok(json!({"status":200,"data":{
+                    "origin":public(&origin),"method":request.method,"verify":request.verify,
+                    "headers":request.headers.iter().map(|h|public(&h.0)).collect::<Vec<_>>(),
+                    "oauth":data_out.get("oauth").is_some()
+                }}));
+            }
+            if (policy["restricted"] == true
+                && !policy["origins"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x == &origin)))
+                || (!request.verify && policy["insecure"] != origin)
+                || (data_out.get("oauth").is_some() && policy["oauth"] != true)
+            {
+                return Ok(
+                    json!({"status":200,"data":{"review":origin,"tls":request.verify,"oauth":data_out.get("oauth").is_some()}}),
+                );
+            }
+        }
         if body["transfer"].is_object() {
             if data_out["payload"]["segments"]
                 .as_array()
@@ -612,7 +658,23 @@ async fn call(window: WebviewWindow, state: tauri::State<'_, State>, data: Value
             }
             tasks.insert(key.to_string(), cancel.clone());
         }
-        let result = command(&state, label, &data, cancel);
+        let result = if data["automation"] == true {
+            let budget = state
+                .lock()
+                .unwrap()
+                .windows
+                .get(label)
+                .ok_or(EXPIRED)?
+                .budget
+                .clone();
+            bridge::with_budget(
+                budget,
+                data["httpLimit"].as_u64().unwrap_or(0) as usize,
+                || command(&state, label, &data, cancel),
+            )
+        } else {
+            command(&state, label, &data, cancel)
+        };
         if let Some(s) = state.lock().unwrap().windows.get_mut(label) {
             s.tasks.remove(key);
         }
@@ -629,11 +691,30 @@ async fn local(
 ) -> Result<Value> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let d = state.lock().unwrap();
-        let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
+        let mut d = state.lock().unwrap();
+        let s = d.windows.get_mut(window.label()).ok_or(EXPIRED)?;
+        if text(&data, "action") == "bridge-stop" {
+            if s.bridge
+                .as_ref()
+                .is_some_and(|b| b.epoch == data["value"]["epoch"])
+            {
+                s.bridge = None;
+            }
+            return Ok(Value::Null);
+        }
         if s.user.is_empty() || s.user != text(&data, "user") || s.server != text(&data, "server") {
             return Err(EXPIRED.into());
         }
+        match text(&data, "action") {
+            "bridge-on" => {
+                s.bridge = None;
+                s.bridge = Some(bridge::Bridge::start(window, &data["value"])?);
+                return Ok(Value::Null);
+            }
+            "bridge-reply" => return s.bridge.as_ref().ok_or(EXPIRED)?.reply(&data["value"]),
+            _ => {}
+        }
+        let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
         if text(&data, "action") == "payload" {
             drop(d);
             return payload::action(&state, window.label(), &data);
@@ -668,6 +749,8 @@ async fn local(
             return Err("Workspace unavailable.".into());
         }
         match action {
+            "mcp-load" => return vault.get("", "state", "mcp"),
+            "mcp-store" => vault.put("", "state", "mcp", value)?,
             "layout" => return vault.get("", "state", "layout"),
             "resize" => vault.put("", "state", "layout", value)?,
             "restore" => {
@@ -702,6 +785,12 @@ async fn local(
     .await
     .map_err(|_| "Local operation failed.")?
 }
+#[tauri::command]
+async fn agent(window: WebviewWindow, data: Value) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || agents::agent(&window, &data))
+        .await
+        .map_err(|_| "Registration failed.")?
+}
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -714,7 +803,9 @@ pub fn run() {
             window(app.handle(), "main".into())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![profiles, call, cancel, local])
+        .invoke_handler(tauri::generate_handler![
+            profiles, call, cancel, local, agent
+        ])
         .run(tauri::generate_context!())
         .expect("error while running TGAM");
 }

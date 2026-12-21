@@ -1,5 +1,6 @@
 import { challenge, mask } from "../oauth.js";
 import "./rest.test.js";
+import "./mcp.test.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hashPassword, verifyPassword } from "../password.js";

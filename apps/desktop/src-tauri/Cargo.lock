@@ -3458,6 +3458,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tgam-script",
+ "toml_edit",
  "windows-native-keyring-store",
 ]
 
@@ -3608,6 +3609,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

@@ -13,6 +13,10 @@ prepared request directly from the user's machine. See the
 for target APIs. Try the [local OAuth Playground](docs/oauth-qa.md) without
 registering an external client.
 
+Connect Codex, Claude Code or Antigravity through [local Desktop MCP](docs/mcp.md).
+Inspect drafts, run temporary requests and review changes with the [MCP Lab](docs/mcp-qa.md).
+Keep the matching `tgam-mcp` companion next to the desktop executable.
+
 Write JavaScript before and after a Send with inherited scripts, scoped
 variables and named tests. Try the [Scripting Lab](docs/scripting-qa.md).
 The full reference is available in [English](docs/scripting-en-US.md)

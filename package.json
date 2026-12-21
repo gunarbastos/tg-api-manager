@@ -23,6 +23,7 @@
     "test:browser": "npm run build:api && node tools/browser-smoke.mjs",
     "desktop:smoke:build": "npm run scripts:bundle && node tools/tauri.mjs build --debug --no-bundle --features smoke",
     "desktop:smoke": "bash tools/desktop-oauth-smoke.sh",
+    "test:mcp": "for mode in test observer limits original; do TGAM_MCP_TEST=$mode bash tools/desktop-oauth-smoke.sh || exit 1; done",
     "desktop:test": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "desktop:check": "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
     "format": "prettier --write . && cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml",

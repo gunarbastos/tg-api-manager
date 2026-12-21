@@ -383,3 +383,30 @@ checks. 301, 302, 307 and 308 preserve method and body. A 303 stops unless
 the request is a bodyless GET or HEAD. Other origins and exhausted chains
 return the redirect for inspection. Only post-response code can schedule
 one retry. A missing, changed or unavailable replay source stops execution.
+
+## Desktop MCP
+
+An agent launches the standalone Rust companion over stdio. Its only path
+argument locates a private rendezvous file containing the tool catalog,
+an ephemeral loopback port and independent random client and server
+proofs. The listener uses a small framed protocol on IPv4 loopback. There
+is no public MCP route. The serving Desktop window owns the session,
+limits, approval dialogs, runs and proposals. Each window activation gets
+a new epoch. Disabling the bridge drops the listener, aborts outstanding
+operations and invalidates handles. A crash may leave a stale descriptor.
+A new activation replaces it under an exclusive lock.
+
+The webview dispatches typed operations from `common/api/mcp.ts`. Saved
+changes reuse the API transaction, access checks and import undo snapshots.
+Open drafts are window-local. A separate execution client reuses the same
+script phases, personal preparation, native transport, OAuth and history as
+Desktop Send. The browser continues to use backend execution. The database
+holds shared definitions and reported change attribution. Per-account
+policy and activity use the existing encrypted local store.
+
+The sidecar implements newline-delimited JSON-RPC initialization, ping,
+tool discovery and calls, catalog notifications and cancellation. It
+negotiates 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. It supports
+up to twelve concurrent calls per process, sixteen private connections per
+window and an 8 MiB message ceiling. Resources, prompts, remote transports
+and a standalone backend agent service are outside this integration.

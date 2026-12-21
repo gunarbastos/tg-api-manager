@@ -11,7 +11,7 @@ if (env.TGAM_ENV !== "development" || env.TGAM_FIXTURE !== "multi-user" ||
     !env.TGAM_OAUTH_PASSWORD || !process.env.ALICE || !Number(env.TGAM_ECHO_PORT)) throw Error("Requires development OAuth fixtures");
 const url = new URL(env.TGAM_WEB_ORIGIN || "http://127.0.0.1:" + env.WEB_PORT);
 if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.port !== env.WEB_PORT) throw Error("Requires loopback");
-console.log(JSON.stringify({primary:{url:url.href.replace(/\/$/,""),password:process.env.ALICE,port:env.TGAM_ECHO_PORT,expected:"desktop",oauth:env.TGAM_OAUTH_PASSWORD}}));
+console.log(JSON.stringify({primary:{url:url.href.replace(/\/$/,""),password:process.env.ALICE,port:env.TGAM_ECHO_PORT,expected:"desktop",mcp:process.env.TGAM_MCP_TEST,oauth:env.TGAM_OAUTH_PASSWORD}}));
 JS
 )
 base=$(mktemp -d)
@@ -46,4 +46,16 @@ for i in {1..300}; do
   sleep .25
 done
 grep TGAM-smoke "$HOME/output"
-grep -q TGAM-smoke-pass "$HOME/output" && grep -qx 200 "$HOME/callback" || exit 1'
+grep -q TGAM-smoke-pass "$HOME/output" || { tail -30 "$HOME/output";exit 1; }
+if [ -n "${TGAM_MCP_TEST:-}" ];then
+  descriptor=$(find "$XDG_DATA_HOME" -name mcp-session.json -print -quit)
+  test -f "$descriptor"
+  if [ "$TGAM_MCP_TEST" != "qa" ];then
+    node tools/mcp-smoke.mjs "$descriptor"
+  else
+    echo "TGAM QA descriptor $descriptor"
+    wait "$app"
+  fi
+else
+ grep -qx 200 "$HOME/callback"
+fi'

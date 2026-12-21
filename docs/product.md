@@ -168,3 +168,14 @@ shows the first 12 KiB. Download saves the complete original response, even
 for an HTTP error. A masked display can hide data that remains in a download.
 Treat downloaded files as untrusted. An incomplete response has no download.
 Save any needed bytes before sending again, closing the tab or signing out.
+
+## Local agent integration
+
+[Desktop MCP](mcp.md) supports assisted API development against the
+signed-in user's workspaces. Agents can inspect saved definitions and
+unsaved drafts, try temporary variants, diagnose failing scripts and
+preview coherent edits to collections, tests and Markdown. All local hosts
+share one configurable policy. Desktop remains responsible for approval,
+target networking, sensitive values and local attachments. The user can
+disable access at any time. The integration consumes canonical Markdown
+independently of the editor used to author it.

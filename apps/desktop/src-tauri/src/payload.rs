@@ -153,6 +153,20 @@ pub fn action(state: &crate::State, label: &str, data: &Value) -> Result<Value> 
             s.files.selected.remove(token);
             Ok(Value::Null)
         }
+        "range" => {
+            let job = s.files.results.get(&key).cloned().ok_or(IO)?;
+            drop(lock);
+            let mut job = job.lock().unwrap();
+            let file = job.output.as_mut().ok_or(IO)?;
+            let offset = v["offset"].as_u64().ok_or(IO)?;
+            file.seek(std::io::SeekFrom::Start(offset))
+                .map_err(|_| IO)?;
+            let mut bytes = vec![];
+            file.take(v["length"].as_u64().ok_or(IO)?.min(32768))
+                .read_to_end(&mut bytes)
+                .map_err(|_| IO)?;
+            Ok(json!(STANDARD.encode(bytes)))
+        }
         "release" => {
             s.files.results.remove(&key);
             Ok(Value::Null)
@@ -294,25 +308,41 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
         for part in parts {
             let mut data = vec![];
             if let Some(slot) = part["file"].as_str().or(part["filename"].as_str()) {
-                let record = selected(s, w, text(&t["files"][slot], "token"))?;
-                if part["file"].is_string() {
-                    let (file, current) = open(record)?;
-                    if !matches_file(&current, record) {
-                        return Err(CHANGED.into());
+                let binding = &t["files"][slot];
+                if let Some(encoded) = binding["generated"].as_str() {
+                    if part["file"].is_string() {
+                        data = STANDARD.decode(encoded).map_err(|_| IO)?;
+                        if data.len() > 4 * 1024 * 1024 {
+                            return Err("Generated file exceeds 4 MiB.".into());
+                        }
+                    } else {
+                        let name = text(binding, "name");
+                        if name.contains(['\r', '\n', '\0', '/', '\\']) {
+                            return Err(IO.into());
+                        }
+                        data = name.replace('"', "\\\"").into_bytes();
                     }
-                    let n = current["size"].as_u64().ok_or(IO)?;
-                    job.size = job.size.checked_add(n).ok_or(IO)?;
-                    job.chunks.push_back(Chunk::File(file, current));
-                    if job.preview.len() < 8192 {
-                        job.preview += &format!("<{n} bytes>")
+                } else {
+                    let record = selected(s, w, text(binding, "token"))?;
+                    if part["file"].is_string() {
+                        let (file, current) = open(record)?;
+                        if !matches_file(&current, record) {
+                            return Err(CHANGED.into());
+                        }
+                        let n = current["size"].as_u64().ok_or(IO)?;
+                        job.size = job.size.checked_add(n).ok_or(IO)?;
+                        job.chunks.push_back(Chunk::File(file, current));
+                        if job.preview.len() < 8192 {
+                            job.preview += &format!("<{n} bytes>")
+                        }
+                        continue;
                     }
-                    continue;
+                    let name = text(record, "name");
+                    if name.contains(['\r', '\n', '\0']) {
+                        return Err("Invalid file name.".into());
+                    }
+                    data = name.replace('\\', "\\\\").replace('"', "\\\"").into_bytes()
                 }
-                let name = text(record, "name");
-                if name.contains(['\r', '\n', '\0']) {
-                    return Err("Invalid file name.".into());
-                }
-                data = name.replace('\\', "\\\\").replace('"', "\\\"").into_bytes()
             } else if let Some(hex) = part["hex"].as_str() {
                 if hex.len() % 2 != 0 {
                     return Err("Incomplete hex byte.".into());

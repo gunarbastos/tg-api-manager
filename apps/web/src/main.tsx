@@ -1,3 +1,4 @@
+import { Mcp } from "./mcp/panel";
 import { prefix } from "./platform";
 import { desktop, platform } from "./platform";
 import { Session } from "./session";
@@ -168,6 +169,9 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               Create workspace
             </button>
           </div>
+          {desktop && !session.locked && (
+            <Mcp session={session} workspaces={workspaces} />
+          )}
           {session.warning && (
             <small className="warning">{session.warning}</small>
           )}
@@ -426,6 +430,7 @@ function Login({ setup }: { setup: boolean }) {
   return (
     <>
       <Authentication setup={setup} />
+      {desktop && <Mcp />}
       {desktop && (
         <>
           <button
@@ -458,7 +463,10 @@ load()
       page.view === "signedIn" ? (
         <Workspaces page={page} />
       ) : page.view === "servers" ? (
-        <Servers />
+        <>
+          <Servers />
+          <Mcp />
+        </>
       ) : (
         <Login setup={page.view === "setup"} />
       ),

@@ -80,9 +80,42 @@ export function restRoutes(
           "UPDATE workspaces SET rest_version=rest_version+1 WHERE id=$1",
           [w],
         );
+      if (
+        change === "write" &&
+        desktop(req) &&
+        req.headers["x-tgam-automation"] === "mcp"
+      ) {
+        const operation = req.url.split("/rest/")[1]?.split("/")[0] ?? "change";
+        await db.query(
+          "INSERT INTO mcp_changes(workspace_id,version,actor,operation) VALUES($1,$2,$3,$4)",
+          [w, rights.version + 1, user, operation],
+        );
+      }
       return result;
     });
   }
+  app.post<{ Params: Params; Body: Item }>(
+    path + "/validate",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (req) =>
+      scoped(req, "read", () => {
+        validate(req.body, true);
+        return Promise.resolve({ valid: true });
+      }),
+  );
+  app.get<{ Params: Params }>(path + "/changes", async (req) =>
+    scoped(
+      req,
+      "read",
+      async ({ db, w }) =>
+        (
+          await db.query<import("../../../common/api/mcp.js").WorkspaceAudit>(
+            "SELECT c.version,u.username AS actor,c.operation,c.created FROM mcp_changes c JOIN users u ON c.actor=u.id WHERE c.workspace_id=$1 ORDER BY c.version DESC LIMIT 100",
+            [w],
+          )
+        ).rows,
+    ),
+  );
   app.get<{ Params: Params }>(path + "/exchange", async (req) =>
     scoped(req, "read", snapshot),
   );
@@ -492,6 +525,14 @@ export function restRoutes(
                   409,
                 );
             }
+            const expected = (
+              req.body as Execution & { expectedVersion?: number }
+            ).expectedVersion;
+            if (native && expected !== undefined && expected !== rights.version)
+              throw new Problem(
+                "Workspace changed. Review and send again.",
+                409,
+              );
             if (verify !== undefined && typeof verify !== "boolean")
               throw new Problem("Invalid TLS setting.");
             validate(item, true);
@@ -517,7 +558,13 @@ export function restRoutes(
                 ))
             )
               unavailable();
-            const personal = await readValues(db, master, w, user, environment);
+            const personal =
+              native &&
+              req.headers["x-tgam-automation"] === "mcp" &&
+              (req.body as Execution & { withoutPersonal?: boolean })
+                .withoutPersonal
+                ? []
+                : await readValues(db, master, w, user, environment);
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
               return {
@@ -583,7 +630,8 @@ export function restRoutes(
         if (native) {
           if (prepared.oauth && req.headers["x-tgam-oauth"] !== "1")
             throw new Problem("Upgrade the desktop client for OAuth.");
-          return req.body?.script ||
+          return req.headers["x-tgam-automation"] === "mcp" ||
+            req.body?.script ||
             req.body?.transfer ||
             (req.body && "nativeFiles" in req.body)
             ? { ...prepared, redact: [...sensitive] }

@@ -69,7 +69,7 @@ export async function local<T = void>(
   workspace = "",
   record = "",
 ) {
-  if (!desktop || !platform.access)
+  if (!desktop || (!platform.access && !action.startsWith("bridge-")))
     throw new RequestError(0, "Secure local storage unavailable.");
   return invoke<T>("local", {
     data: {
@@ -88,6 +88,7 @@ export async function call<T>(
   verb = "POST",
   signal?: AbortSignal,
   user = path === "/auth/login" ? "" : platform.user,
+  automation?: { http: number },
 ): Promise<T> {
   const method = body ? verb : "GET";
   try {
@@ -105,7 +106,16 @@ export async function call<T>(
           error: string;
           warning?: string;
         }>("call", {
-          data: { path, body, method, id, server: platform.server, user },
+          data: {
+            path,
+            body,
+            method,
+            id,
+            server: platform.server,
+            user,
+            automation: !!automation,
+            httpLimit: automation?.http,
+          },
         });
         if (response.warning) {
           platform.warning = response.warning;

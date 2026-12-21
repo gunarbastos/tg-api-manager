@@ -282,3 +282,22 @@ still have a complete download. A size-limited incomplete response cannot.
 Storage exhaustion can return 507. Expired or inaccessible jobs cannot be
 resumed. The embedded Swagger preview accepts an optional `binary` base64
 body on `/transfer` with a 1 MiB decoded cap and no redirects.
+
+## Desktop automation
+
+[Local MCP](mcp.md) uses the authenticated Desktop routes. A desktop
+request can carry `X-TGAM-Automation: mcp` to attribute shared mutations.
+The marker is client-reported and confers no rights. The backend supplies
+the actor from the session. Migration 010 records the workspace version,
+actor, operation and time, without request contents.
+
+- `GET /workspaces/:workspace/rest/changes` lists the latest 100 reported
+  shared mutations, newest first. Membership is required.
+- `POST /workspaces/:workspace/rest/validate` checks an item using draft
+  validation without storing, preparing or sending it.
+- Desktop preparation accepts `expectedVersion` to reject changed context
+  with 409 and `withoutPersonal` to omit personal overrides during automation.
+  Private preparation output remains inside Desktop.
+- Batch preview is local. Applying uses the existing exchange transaction
+  and version guard. Draft generations, proposal IDs, file handles and MCP
+  permissions stay local. No new remote file path or credential API exists.
