@@ -1,3 +1,4 @@
+import { external } from "./payload";
 import { strToU8, zipSync } from "fflate";
 import { stringify } from "yaml";
 import { invoke } from "@tauri-apps/api/core";
@@ -22,6 +23,7 @@ export const formats = [
   "OpenAPI 3.2.0",
   "OpenAPI 3.1.0",
   "Swagger UI ZIP",
+  "TGAM Native JSON 1.0",
 ] as const;
 export type Format = (typeof formats)[number];
 export interface ExportOptions {
@@ -133,6 +135,7 @@ function mapped(fields: Field[], rq: boolean) {
   }));
 }
 function req(d: Definition, headers: Field[], rq: boolean, media = "") {
+  const special = external(d, rq);
   const raw = urlText(d),
     query = mapped(d.params, rq),
     header = mapped(
@@ -148,8 +151,11 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
       url: raw,
       queryParams: query,
       headers: header,
-      body: d.mode === "None" ? null : d.mode === "Form" ? form : d.body,
+      body:
+        special ??
+        (d.mode === "None" ? null : d.mode === "Form" ? form : d.body),
       contentType:
+        (d.mode === "Multipart" ? "multipart/form-data" : "") ||
         headers.find((h) => h.enabled && h.key.toLowerCase() === "content-type")
           ?.value ||
         media ||
@@ -176,11 +182,12 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
     },
     header,
     body:
-      d.mode === "None"
+      special ??
+      (d.mode === "None"
         ? undefined
         : d.mode === "Form"
           ? { mode: "urlencoded", urlencoded: form }
-          : { mode: "raw", raw: d.body, options: { raw: { language } } },
+          : { mode: "raw", raw: d.body, options: { raw: { language } } }),
   };
 }
 function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
@@ -363,6 +370,11 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
         );
       } else issues.push(u.name + " · " + phase + " script omitted.");
     }
+    if (d.mode === "Multipart" || d.mode === "Binary")
+      issues.push(
+        u.name +
+          " · reselect local files. Check the receiver’s media and file support. Original source is preserved only in Native.",
+      );
     const payload = req(d, s.headers, rq, book?.media);
     if (rq) {
       if (book?.examples?.length) issues.push(u.name + " · examples omitted.");
@@ -445,7 +457,7 @@ export function generate(
       opts.format.includes("3.1") ? "3.1.0" : "3.2.0",
       issues,
     ).doc;
-  else if (opts.format === formats[0]) {
+  else if (opts.format.startsWith("TGAM Native")) {
     const packet = pack(
       {
         ...s,
@@ -455,6 +467,24 @@ export function generate(
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
+    if (opts.format.endsWith("1.0")) {
+      if (
+        packet.items.some(
+          (i) =>
+            i.request.payload ||
+            i.settings.book?.originalBody ||
+            i.settings.book?.examples?.some(
+              (e) =>
+                e.input?.request.payload ||
+                e.publicInput?.request.payload ||
+                e.output?.bytes !== undefined ||
+                e.publicOutput?.bytes !== undefined,
+            ),
+        )
+      )
+        throw Error("New payloads require TGAM Native 1.1.");
+      packet.version = "1.0";
+    }
     data = packet;
   } else data = foreign(items, opts, issues);
   const yaml = spec && opts.yaml && opts.format !== "Swagger UI ZIP";
@@ -467,7 +497,7 @@ export function generate(
         ? "zip"
         : yaml
           ? "yaml"
-          : opts.format === formats[0]
+          : opts.format.startsWith("TGAM Native")
             ? "tgam.json"
             : "json",
   };

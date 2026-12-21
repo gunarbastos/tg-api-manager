@@ -9,7 +9,9 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
   const [ready, rendered] = useState(false);
   const [stage, setStage] = useState("loading");
   const frame = useRef<HTMLIFrameElement>(null);
-  const [pending, ask] = useState<(Prepared & { key: string }) | null>(null);
+  const [pending, ask] = useState<
+    (Prepared & { key: string; binary?: string }) | null
+  >(null);
   const [busy, run] = useState(false);
   useEffect(() => {
     const receive = (e: MessageEvent<unknown>) => {
@@ -32,10 +34,15 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
         !str(v.key) ||
         !methods.some((m) => m === v.method) ||
         !Array.isArray(v.headers) ||
-        typeof v.body !== "string"
+        typeof v.body !== "string" ||
+        (v.binary !== undefined &&
+          (typeof v.binary !== "string" ||
+            v.binary.length > 1398104 ||
+            v.binary.length % 4 !== 0 ||
+            !/^[a-z0-9+/]*={0,2}$/i.test(v.binary)))
       )
         return;
-      ask(v as unknown as Prepared & { key: string });
+      ask(v as unknown as Prepared & { key: string; binary?: string });
     };
     window.addEventListener("message", receive);
     return () => {
@@ -69,6 +76,11 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
             {desktop ? "Desktop" : "Server"} · {pending.method}
           </strong>
           <code>{pending.address}</code>
+          {pending.binary !== undefined && (
+            <strong>
+              {atob(pending.binary).length} B · selected in preview
+            </strong>
+          )}
           <button disabled={busy} onClick={() => void submit(false)}>
             Cancel
           </button>

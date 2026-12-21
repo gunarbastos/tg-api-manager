@@ -25,7 +25,7 @@ The web development server proxies `/api/health` to this endpoint.
 
 The web client uses the same origin for all calls. Vite removes the `/api`
 prefix before forwarding requests. POST, PATCH and DELETE requests must carry the configured
-web Origin and use JSON. The browser manages the session cookie. Responses
+web Origin. Use JSON except for binary uploads. The browser manages the session cookie. Responses
 are marked `no-store`. The shared TypeScript types live in `common/api/`.
 
 | Method | Path              | Input                                                                   | Success                                             |
@@ -96,7 +96,7 @@ and no active environment for execution. Use revision zero to create a
 personal override. Refresh without `since` after editing private data.
 
 Execute accepts unsaved or incomplete drafts, subject to preparation checks.
-The timeout is an integer from 1 to 300 seconds. Disconnecting cancels the
+The timeout is an integer from 1 to 3600 seconds. Disconnecting cancels the
 outbound operation. Results include elapsed milliseconds, body bytes, ordered
 header pairs and UTF-8 text. Target HTTP errors appear in the result's
 `status`. A TGAM error uses the outer HTTP status and `{ error }`.
@@ -104,11 +104,11 @@ header pairs and UTF-8 text. Target HTTP errors appear in the result's
 - 400 covers invalid definitions, unresolved variables, invalid URLs and managed headers.
 - 401 indicates missing or changed authentication. 403 covers origin, deletion and outbound restrictions.
 - 404 covers unknown or inaccessible resources. 409 covers duplicate names and stale revisions or versions.
-- 413 indicates a payload over the route limit. Item saves, execution and personal writes accept up to 2 MiB each.
-- 502 indicates transport failure, excessive redirects or a response over 2 MiB. 504 indicates timeout.
+- 413 indicates a payload over the route limit. Item saves accept 32 MiB. Execution and personal JSON writes accept 2 MiB each.
+- 502 indicates transport failure or a legacy response over 2 MiB. 504 indicates timeout.
 
 Field arrays allow 500 rows each. Prepared requests allow a 32,768-character
-URL, approximately 64 KiB of headers and 1 MiB of body. Preparation also
+URL, approximately 64 KiB of headers and 1 MiB of ordinary text body. Preparation also
 bounds template expansion. The transport manages Host, Connection,
 Content-Length, Accept-Encoding, Keep-Alive, Proxy-* headers, Upgrade, Expect,
 TE, Trailer and Transfer-Encoding.
@@ -256,3 +256,29 @@ Shared settings can carry a book containing internal Markdown, schemas,
 examples, publication controls and source retained during conversion. The
 tree exposes example summaries. Normal item saves retain revision checks.
 The shared execution contract and guest scripting API remain unchanged.
+
+## Payload protocol
+
+Under the workspace REST prefix, use the shared definitions in
+`common/api/payload.ts`. Multipart and Binary require a payload. Slot IDs
+are unique within a multipart definition. The Binary file slot is
+`binary`. Each Send uses a fresh UUID and a transient `transfer` with
+`id`, `files` keyed by slot and an optional approved `origin`. Web file
+metadata carries basename and size. Desktop retains its opaque tokens
+locally and receives a segment plan from `/prepare`.
+
+| Method | Path                      | Purpose                                                             |
+| ------ | ------------------------- | ------------------------------------------------------------------- |
+| POST   | `/payload/:id?slot=…`     | Stream application/octet-stream, including zero bytes. Expect 204.  |
+| GET    | `/payload/:id`            | Current phase, bytes and total when known.                          |
+| GET    | `/payload/:id?download=1` | Original complete response as an attachment.                        |
+| DELETE | `/payload/:id`            | Release uploads with `{"uploads":true}` or the whole job with `{}`. |
+
+When execution returns `{destination}`, review the origin, stage required
+web files and repeat preparation with approval. Enforce OAuth confirmation
+separately. A transfer result can include `raw` (base64 preview), `trace`,
+`truncated`, `incomplete` and a `download` handle. A truncated preview can
+still have a complete download. A size-limited incomplete response cannot.
+Storage exhaustion can return 507. Expired or inaccessible jobs cannot be
+resumed. The embedded Swagger preview accepts an optional `binary` base64
+body on `/transfer` with a 1 MiB decoded cap and no redirects.

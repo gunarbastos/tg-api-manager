@@ -127,8 +127,7 @@ everything you send. Work on copies to preserve the examples.
 
 ## Execution failures
 
-- **Redirect** should finish at `/echo`. **Blocked** should report a blocked
-  redirect. A draft targeting `http://127.0.0.1:9082/` should be blocked by
+- **Redirect** should finish at `/echo`. **Blocked** should show HTTP 307 and its Location without contacting the new origin. A draft targeting `http://127.0.0.1:9082/` should be blocked by
   the default private destination policy.
 - **Error** returns HTTP 422 with a readable body. Try
   the echo URL with `https` instead of `http` in a draft to see a transport error against the

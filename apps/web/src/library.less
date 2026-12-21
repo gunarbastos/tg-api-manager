@@ -850,3 +850,91 @@
   overflow: auto;
   color: #ff8888;
 }
+
+.studio .parts {
+  font-size: 12px;
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    margin: 0;
+    padding: 6px;
+    font-size: 12px;
+  }
+  textarea {
+    font: 12px/1.5 monospace;
+    resize: vertical;
+  }
+  details {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 11px;
+    color: @link;
+    padding: 5px 0;
+  }
+  .part {
+    border: 1px solid @edge;
+    border-radius: 5px;
+    padding: 6px 8px;
+    margin-bottom: 5px;
+  }
+  .part-settings,
+  .file-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .part-settings {
+    margin: 5px 0 10px;
+  }
+  .part-settings label {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin: 0;
+    color: @hint;
+  }
+  .part-settings input {
+    width: 155px;
+  }
+  .file-cell button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-cell pre {
+    overflow: auto;
+    max-height: 200px;
+  }
+  .part-main {
+    display: grid;
+    align-items: center;
+    gap: 5px;
+    grid-template-columns:
+      14px 18px minmax(60px, 1fr) 73px minmax(85px, 1.35fr)
+      minmax(78px, 1fr);
+  }
+  .part-main span[draggable] {
+    cursor: grab;
+    color: @hint;
+  }
+  .part-note {
+    color: #efc379;
+    min-height: 2.5em;
+    margin-top: 6px;
+  }
+  @container (max-width:520px) {
+    .part-main {
+      grid-template-columns: 14px 18px 1fr 84px;
+    }
+    .part-main > :nth-child(5) {
+      grid-column: 2/4;
+    }
+  }
+}

@@ -20,9 +20,9 @@ have settled designs.
    phases, temporary request changes, response inspection, tests and scoped
    variables. See the [Scripting Lab](scripting-qa.md) and
    [scripting decisions](scripting-decisions.md).
-4. **Interchange and Documentation** — In progress. One functional handoff for
+4. **Interchange and Documentation** — Complete. One functional handoff for
    both clients. This absorbs the original Milestone 7 documentation scope.
-   - Import and export TGAM Native JSON 1.0 (default), Postman collections
+   - Import and export TGAM Native JSON 1.0, Postman collections
      2.1, Requestly collections 1.0.0 and both clients' environments.
      Generate and import OpenAPI 3.1 and 3.2 JSON/YAML (default output
      3.2.0). Also read Postman 2.0, OpenAPI 3.0 and Swagger 2.0.
@@ -41,7 +41,9 @@ have settled designs.
 Numbers are stable identifiers. The work order after Milestone 4 is below.
 Detailed designs and approval to implement later tasks remain separate.
 
-1. **4.1 — Multipart and binary payloads.** Ordered multipart text and file
+1. **4.1 — Multipart and binary payloads.** Implemented for owner QA.
+   [Payload Lab](payload-qa.md) covers both clients. Native JSON 1.1 is now
+   the default with 1.0 compatibility for older definitions. Ordered multipart text and file
    parts, repeated fields, per-part headers, filenames and content types.
    Binary request bodies, response inspection and downloads. Address file
    selection, per-machine bindings, missing files, limits, streaming, progress

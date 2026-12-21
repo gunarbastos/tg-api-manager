@@ -218,5 +218,12 @@ export function scriptWorkers() {
       job.busy = false;
     }
   }
-  return { clear, phase, reserve };
+  return {
+    clear,
+    phase,
+    reserve,
+    touch(session: string, w: string, id: string) {
+      jobs.get(session + ":" + w + ":" + id)?.timer.refresh();
+    },
+  };
 }

@@ -346,6 +346,7 @@ void test("appearance migration preserves original colors including supplementar
     await migrate("006_oauth.sql");
     await migrate("007_scripts.sql");
     await migrate("008_interchange.sql");
+    await migrate("009_payloads.sql");
     assert.equal(
       (
         await client.query(
@@ -1451,4 +1452,135 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
       .statusCode,
     409,
   );
+});
+
+void test("payload uploads and downloads are session-private and preserve QUERY wire bytes", async (t) => {
+  const { app, alice, bob, path, library, get, post, origin, remove } =
+    await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port),
+    target = "http://" + authority;
+  const before = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    server.close();
+    if (before) process.env.TGAM_PRIVATE_TARGETS = before;
+    else delete process.env.TGAM_PRIVATE_TARGETS;
+  });
+  const itemId = (await library()).entries.find(
+    (e) => e.name === "Mixed parts",
+  )?.id;
+  assert.ok(itemId);
+  const item = (await get(path + "/items/" + itemId, alice)).json<Item>();
+  const parts = item.request.payload?.parts;
+  assert.ok(parts);
+  const id = randomUUID(),
+    endpoint = "/payload/" + id;
+  const files: Record<string, { name: string; size: number }> = {};
+  const draft = {
+    item,
+    environment: null,
+    timeout: 4,
+    transfer: { id, files, origin: target },
+  };
+  const pdf = Buffer.from("2550444600ff", "hex");
+  const preview = await post(
+    path + "/transfer",
+    {
+      method: "POST",
+      address: target + "/payload/inspect",
+      headers: [],
+      body: "",
+      binary: pdf.toString("base64"),
+    },
+    alice,
+  );
+  assert.equal(preview.statusCode, 200);
+  assert.equal(
+    (JSON.parse(preview.json<Result>().body) as { hex: string }).hex,
+    pdf.toString("hex"),
+  );
+  item.request.base = target + "/payload/307";
+  assert.equal((await post(path + "/execute", draft, alice)).statusCode, 400);
+  for (const p of parts.filter((p) => p.enabled && p.kind === "File")) {
+    const data = p.key === "document" ? pdf : Buffer.alloc(0);
+    files[p.id] = { name: "private.bin", size: data.length };
+    const response = await app.inject({
+      method: "POST",
+      url: path + endpoint + "?slot=" + p.id,
+      payload: data,
+      headers: {
+        origin,
+        cookie: alice,
+        "content-type": "application/octet-stream",
+      },
+    });
+    assert.equal(response.statusCode, 204, response.body);
+  }
+  const result = await post(path + "/execute", draft, alice);
+  assert.equal(result.statusCode, 200, result.body.slice(0, 256));
+  const body = result.json<Result>();
+  const wire = JSON.parse(body.body) as {
+    method: string;
+    parts: { hex: string; headers: string[] }[];
+  };
+  assert.equal(wire.method, "QUERY");
+  assert.deepEqual(
+    wire.parts.map((p) => p.hex),
+    [
+      Buffer.from("invoice").toString("hex"),
+      pdf.toString("hex"),
+      Buffer.from("urgent").toString("hex"),
+      "",
+    ],
+  );
+  assert.match(wire.parts[1]?.headers[0] ?? "", /invoice.pdf/);
+  assert.deepEqual(
+    body.trace?.map((x) => x.status),
+    [307, 200],
+  );
+  assert.equal(
+    (await get(path + endpoint + "?download=1", bob)).statusCode,
+    404,
+  );
+  assert.equal(
+    (await get(path + endpoint + "?download=1", alice)).body,
+    body.body,
+  );
+  assert.doesNotMatch(
+    (await get(path + "/exchange", alice)).body,
+    /private.bin/,
+  );
+  await remove(endpoint, {}, alice);
+  assert.equal((await get(path + endpoint, alice)).statusCode, 404);
+  item.request.mode = "None";
+  item.request.base = target + "/payload/error.zip";
+  const error = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(error.status, 422);
+  assert.equal(
+    (await get(path + endpoint + "?download=1", alice)).rawPayload.toString(
+      "base64",
+    ),
+    error.raw,
+  );
+  await remove(endpoint, {}, alice);
+  item.request.base = target + "/payload/large";
+  const large = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(large.bytes, 8388608);
+  assert.ok(large.truncated && !large.incomplete);
+  assert.equal(Buffer.from(large.raw ?? "", "base64").length, 2097152);
+  assert.ok(
+    (await get(path + endpoint + "?download=1", alice)).rawPayload.equals(
+      Buffer.alloc(8388608, 171),
+    ),
+  );
+  await remove(endpoint, {}, alice);
+  item.request.base = target + "/payload/303";
+  const redirect = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(redirect.status, 303);
+  assert.equal(redirect.trace?.length, 1);
+  await remove(endpoint, {}, alice);
 });

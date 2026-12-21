@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Workspace } from "../../../common/api";
+import { clearFiles, restoreBindings } from "./files";
 import { Client, type SavedContext } from "./client";
 import {
   desktop,
@@ -188,6 +189,7 @@ export class Session {
     for (const c of this.clients) {
       try {
         await c.refresh();
+        if (desktop) for (const t of c.tabs) await restoreBindings(c, t);
       } catch (err) {
         if (!(err instanceof RequestError && err.status === 404)) throw err;
         c.reset();
@@ -213,6 +215,8 @@ export class Session {
         c.sessions = new Map();
         for (const t of c.tabs) {
           t.running?.abort();
+          clearFiles(c, t);
+          t.result = null;
           c.cancelAuthorization(t);
         }
       }

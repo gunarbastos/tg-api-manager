@@ -1,3 +1,4 @@
+import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
 import { methods, field, type Settings } from "../../../../common/api/rest";
 import { blankOAuth } from "../../../../common/api/oauth";
@@ -183,28 +184,46 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
   } else if (mode) {
     const clean = JSON.stringify(
       r.body,
-      (k, v: unknown) =>
-        k === "src"
+      function (this: unknown, k, v: unknown) {
+        if (k === "value" && str(obj(this).type).toLowerCase() === "file")
+          return null;
+        return k === "src" || k === "path" || k === "filePath"
           ? Array.isArray(v)
             ? v.map((s: unknown) => str(s).split(/[\\/]/).pop())
             : str(v).split(/[\\/]/).pop()
-          : v,
+          : v;
+      },
       2,
     );
-    (s.book ??= {}).unsupportedBody = clean;
-    d.mode = "Text";
-    d.body = clean;
-    b.issues.push(
-      u.name +
-        " · unsupported " +
-        mode +
-        " preserved. Defaults to raw text. File references are inert.",
-    );
+    const promoted =
+      (!rq || media.toLowerCase().startsWith("multipart/form-data")) &&
+      promote(clean, d);
+    if (promoted) {
+      (s.book ??= {}).originalBody = clean;
+      Object.assign(d, promoted);
+      b.issues.push(
+        u.name +
+          " · " +
+          promoted.mode +
+          " definition converted. Review fields and reselect local files.",
+      );
+    } else {
+      (s.book ??= {}).unsupportedBody = clean;
+      d.mode = "Text";
+      d.body = clean;
+      b.issues.push(
+        u.name +
+          " · unsupported " +
+          mode +
+          " preserved. Defaults to raw text. File references are inert.",
+      );
+    }
   }
   if (
     mode &&
     type &&
     o.implicit &&
+    d.mode !== "Multipart" &&
     !s.headers.some((h) => h.key.toLowerCase() === "content-type") &&
     !data.disabled
   ) {

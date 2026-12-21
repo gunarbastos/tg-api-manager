@@ -23,6 +23,10 @@ function render(
       method,
       path,
       enabled: !!o["x-tgam-try-it"],
+      mode: o["x-tgam-payload"],
+      files: Array.isArray(o["x-tgam-files"])
+        ? (o["x-tgam-files"] as string[])
+        : [],
     })),
   );
   const enabled = routes.filter((x) => x.enabled);
@@ -64,54 +68,101 @@ function render(
         url.password
       )
         throw Error("Try it out disabled for this operation.");
-      if (embedded)
-        req.userFetch = (address, options) =>
-          new Promise((resolve, reject) => {
-            const key = crypto.randomUUID();
-            function receive(
-              e: MessageEvent<{
-                key: string;
-                error?: string;
-                result: {
-                  body: string;
-                  status: number;
-                  headers: [string, string][];
-                };
-              }>,
-            ) {
-              if (
-                e.source !== parent ||
-                Object.is(e.data, null) ||
-                e.data.key !== key
-              )
-                return;
-              window.removeEventListener("message", receive);
-              if (e.data.error) {
-                reject(Error(e.data.error));
-                return;
-              }
-              const r = e.data.result;
-              resolve(
-                new Response(
-                  [204, 205, 304].includes(r.status) || req.method === "HEAD"
-                    ? null
-                    : r.body,
-                  { headers: r.headers, status: r.status },
-                ),
-              );
-            }
-            window.addEventListener("message", receive);
-            parent.postMessage(
-              {
-                key,
-                address,
-                method: req.method.toUpperCase(),
-                headers: Object.entries(req.headers),
-                body: typeof options.body === "string" ? options.body : "",
-              },
-              "*",
+      req.userFetch = async (address, options) => {
+        const body = options.body,
+          headers = new Headers(options.headers ?? req.headers);
+        if (
+          options.method &&
+          options.method.toUpperCase() !== req.method.toUpperCase()
+        )
+          throw Error("Method mismatch.");
+        if (
+          (route.mode === "Binary" && !(body instanceof Blob)) ||
+          (route.mode === "Multipart" &&
+            (!(body instanceof FormData) ||
+              route.files.some((key) => !(body.get(key) instanceof Blob))))
+        )
+          throw Error("Select the required files or use the TGAM editor.");
+        if (body instanceof FormData) headers.delete("Content-Type");
+        if (!embedded)
+          return fetch(address, { ...options, headers, redirect: "manual" });
+        let binary: string | undefined;
+        if (body != null && typeof body !== "string") {
+          if (!(body instanceof Blob || body instanceof FormData))
+            throw Error("Unsupported body. Use the TGAM editor.");
+          let size = 0;
+          if (body instanceof Blob) size = body.size;
+          else
+            body.forEach((v) => {
+              size += typeof v === "string" ? v.length : v.size;
+            });
+          if (size > 1048576)
+            throw Error("Use the request editor for payloads over 1 MiB.");
+          const packed = new Response(body);
+          if (body instanceof FormData)
+            headers.set(
+              "Content-Type",
+              packed.headers.get("Content-Type") ?? "",
             );
-          });
+          const bytes = new Uint8Array(await packed.arrayBuffer());
+          if (bytes.length > 1048576)
+            throw Error("Use the request editor for payloads over 1 MiB.");
+          let data = "";
+          for (let i = 0; i < bytes.length; i += 8192)
+            data += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          binary = btoa(data);
+        }
+        return new Promise<Response>((resolve, reject) => {
+          const key = crypto.randomUUID();
+          function receive(
+            e: MessageEvent<{
+              key: string;
+              error?: string;
+              result: {
+                body: string;
+                raw?: string;
+                status: number;
+                headers: [string, string][];
+              };
+            }>,
+          ) {
+            if (
+              e.source !== parent ||
+              Object.is(e.data, null) ||
+              e.data.key !== key
+            )
+              return;
+            window.removeEventListener("message", receive);
+            if (e.data.error) {
+              reject(Error(e.data.error));
+              return;
+            }
+            const r = e.data.result;
+            resolve(
+              new Response(
+                [204, 205, 304].includes(r.status) || req.method === "HEAD"
+                  ? null
+                  : r.raw !== undefined
+                    ? Uint8Array.from(atob(r.raw), (c) => c.charCodeAt(0))
+                    : r.body,
+                { headers: r.headers, status: r.status },
+              ),
+            );
+          }
+          window.addEventListener("message", receive);
+          parent.postMessage(
+            {
+              key,
+              address,
+              method: req.method.toUpperCase(),
+              headers: Array.from(headers.entries()),
+              binary,
+              body: typeof body === "string" ? body : "",
+            },
+            "*",
+          );
+        });
+      };
       return req;
     },
   });

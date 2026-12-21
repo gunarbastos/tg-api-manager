@@ -31,7 +31,7 @@ export function pack(s: Snapshot, selection: Set<string>): Packet {
   if (!workspace) throw Error("Workspace missing.");
   return {
     format: "TGAM",
-    version: "1.0",
+    version: "1.1",
     source: workspace.id,
     complete: s.items.every((i) => selection.has(i.id)),
     items: s.items.filter((i) => selection.has(i.id)).map((i) => remap(i, ids)),

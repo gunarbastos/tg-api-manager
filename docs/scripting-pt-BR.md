@@ -46,7 +46,7 @@ Cada script é uma função JavaScript síncrona em modo estrito com `tgam` e `c
 | `url`       | URL completa com parâmetros e fragmento. A atribuição atualiza a lista ordenada de parâmetros. O fragmento fica fora do envio.                 |
 | `base`      | URL sem parâmetros nem fragmento. A atribuição preserva os parâmetros.                                                                         |
 | `path`      | Caminho iniciado por `/`, sem parâmetros nem fragmento. Em caso de ambiguidade, defina antes uma base HTTP(S) explícita ou `{{host}}/caminho`. |
-| `timeout`   | Segundos inteiros de 1 a 300 para a operação HTTP.                                                                                             |
+| `timeout`   | Segundos inteiros de 1 a 3600 para a operação HTTP.                                                                                            |
 | `verifyTLS` | Booleano para o destino atual. O valor false gera um aviso. A verificação da instalação é independente.                                        |
 
 ### Cabeçalhos, parâmetros e campos de formulário
@@ -74,7 +74,7 @@ r.body.setJson({ limit: 2 });
 
 ### Corpo
 
-`tgam.request.body.mode` retorna None, JSON, Text, XML ou Form. `raw` devolve o texto, o formulário codificado ou uma string vazia. `json()` interpreta o JSON e devolve um novo valor ou lança uma exceção. Defina **Content-Type explicitamente**, inclusive em QUERY. Os métodos de atribuição retornam undefined e aceitam `{ resolve: false }` como último argumento opcional para enviar chaves literais. Por padrão, `{{nome}}` é substituído uma vez.
+`tgam.request.body.mode` retorna None, JSON, Text, XML, Form, Multipart ou Binary. `raw` devolve o texto, o formulário codificado ou uma string vazia. `json()` interpreta o JSON e devolve um novo valor ou lança uma exceção. Defina **Content-Type explicitamente** para texto e Form, inclusive em QUERY. Os métodos de atribuição retornam undefined e aceitam `{ resolve: false }` como último argumento opcional para enviar chaves literais. Por padrão, `{{nome}}` é substituído uma vez.
 
 - `setJson(value, options?)` serializa um valor JSON. `setText(text, options?)` e `setXml(text, options?)` selecionam o modo correspondente.
 - `setRaw(text, options?)` preserva JSON, XML ou Text. Nos demais casos ativa Text. Serve para enviar dados propositalmente inválidos.
@@ -126,7 +126,7 @@ Na próxima fase prévia use `tgam.request.body.setRaw(tgam.session.get("nextBod
 
 ## Resultado da requisição e nova tentativa
 
-O script recebe o corpo original do destino como texto UTF-8 e todos os cabeçalhos de resposta, incluindo Authorization e cada Set-Cookie. O mascaramento da interface é independente. O script não tem acesso direto aos cofres de credenciais. Em um login com JWT descartável, selecione um ambiente e use `tgam.environment.set("labJwt", tgam.response.json().token)` para reutilizar o valor completo em `{{labJwt}}`. Alterações de ambiente são compartilhadas. Para uso privado na aba atual, prefira `tgam.session.set("labJwt", token)`.
+O script recebe a prévia original do destino como texto UTF-8 e todos os cabeçalhos de resposta, incluindo Authorization e cada Set-Cookie. O mascaramento da interface é independente. O script não tem acesso direto aos cofres de credenciais. Em um login com JWT descartável, selecione um ambiente e use `tgam.environment.set("labJwt", tgam.response.json().token)` para reutilizar o valor completo em `{{labJwt}}`. Alterações de ambiente são compartilhadas. Para uso privado na aba atual, prefira `tgam.session.set("labJwt", token)`.
 
 | API                                                        | Comportamento após a resposta                                                                                                                                                                                                    |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -172,4 +172,47 @@ tgam.test("Rejeição esperada", (resultado) => {
 
 **Settings → Script timeout per phase** começa em 5 segundos (1–60). Cada fase tem prazo próprio, independente da operação HTTP e da espera por OAuth. **Cancel** interrompe a etapa ativa. Os limites de memória do Wasm (64 MiB), memória do JavaScript (54 MiB), pilha e instruções podem parar a execução antes disso. A saída de diagnóstico é limitada. Entradas grandes, expansão de variáveis e cópias podem esgotar a memória.
 
-O envio executa scripts sem confirmação adicional de confiança, inclusive após edições de colegas. Revise os scripts compartilhados e destinos antes de usar credenciais reais. Um script pode redirecionar uma requisição autenticada ou compartilhar dados da resposta. A interface e o histórico podem mascarar credenciais conhecidas. Scripts recebem a resposta original do destino, inclusive segredos devolvidos pelo servidor. Registrar ou salvar uma credencial recebida pode expô-la. Evite segredos em código e registros. Histórico e rascunhos podem conter código e o histórico pode guardar respostas. Relatórios, variáveis da sessão e funções em memória não são restaurados.
+O envio executa scripts sem confirmação adicional de confiança, inclusive após edições de colegas. Revise os scripts compartilhados e destinos antes de usar credenciais reais. Um script pode redirecionar uma requisição autenticada ou compartilhar dados da resposta. A interface e o histórico podem mascarar credenciais conhecidas. Scripts recebem a prévia original do destino, inclusive segredos devolvidos pelo servidor. Registrar ou salvar uma credencial recebida pode expô-la. Evite segredos em código e registros. Histórico e rascunhos podem conter código e o histórico pode guardar respostas. Relatórios, variáveis da sessão e funções em memória não são restaurados.
+
+## Multipart e dados binários
+
+Use `tgam.request.body.multipart.rows()` para obter cópias na ordem de
+envio. Uma parte de arquivo informa `file.available` e `file.size` em
+bytes no início do envio. Um arquivo vazio pode estar disponível mesmo
+com tamanho zero. O script não tem acesso ao seletor, caminho, nome do
+arquivo local, identificador de acesso, conteúdo ou download. Um nome
+personalizado para envio é texto compartilhado.
+
+Na fase prévia, use `addText(key, value)`, `move(from, to)`,
+`remove(index)` para partes de texto ou `update(index, patch)` no objeto
+multipart. Os índices começam em zero. A alteração aceita key, enabled,
+value para texto, headers como lista de campos, filename e contentType.
+Use null para omitir o nome ou o tipo. Desative uma parte de arquivo
+para ignorá-la. Scripts não podem selecionar nem incluir arquivos locais.
+
+```js
+const partes = tgam.request.body.multipart;
+partes.addText("tag", "revisão");
+partes.update(0, { value: "revisado" });
+```
+
+No modo Binary, `tgam.request.body.file` contém os metadados ou null.
+Leia o hexadecimal com `tgam.request.body.hex` ou use `setHex("00 ff")`
+no corpo para substituir os bytes. Espaços são ignorados e variáveis
+não são expandidas. O campo raw não lê dados binários nem multipart.
+
+Após a resposta, `tgam.response.hex(offset = 0, length = 32)` devolve
+hexadecimal em minúsculas para um intervalo de bytes nos primeiros
+2 MiB. Um intervalo além da prévia gera uma exceção. `truncated` indica
+prévia parcial. `incomplete` indica transferência incompleta. `json()`
+gera uma exceção se a prévia estiver truncada. Erros HTTP chegam à fase
+posterior. O destino pode devolver conteúdo do arquivo e credenciais.
+Evite registrar ou compartilhar esses dados. Uma nova tentativa reutiliza
+o arquivo e para se não for possível repetir o envio com segurança.
+
+```js
+const r = tgam.response;
+if (r && r.bytes >= 4) {
+  tgam.test("Assinatura ZIP", () => tgam.expect(r.hex(0, 4)).toBe("504b0304"));
+}
+```

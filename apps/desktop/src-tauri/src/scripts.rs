@@ -51,6 +51,9 @@ pub fn reserve(state: &State, label: &str, data: &Value) -> Result<Option<Captur
     Ok(Some(capture))
 }
 impl Worker {
+    pub fn touch(&mut self) {
+        self.started = Instant::now()
+    }
     pub fn expired(&self) -> bool {
         self.started.elapsed() >= Duration::from_secs(600)
     }
@@ -217,6 +220,7 @@ pub fn transfer(
             }
             Err(e) => return Err(e),
         };
+    let mut trace = std::mem::take(&mut res.trace);
     if let Some(slot) = capture {
         slot.set(json!(res))
             .map_err(|_| "Response already recorded.")?;
@@ -238,6 +242,29 @@ pub fn transfer(
         } else {
             "[redacted]"
         };
+
+        for line in &mut trace {
+            for key in ["url", "preview"] {
+                if let Some(value) = line[key].as_str() {
+                    line[key] = json!(value.replace(secret, replacement))
+                }
+            }
+            if let Some(rows) = line["headers"].as_array_mut() {
+                for row in rows {
+                    for i in 0..2 {
+                        if let Some(v) = row[i].as_str() {
+                            row[i] = json!(v.replace(secret, replacement))
+                        }
+                    }
+                }
+            }
+        }
+        if body["script"]["hooks"] != true && !oauth.iter().any(|v| v == secret) {
+            continue;
+        }
+        if res.body.contains(secret) {
+            res.raw = None
+        }
         res.body = res.body.replace(secret, replacement);
         res.url = res.url.replace(secret, replacement);
         res.status_text = res.status_text.replace(secret, replacement);
@@ -249,7 +276,24 @@ pub fn transfer(
     if body["script"]["hooks"] != true {
         res.url.clear();
     }
-    Ok(json!(res))
+    for line in &mut trace {
+        if let Some(rows) = line["headers"].as_array_mut() {
+            for row in rows {
+                if matches!(
+                    row[0].as_str().unwrap_or("").to_lowercase().as_str(),
+                    "authorization" | "cookie" | "proxy-authorization"
+                ) {
+                    row[1] = json!("[redacted]")
+                }
+            }
+        }
+    }
+    res.trace = trace;
+    let mut result = json!(res);
+    if !res.incomplete && body["transfer"]["id"].is_string() {
+        result["download"] = body["transfer"]["id"].clone()
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -262,6 +306,7 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let secret = "private-test-token";
         let request = crate::transport::Request {
+            job: None,
             method: "QUERY".into(),
             address: format!("http://{}/?key={secret}", server.local_addr().unwrap()),
             body: "{}".into(),

@@ -281,3 +281,21 @@ After the API build, generate the [Interchange Lab](interchange-qa.md)
 with `node --env-file=.env tools/interchange-lab.mjs`. The browser smoke
 uses the same deterministic definitions. Regenerate the local files after
 changing the echo port. The lab is for a development stack only.
+
+## Payload limits and fixtures
+
+Set positive integer MiB values in the Compose environment for web and
+in the launch environment for desktop. The defaults are
+`TGAM_REQUEST_MIB=2048` for an encoded multipart or binary request,
+`TGAM_RESPONSE_MIB=2048` for the original response and
+`TGAM_TEMP_MIB=8192` across temporary files in one process. Encrypted
+record overhead counts toward the web quota. Provide private temporary
+space and allow streamed uploads at any reverse proxy. The response
+preview is capped at 2 MiB. The HTTP timer defaults to 30 seconds and
+allows 1–3600 seconds across a redirect chain. Web staging gets a separate
+timer of the same duration. Cancellation cannot recall transmitted data.
+
+The multi-user fixture includes [Payload Lab](payload-qa.md). The API
+and desktop echo serve matching data on their own loopback interfaces.
+The inspector hashes the complete stream and decodes individual parts for
+requests up to 8 MiB. It is a fixture for controlled inputs.

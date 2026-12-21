@@ -110,7 +110,9 @@ export function effective(chain: (Entry | Item)[]) {
   return { headers, auth };
 }
 export class PreparationError extends Error {}
+import { buildPayload } from "./payload.js";
 export interface Prepared {
+  payload?: ReturnType<typeof buildPayload>;
   address: string;
   method: Method;
   body: string;
@@ -123,6 +125,7 @@ export function prepare(
   personal: Field[],
   literal = false,
   used?: (key: string, value: string) => void,
+  credentialUsed?: (v: string) => void,
 ): Prepared {
   const d = item.request;
   const values = new Map<string, string>();
@@ -168,6 +171,7 @@ export function prepare(
     const key = a.mode === "API key" ? substitute(a.key) : "Authorization";
     if (!key || !value)
       throw new PreparationError("Complete the authorization fields.");
+    credentialUsed?.(value);
     if (a.mode === "API key" && a.query) {
       const keep = params.filter((p) => parts(p).key !== key);
       params.splice(
@@ -190,12 +194,36 @@ export function prepare(
           btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""));
       }
       if (a.mode === "Bearer token") credential = "Bearer " + value;
+      credentialUsed?.(credential);
       pairs.push([key, credential]);
     }
   }
   const address =
     resolveBase(d, substitute) + (params.length ? "?" + params.join("&") : "");
   let body = "";
+  if (d.mode === "Multipart" || d.mode === "Binary") {
+    const suppress = [...parents, item].some((x) =>
+      x.settings.headers.some(
+        (h) =>
+          h.enabled && h.suppress && h.key.toLowerCase() === "content-type",
+      ),
+    );
+    try {
+      return {
+        address,
+        method: d.method,
+        headers: pairs,
+        body,
+        payload: buildPayload(d, pairs, suppress, (s) =>
+          literal ? s : substitute(s),
+        ),
+      };
+    } catch (e) {
+      throw new PreparationError(
+        e instanceof Error ? e.message : "Invalid payload.",
+      );
+    }
+  }
   if (d.mode === "Form") {
     const data = new URLSearchParams();
     for (const f of d.form)
@@ -243,7 +271,23 @@ export function referencedTemporary(
           scan(row.key);
           scan(row.value);
         }
-    } else scan(d.body);
+    } else if (d.mode === "Multipart" && d.payload) {
+      if (d.payload.custom) scan(d.payload.boundary);
+      for (const p of d.payload.parts)
+        if (p.enabled) {
+          if (!p.override) {
+            scan(p.key);
+            if (p.filename === "Custom") scan(p.name);
+            if (p.media === "Explicit") scan(p.mime);
+          }
+          if (p.kind === "Text") scan(p.value);
+          for (const h of p.headers)
+            if (h.enabled) {
+              scan(h.key);
+              scan(h.value);
+            }
+        }
+    } else if (d.mode !== "Binary") scan(d.body);
   }
   return rows.filter((row) => keys.has(row.key));
 }

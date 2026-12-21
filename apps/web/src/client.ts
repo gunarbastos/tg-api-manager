@@ -22,7 +22,25 @@ import { RequestError, errorMessage } from "./api";
 import type { Rows, Report } from "../../../common/api/scripts";
 import { send } from "./send";
 import type { OAuthStatus } from "../../../common/api/oauth";
+import {
+  restoreBindings,
+  remember,
+  release,
+  clearFiles,
+  type Binding,
+} from "./files";
 export interface Tab {
+  files: Map<string, Binding>;
+  next: Map<string, Binding>;
+  progress?: string;
+  filePrompt?:
+    | {
+        message: string;
+        accept: string;
+        other: string | undefined;
+        finish: (n: number) => void;
+      }
+    | undefined;
   preview?: unknown;
   example?: string | undefined;
   sent?: Item;
@@ -66,6 +84,8 @@ export function pathName(tree: Entry[], id: string | null) {
 }
 function makeTab(item: Item, modified: boolean): Tab {
   return {
+    files: new Map(),
+    next: new Map(),
     key: crypto.randomUUID(),
     item,
     saved: modified ? null : item,
@@ -95,6 +115,7 @@ export interface SavedContext {
   closed: string[];
   search: string;
   tabs: {
+    key?: string;
     id: string;
     draft?: Item;
     saved?: Item | null;
@@ -169,6 +190,7 @@ export class Client {
       closed: this.closed,
       search: this.search,
       tabs: tabs.map((t) => ({
+        key: t.key,
         id: t.item.id,
         example: t.example,
         pane: t.pane,
@@ -185,6 +207,7 @@ export class Client {
       const exists = this.library.entries.find((e) => e.id === entry.id);
       if (entry.draft) {
         const t = makeTab(entry.draft, true);
+        t.key = entry.key ?? t.key;
         t.saved = entry.saved ?? null;
         t.conflict = !!entry.id && entry.draft.revision !== exists?.revision;
         tabs.push({
@@ -203,6 +226,7 @@ export class Client {
         });
       }
     }
+    for (const t of tabs) await restoreBindings(this, t);
     this.tabs = tabs;
     this.focus(state.active < 0 ? undefined : tabs[state.active]);
   }
@@ -305,6 +329,8 @@ export class Client {
     this.sessions = new Map();
     this.generation++;
     for (const t of this.tabs) {
+      release(this, t.result?.download);
+      clearFiles(this, t);
       t.running?.abort();
       this.cancelAuthorization(t);
     }
@@ -372,7 +398,10 @@ export class Client {
   acceptFresh(t: Tab, saved: Item) {
     if (t.saving) return;
     if (t.modified) this.patch(t, { conflict: true });
-    else this.replace(t, saved);
+    else {
+      clearFiles(this, t);
+      this.replace(t, saved);
+    }
   }
   start() {
     let stopped = false;
@@ -425,6 +454,28 @@ export class Client {
         }, delay);
     };
     void sync();
+    const keep = desktop
+      ? undefined
+      : window.setInterval(() => {
+          for (const t of this.tabs)
+            if (t.result?.download)
+              void this.call("/payload/" + t.result.download).catch(
+                () => undefined,
+              );
+        }, 300000);
+    const unload = () => {
+      if (!desktop)
+        for (const t of this.tabs) {
+          t.running?.abort();
+          if (t.result?.download)
+            void fetch(this.base + "/payload/" + t.result.download, {
+              method: "DELETE",
+              headers: { "X-TGAM-User": this.user },
+              keepalive: true,
+            }).catch(() => undefined);
+        }
+    };
+    window.addEventListener("pagehide", unload);
     const warn = (e: BeforeUnloadEvent) => {
       if (!desktop && this.tabs.some((t) => t.modified)) e.preventDefault();
     };
@@ -483,6 +534,8 @@ export class Client {
       stopped = true;
       for (const t of this.tabs) this.cancelAuthorization(t);
       window.clearTimeout(timer);
+      window.clearInterval(keep);
+      window.removeEventListener("pagehide", unload);
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", links);
       document.removeEventListener("keydown", keys);
@@ -531,6 +584,7 @@ export class Client {
       );
       if (!tab) {
         tab = makeTab(item, false);
+        await restoreBindings(this, tab);
         this.tabs.push(tab);
       }
     }
@@ -542,6 +596,8 @@ export class Client {
     this.focus(t);
   }
   drop(t: Tab) {
+    release(this, t.result?.download);
+    clearFiles(this, t);
     this.cancelAuthorization(t);
     t.running?.abort();
     this.tabs = this.tabs.filter((tab) => tab !== t);
@@ -588,6 +644,7 @@ export class Client {
     try {
       const saved = await this.call<Item>("/items", t.item);
       this.replace(t, saved);
+      for (const [slot, b] of t.files) await remember(this, t, slot, b);
       if (this.active === t) this.focus(t);
       await this.refresh();
       return true;
@@ -611,13 +668,16 @@ export class Client {
     }
     this.patch(t, { saving: true });
     try {
-      this.replace(t, await this.call<Item>("/items/" + id));
+      const current = await this.call<Item>("/items/" + id);
+      clearFiles(this, t);
+      this.replace(t, current);
       this.report("");
     } finally {
       this.patch(t, { saving: false });
     }
   }
   copy(t: Tab) {
+    clearFiles(this, t);
     delete t.example;
     const item = {
       ...t.item,
@@ -710,6 +770,7 @@ export class Client {
     const item = t.item,
       environment = this.environment,
       time = Date.now();
+    release(this, t.result?.download);
     const running = new AbortController();
     this.patch(t, {
       sent: item,
@@ -722,7 +783,7 @@ export class Client {
       await send(this, t, running, skip);
     } catch (err) {
       const message = running.signal.aborted
-        ? "Request cancelled."
+        ? "Request cancelled. The target may have received data."
         : err instanceof Error
           ? err.message
           : errorMessage(err);
@@ -746,6 +807,11 @@ export class Client {
               ),
             }
           : null;
+        if (result) {
+          delete result.download;
+          delete result.trace;
+          delete result.raw;
+        }
         try {
           await local(
             "append",

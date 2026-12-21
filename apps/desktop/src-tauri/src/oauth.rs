@@ -372,6 +372,7 @@ impl Context<'_> {
                 return Err(EXPIRED.into());
             }
             Request {
+                job: None,
                 method: "POST".into(),
                 address: format!(
                     "{}/api/workspaces/{}/rest/oauth",
@@ -462,6 +463,7 @@ impl Context<'_> {
         }
         let res = transport::oauth(
             Request {
+                job: None,
                 method: "POST".into(),
                 address: address.clone(),
                 headers,

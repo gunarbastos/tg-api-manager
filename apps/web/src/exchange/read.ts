@@ -48,7 +48,11 @@ export function read(sources: Source[], options: Options) {
     const d = obj(x);
     try {
       if (d.format === "TGAM") {
-        if (d.version !== "1.0" || !Array.isArray(d.items) || !str(d.source))
+        if (
+          (d.version !== "1.0" && d.version !== "1.1") ||
+          !Array.isArray(d.items) ||
+          !str(d.source)
+        )
           throw Error("Unsupported TGAM document.");
         b.source = str(d.source);
         b.complete = d.complete === true && sources.length === 1;

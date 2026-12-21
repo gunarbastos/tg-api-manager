@@ -1,3 +1,4 @@
+import { specPayload, schemaFor } from "./payload";
 import { validTree } from "../../../../common/api/interchange";
 import { field, methods, type Field } from "../../../../common/api/rest";
 import { editUrl } from "../../../../common/api/prepare";
@@ -214,7 +215,17 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
             obj(Object.values(obj(m.examples))[0]).value ??
             obj(m.schema).example,
         );
-        if (o.media) r.settings.headers.push(field("Content-Type", type));
+        const parsed = specPayload(type, m, d);
+        if (parsed) {
+          Object.assign(d, parsed);
+          b.issues.push(path + " · review generated payload and select files.");
+        } else if (type.startsWith("multipart/")) {
+          Object.assign(book, { unsupportedBody: json(body) });
+          d.body = json(body);
+          b.issues.push(path + " · multipart schema preserved for review.");
+        }
+        if (o.media && (d.mode as string) !== "Multipart")
+          r.settings.headers.push(field("Content-Type", type));
         if (content.length > 1)
           b.issues.push(
             path +
@@ -454,6 +465,45 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     if (p.servers !== cp.servers) op.servers = fragment(p.servers);
     op["x-tgam-try-it"] = !!p.tryIt;
     const body = obj(fragment(p.body));
+    if (i.request.mode === "Binary" || i.request.mode === "Multipart") {
+      if (!body.content) Object.assign(body, schemaFor(i.request, version));
+      const cfg = i.request.payload;
+      const enabled = cfg?.parts.filter((r) => r.enabled) ?? [];
+      const simple =
+        cfg &&
+        !cfg.custom &&
+        cfg.content === "Automatic" &&
+        ["post", "patch", "put"].includes(method) &&
+        (i.request.mode === "Binary"
+          ? cfg.source === "File"
+          : enabled.length > 0 &&
+            new Set(enabled.map((r) => r.key)).size === enabled.length &&
+            enabled.every(
+              (r) =>
+                r.key &&
+                !r.override &&
+                !r.headers.length &&
+                r.media === "Automatic" &&
+                r.filename === (r.kind === "File" ? "Selected" : "Omit"),
+            ));
+      if (!simple || p.body) {
+        op["x-tgam-try-it"] = false;
+        issues.push(
+          i.name +
+            " · documentation only. Review encoding, part order and header compatibility.",
+        );
+      } else {
+        op["x-tgam-files"] =
+          i.request.mode === "Binary"
+            ? [""]
+            : enabled.filter((r) => r.kind === "File").map((r) => r.key);
+        op["x-tgam-payload"] = i.request.mode;
+        issues.push(
+          i.name +
+            " · Try it out needs fresh file selections. The embedded preview accepts up to 1 MiB.",
+        );
+      }
+    }
     op.parameters = params
       .filter(
         (f) =>
@@ -477,15 +527,23 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     for (const e of i.settings.book?.examples ?? []) {
       const input = e.publicInput ?? e.input,
         output = e.publicOutput ?? e.output;
-      if (input && ["Full", "Request Only"].includes(e.publication))
-        example(body, mime(input.headers), e.name, input.request.body);
+      if (input && ["Full", "Request Only"].includes(e.publication)) {
+        if (input.request.payload)
+          issues.push(
+            e.name +
+              " · executable payload omitted from public example. See request schema.",
+          );
+        else example(body, mime(input.headers), e.name, input.request.body);
+      }
       if (output && ["Full", "Response Only"].includes(e.publication)) {
         const r = obj(
           responses[output.status] ?? {
             description: output.reason || "Example response",
           },
         );
-        example(r, mime(output.headers), e.name, output.body);
+        if (output.bytes !== undefined) {
+          r["x-tgam-sample"] = { bytes: output.bytes, hex: output.hex ?? "" };
+        } else example(r, mime(output.headers), e.name, output.body);
         responses[output.status] = r;
       }
     }

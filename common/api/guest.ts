@@ -326,6 +326,7 @@ function variableScopes(p: Program) {
   };
 }
 
+import { emptyPayload, part, compactHex } from "./payload.js";
 function response(r: Result, editable = false) {
   const rows = r.headers.map(([k, v]) => field(k, v));
   const res = {
@@ -340,7 +341,35 @@ function response(r: Result, editable = false) {
     get ok(): boolean {
       return this.status >= 200 && this.status < 300;
     },
+    hex(offset = 0, length = 32) {
+      const raw = r.raw;
+      check(raw !== undefined, "No binary preview");
+      const n =
+        (raw.length / 4) * 3 -
+        (raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0);
+      check(
+        Number.isInteger(offset) &&
+          Number.isInteger(length) &&
+          offset >= 0 &&
+          length >= 0 &&
+          offset + length <= n,
+        "Outside response preview",
+      );
+      const alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      let result = "";
+      for (let i = offset; i < offset + length; i++) {
+        const j = Math.floor((i * 8) / 6),
+          a = alphabet.indexOf(raw[j] ?? ""),
+          b = alphabet.indexOf(raw[j + 1] ?? "");
+        result += ((((a << 6) | b) >> (4 - 2 * (i % 3))) & 255)
+          .toString(16)
+          .padStart(2, "0");
+      }
+      return result;
+    },
     json() {
+      check(!r.truncated, "Response preview is incomplete");
       return JSON.parse(this.body) as unknown;
     },
     clone(): unknown {
@@ -566,8 +595,8 @@ function session(p: Program) {
     set timeout(v: number) {
       edit();
       check(
-        Number.isInteger(v) && v >= 1 && v <= 300,
-        "Timeout must be 1–300 seconds",
+        Number.isInteger(v) && v >= 1 && v <= 3600,
+        "Timeout must be 1–3600 seconds",
       );
       timeout = v;
     },
@@ -614,11 +643,94 @@ function session(p: Program) {
       },
     },
     body: {
+      get hex() {
+        return d.mode === "Binary" && d.payload?.source === "Hex"
+          ? d.payload.hex
+          : undefined;
+      },
+      get file() {
+        return d.mode === "Binary" && d.payload?.source === "File"
+          ? copy(p.files?.binary ?? { available: false, size: 0 })
+          : null;
+      },
+      setHex(hex: string) {
+        edit();
+        d.mode = "Binary";
+        d.payload = {
+          ...emptyPayload(),
+          source: "Hex",
+          hex: compactHex(string(hex)),
+        };
+      },
+      multipart: {
+        rows() {
+          return (d.payload?.parts ?? []).map((r) => ({
+            ...copy(r),
+            file:
+              r.kind === "File"
+                ? copy(p.files?.[r.id] ?? { available: false, size: 0 })
+                : null,
+          }));
+        },
+        addText(key: string, value: string) {
+          edit();
+          d.mode = "Multipart";
+          d.payload ??= emptyPayload();
+          d.payload.parts.push({
+            ...part(
+              "Text",
+              string(key),
+              "script-" +
+                String(d.payload.parts.length) +
+                "-" +
+                String(Date.now()),
+            ),
+            value: string(value),
+          });
+        },
+        update(index: number, patch: Record<string, unknown>) {
+          edit();
+          const r = d.payload?.parts[index];
+          check(r, "Unknown part");
+          for (const [k, v] of Object.entries(patch)) {
+            if (k === "enabled") r.enabled = !!v;
+            else if (k === "headers" && Array.isArray(v))
+              r.headers = copy(v as Field[]);
+            else if (k === "filename") {
+              r.filename = v === null ? "Omit" : "Custom";
+              r.name = v === null ? "" : string(v);
+            } else if (k === "contentType") {
+              r.media = v === null ? "Omit" : "Explicit";
+              r.mime = v === null ? "" : string(v);
+            } else if (k === "value" && r.kind === "Text") r.value = string(v);
+            else if (k === "key") r.key = string(v);
+            else throw Error("Unsupported part edit");
+          }
+        },
+        move(from: number, to: number) {
+          edit();
+          const rows = d.payload?.parts;
+          check(rows && rows[from] && rows[to], "Unknown part");
+          const [r] = rows.splice(from, 1);
+          if (r) rows.splice(to, 0, r);
+        },
+        remove(index: number) {
+          edit();
+          const rows = d.payload?.parts;
+          check(
+            rows?.[index]?.kind === "Text",
+            "Only text parts can be removed",
+          );
+          rows.splice(index, 1);
+        },
+      },
       get mode() {
         return d.mode;
       },
       get raw() {
-        return d.mode === "None"
+        return d.mode === "None" ||
+          d.mode === "Binary" ||
+          d.mode === "Multipart"
           ? ""
           : d.mode === "Form"
             ? d.form
@@ -640,7 +752,13 @@ function session(p: Program) {
         set("XML", v, o);
       },
       setRaw: (v: string, o?: { resolve?: boolean }) => {
-        set(d.mode === "None" || d.mode === "Form" ? "Text" : d.mode, v, o);
+        set(
+          ["None", "Form", "Binary", "Multipart"].includes(d.mode)
+            ? "Text"
+            : d.mode,
+          v,
+          o,
+        );
       },
       setForm(entries: [string, string][], o?: { resolve?: boolean }) {
         formEdit();
@@ -742,7 +860,21 @@ function session(p: Program) {
             f.key = text(f.key);
             f.value = text(f.value);
           }
-      } else if (d.mode !== "None") d.body = text(d.body);
+      } else if (d.mode === "Multipart") {
+        for (const row of d.payload?.parts ?? [])
+          if (row.enabled) {
+            row.key = text(row.key);
+            if (row.kind === "Text") row.value = text(row.value);
+            if (row.filename === "Custom") row.name = text(row.name);
+            if (row.media === "Explicit") row.mime = text(row.mime);
+            for (const h of row.headers)
+              if (h.enabled) {
+                h.key = text(h.key);
+                h.value = text(h.value);
+              }
+          }
+      } else if (d.mode !== "None" && d.mode !== "Binary")
+        d.body = text(d.body);
     }
     for (const row of headerRows)
       if (row.enabled) {
@@ -800,7 +932,17 @@ function session(p: Program) {
         ...(!end
           ? {
               request: d,
-              headers: headerRows,
+              headers: [
+                ...headerRows,
+                ...chain.flatMap((s) =>
+                  s.settings.headers.filter(
+                    (h) =>
+                      h.enabled &&
+                      h.suppress &&
+                      h.key.toLowerCase() === "content-type",
+                  ),
+                ),
+              ].slice(0, 501),
               auth: chosen,
               verify,
               timeout,

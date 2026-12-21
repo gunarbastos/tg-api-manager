@@ -22,6 +22,11 @@ Exchange collections, merge changes and publish selected examples with
 [Interchange and Swagger UI](docs/interchange.md). Try the
 [Interchange Lab](docs/interchange-qa.md) on both clients.
 
+Send ordered multipart fields and files or raw binary data, including on
+QUERY. Shared requests keep file slots. Each user chooses their own files.
+Try the [Payload Lab](docs/payload-qa.md) for a zero-byte attachment,
+binary HTTP errors, replay and cancellation.
+
 ## Repository layout
 
 ```text

@@ -11,7 +11,7 @@ versions. Save the editor explicitly to include a draft.
 
 | Files                   | Read                  | Write                       | What to expect                                                                                                                                                                       |
 | ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0                   | 1.0, default                | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| TGAM Native JSON        | 1.0, 1.1              | 1.1 default, compatible 1.0 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
 | Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
 | Requestly JSON          | 1.0.0                 | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
 | Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
@@ -61,10 +61,12 @@ formatting can differ after import.
   appropriate. The normal variable lookup order still applies. For a raw
   URL and a conflicting query list, choose which representation to keep.
   Turn off Content-Type inference to test a missing header.
-- Unsupported multipart and binary definitions remain visible. Raw text
-  initially contains the preserved representation. It never reads a file.
-  A temporary body or an explicit empty send is available for debugging.
-  Full multipart and binary transfer is scheduled for 4.1.
+- Review recognized file slots and form fields before applying. A preserved
+  unsupported body can still be sent as raw text, replaced temporarily or
+  explicitly sent without a body. This can disclose the source text. Use
+  **Review conversion** on compatible older bodies to compare the proposed
+  rows before converting and saving. Original imported body retains the
+  source for inspection. No source grants access to a local file.
 - Imported scripts stay disabled by default. A syntax walker translates a
   subset of Postman and Requestly calls, keeps original lines as comments,
   and stores source separately. Read both phases and check inherited scripts,
@@ -132,3 +134,37 @@ recipient's browser contacts the configured target directly. Browser
 restrictions, CORS and target authorization still apply. A static site
 may work where a file origin is rejected. Publication controls curate the
 document. API access control belongs on the target.
+
+## Payload portability
+
+Prefer Native 1.1 for repeated names, explicit framing, disabled parts,
+inline hex, per-part headers, original source and examples. The 1.0 option
+refuses definitions requiring 1.1. Slot IDs survive a Native round trip.
+Imports still use workspace identity, version checks and conflict review.
+Do not infer attachment identity from a matching name, ID or file path.
+A saved revision changed by another client requires fresh file selection.
+
+TGAM tests cover importing its own Postman 2.1 and Requestly 1.0.0 output
+for simple repeated text and file fields. These are adapter tests. Actual
+vendor execution has not been verified. Postman can also represent a file
+body with an unbound source. Requestly export refuses QUERY and raw binary.
+Advanced headers and custom filenames can require Native. Vendor source
+paths in supported file references are reduced to basenames or cleared.
+Legacy raw text can still contain paths or private data. Review it and
+any retained originals before sharing.
+
+OpenAPI describes shapes. TGAM emits an ordered array with prefixEncoding
+for repeated multipart keys in 3.2. In 3.1 repeated properties become
+arrays, losing interleaving. Review 3.1 encodings, especially for mixed
+types under one name. File sources are placeholders. A captured binary
+or truncated response starts with its size and no body. Enter reviewed
+hex explicitly to share a sample (up to 8192 characters). Published binary
+metadata uses the x-tgam-sample extension.
+
+For simple POST, PUT and PATCH file operations, Try it out requires fresh
+selections. The embedded bridge allows 1 MiB including multipart framing.
+It uses the selected client's transport after confirmation. The static ZIP
+uses the recipient's browser. Complex encodings, duplicate keys, explicit
+body fragments and binary QUERY remain documentation-only in this view.
+Use the TGAM editor to send those requests. Never use Try it out to
+validate exact multipart framing.

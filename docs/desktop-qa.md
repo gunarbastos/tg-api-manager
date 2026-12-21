@@ -33,8 +33,8 @@ requests intact and save experiments as copies.
 6. Under **Execution checks**, send **Slow** and switch tabs to send
    **Error**. Expect HTTP 422 with its body. Cancel Slow, then set a
    one-second timeout and send again. Expect separate cancellation and
-   timeout messages. **Redirect** reaches /echo and **Blocked** stops
-   before changing origin.
+   timeout messages. **Redirect** reaches /echo and **Blocked** shows HTTP 307 and stops before changing origin.
+7. Use the [Payload Lab](payload-qa.md) to compare the same definition on both clients.
 
 ## TLS controls
 

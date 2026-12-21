@@ -1,3 +1,5 @@
+import { emptyPayload, part } from "../../../common/api/payload.js";
+import { samples } from "./payload-lab.js";
 import type { PoolClient } from "pg";
 import { field, newItem } from "../../../common/api/rest.js";
 import { configure } from "./oauth-config.js";
@@ -231,5 +233,69 @@ tgam.test("Deliberate failure", () => tgam.expect(tgam.response.ok).toBe(true));
       post: exampleScript(post),
     };
     await save(db, w, user, req);
+  }
+
+  const payloads = await save(
+    db,
+    w,
+    user,
+    newItem("collection", null, "Payload Lab"),
+  );
+  const create = (name: string, path: string) => {
+    const x = newItem("request", payloads.id, name);
+    x.request.base = base + "/payload/" + path;
+    return x;
+  };
+  for (const file of [...samples.keys(), "large", "slow"])
+    await save(db, w, user, create("Download " + file, file));
+  for (const [title, path] of [
+    ["Mixed parts", "inspect"],
+    ["Binary file", "inspect"],
+    ["Throttled upload", "throttle"],
+    ["Binary bytes", "inspect"],
+    ["Keep QUERY", "307"],
+    ["Stop at 303", "303"],
+    ["Retry bytes", "inspect"],
+  ] as const) {
+    const x = create(title, path);
+    x.request.method = "QUERY";
+    const p = emptyPayload();
+    x.request.payload = p;
+    if (title === "Mixed parts") {
+      x.request.mode = "Multipart";
+      p.parts = [
+        { ...part("Text", "tag"), value: "invoice" },
+        {
+          ...part("File", "document"),
+          media: "Explicit",
+          mime: "application/pdf",
+          filename: "Custom",
+          name: "invoice.pdf",
+        },
+        { ...part("Text", "tag"), value: "urgent" },
+        {
+          ...part("File", "attachment"),
+          filename: "Custom",
+          name: "empty.bin",
+        },
+        { ...part("File", "disabled"), enabled: false },
+      ];
+    } else {
+      x.request.mode = "Binary";
+      if (!["Binary file", "Throttled upload"].includes(title)) {
+        p.source = "Hex";
+        p.hex = "00 FF 41 00 80 FE 0D 0A";
+        if (title !== "Stop at 303")
+          x.settings.scripts = {
+            post: exampleScript(
+              'const r=tgam.response.json();tgam.test("Exact QUERY bytes",()=>tgam.assert(r.method==="QUERY"&&r.hex==="00ff410080fe0d0a"));' +
+                (title === "Retry bytes"
+                  ? 'if(tgam.execution.attempt===1)tgam.request.retry("Replay fixture");'
+                  : ""),
+            ),
+          };
+      }
+    }
+    await save(db, w, user, x);
   }
 }

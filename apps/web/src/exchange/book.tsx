@@ -1,3 +1,5 @@
+import { binary } from "../files";
+import { promote } from "./payload";
 import { useState, type ReactNode } from "react";
 import { marked, type Token } from "marked";
 import type { Client, Tab } from "../client";
@@ -48,8 +50,16 @@ export function capture(props: Props, fromSend = false) {
     e.output = {
       status: result.status,
       reason: result.statusText ?? "",
-      headers: result.headers.map(([k, v]) => field(k, v)),
-      body: result.body,
+      headers: result.headers
+        .filter(
+          ([k]) =>
+            !/^(?:set-cookie|authorization|proxy-authorization)$/i.test(k),
+        )
+        .map(([k, v]) => field(k, v)),
+      ...(binary(result) || result.truncated
+        ? { bytes: result.bytes, hex: "" }
+        : {}),
+      body: binary(result) || result.truncated ? "" : result.body,
     };
   update(props, { examples: [...examples, e] });
   c.patch(t, { pane: "Examples" });
@@ -307,6 +317,18 @@ export function Examples({ c, t }: Props) {
                   change({ headers });
                 }}
               />
+              {out.bytes !== undefined && (
+                <label>
+                  {out.bytes} bytes · optional shared hex sample
+                  <input
+                    maxLength={8192}
+                    value={out.hex ?? ""}
+                    onChange={(x) => {
+                      change({ hex: x.target.value });
+                    }}
+                  />
+                </label>
+              )}
               <textarea
                 value={out.body}
                 placeholder="Response body"
@@ -579,6 +601,13 @@ export function Alternatives({
   }
   if (t.pane !== "Body") return null;
   const d = t.item.request;
+  if (book?.originalBody && !book.unsupportedBody)
+    return (
+      <details>
+        <summary>Original imported body</summary>
+        <pre>{book.originalBody}</pre>
+      </details>
+    );
   if (!book?.unsupportedBody)
     return d.mode === "Text" && d.body ? (
       <>
@@ -611,8 +640,28 @@ export function Alternatives({
         )}
       </>
     ) : null;
+  const converted = promote(book.unsupportedBody, d);
   return (
     <div className="book">
+      {converted && (
+        <details>
+          <summary>Review conversion to {converted.mode}</summary>
+          <pre>{json(converted.payload)}</pre>
+          <button
+            onClick={() => {
+              const b = { ...book, originalBody: book.unsupportedBody ?? "" };
+              delete b.unsupportedBody;
+              c.edit(t, {
+                settings: { ...t.item.settings, book: b },
+                request: converted,
+              });
+              c.patch(t, { alternative: undefined });
+            }}
+          >
+            Convert to {converted.mode}
+          </button>
+        </details>
+      )}
       <details>
         <summary>Unsupported body · original definition</summary>
         <pre>{book.unsupportedBody}</pre>
@@ -645,6 +694,7 @@ export function Alternatives({
       </button>
       {t.alternative && (
         <Body
+          context={{ c, t }}
           d={t.alternative}
           change={(v) => {
             c.patch(t, { alternative: { ...(t.alternative ?? d), ...v } });

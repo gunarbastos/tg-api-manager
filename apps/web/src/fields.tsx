@@ -17,11 +17,13 @@ import { effective } from "../../../common/api/prepare";
 import { Icon } from "./icons";
 
 export function Rows({
+  reorder = false,
   rows,
   change,
   params = false,
   variables = false,
 }: {
+  reorder?: boolean;
   rows: Field[];
   change: (rows: Field[]) => void;
   params?: boolean;
@@ -96,6 +98,26 @@ export function Rows({
             />
             <button
               className="icon"
+              title={
+                reorder ? "Remove row · Alt+Up or Alt+Down to move" : undefined
+              }
+              onKeyDown={(e) => {
+                if (
+                  reorder &&
+                  e.altKey &&
+                  ["ArrowUp", "ArrowDown"].includes(e.key)
+                ) {
+                  e.preventDefault();
+                  const next = [...rows];
+                  next.splice(i, 1);
+                  next.splice(
+                    Math.max(0, i + (e.key === "ArrowUp" ? -1 : 1)),
+                    0,
+                    r,
+                  );
+                  change(next);
+                }
+              }}
               aria-label={"Remove row " + String(i + 1)}
               onClick={() => {
                 change(rows.filter((_, j) => i !== j));
@@ -128,6 +150,16 @@ export function Headers({
   change: (s: Partial<Settings>) => void;
   viewAuth: () => void;
 }) {
+  const d = item.request;
+  const payload = ["Binary", "Multipart"].includes(d.mode)
+    ? d.payload
+    : undefined;
+  const content = "content-type";
+  const suppress = [...parents, item].some((x) =>
+    x.settings.headers.some(
+      (h) => h.enabled && h.suppress && h.key.toLowerCase() === content,
+    ),
+  );
   const local = item.settings.headers;
   const inherited = effective(parents).headers;
   const { headers, auth } = effective([...parents, item]);
@@ -155,7 +187,14 @@ export function Headers({
           <span />
         </div>
         {headers
-          .filter((h) => h.row.key.toLowerCase() !== generated.toLowerCase())
+          .filter(
+            (h) =>
+              h.row.key.toLowerCase() !== generated.toLowerCase() &&
+              !(
+                payload?.content === "Omit" &&
+                h.row.key.toLowerCase() === content
+              ),
+          )
           .map(({ row, source }, i) => (
             <div className="effective" key={i}>
               <span>{row.key}</span>
@@ -193,6 +232,36 @@ export function Headers({
               )}
             </div>
           ))}
+        {payload?.content === "Automatic" &&
+          !suppress &&
+          !headers.some((h) => h.row.key.toLowerCase() === content) && (
+            <div className="effective">
+              <span>Content-Type</span>
+              <code>
+                {d.mode === "Binary"
+                  ? "application/octet-stream"
+                  : "multipart/form-data; boundary=" +
+                    (payload.custom ? payload.boundary : "(generated on Send)")}
+              </code>
+              <small>Body</small>
+              <button
+                className="mini"
+                onClick={() => {
+                  set([
+                    ...local,
+                    field(
+                      "Content-Type",
+                      d.mode === "Binary"
+                        ? "application/octet-stream"
+                        : "multipart/form-data",
+                    ),
+                  ]);
+                }}
+              >
+                Override
+              </button>
+            </div>
+          )}
         {generated && (
           <div className="effective">
             <span>{generated}</span>
@@ -318,10 +387,16 @@ export function Auth({
     </div>
   );
 }
+import { PayloadEditor } from "./payload";
+import type { Client, Tab } from "./client";
+import { binary, hexDump, download } from "./files";
+import { emptyPayload } from "../../../common/api/payload";
 export function Body({
+  context,
   d,
   change,
 }: {
+  context?: { c: Client; t: Tab };
   d: Definition;
   change: (d: Partial<Definition>) => void;
 }) {
@@ -336,12 +411,22 @@ export function Body({
           aria-label="Body type"
           value={d.mode}
           onChange={(e) => {
-            change({ mode: e.target.value as Definition["mode"] });
+            const mode = e.target.value as Definition["mode"];
+            change({
+              mode,
+              ...(!d.payload && ["Multipart", "Binary"].includes(mode)
+                ? { payload: emptyPayload() }
+                : {}),
+            });
           }}
         >
           {bodyModes.map((mode) => (
             <option key={mode} value={mode}>
-              {mode === "Form" ? "x-www-form-urlencoded" : mode}
+              {mode === "Multipart"
+                ? "multipart/form-data"
+                : mode === "Form"
+                  ? "x-www-form-urlencoded"
+                  : mode}
             </option>
           ))}
         </select>
@@ -357,7 +442,9 @@ export function Body({
           </button>
         )}
       </div>
-      {d.mode === "None" ? (
+      {d.mode === "Multipart" || d.mode === "Binary" ? (
+        <PayloadEditor d={d} change={change} context={context} />
+      ) : d.mode === "None" ? (
         <p className="note">This request has no active body.</p>
       ) : d.mode === "Form" ? (
         <Rows
@@ -381,10 +468,12 @@ export function Body({
   );
 }
 export function ResponseView({
+  client,
   result,
   capture,
   report,
 }: {
+  client?: Client;
   result: Result;
   capture?: () => void;
   report?: Report | undefined;
@@ -393,11 +482,15 @@ export function ResponseView({
   const [copied, feedback] = useState("");
   const text = useMemo(
     () =>
-      tab === "Headers"
-        ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
-        : tab === "Body"
-          ? (formatJson(result.body) ?? result.body)
-          : result.body,
+      tab === "Sent request"
+        ? JSON.stringify(result.trace, null, 2)
+        : (tab === "Hex" || (tab === "Body" && binary(result))) && result.raw
+          ? hexDump(result.raw)
+          : tab === "Headers"
+            ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
+            : tab === "Body"
+              ? (formatJson(result.body) ?? result.body)
+              : result.body,
     [tab, result],
   );
   return (
@@ -423,8 +516,23 @@ export function ResponseView({
           )}
         </b>
         <small>
-          {result.elapsed} ms · {result.bytes} B
+          {result.elapsed} ms · {result.bytes} B{" "}
+          {result.incomplete
+            ? " · Incomplete (limit exceeded)"
+            : result.truncated
+              ? " · Preview only"
+              : ""}
         </small>
+        {client && result.download && (
+          <button
+            className="mini"
+            onClick={() => {
+              client.run(() => download(client, result));
+            }}
+          >
+            Download
+          </button>
+        )}
         {capture && (
           <button className="mini" onClick={capture}>
             Save as example
@@ -458,6 +566,19 @@ export function ResponseView({
               : ""}
           </button>
         )}
+        {["Hex", "Sent request"]
+          .filter((k) => (k === "Hex" ? !!result.raw : !!result.trace))
+          .map((k) => (
+            <button
+              key={k}
+              aria-pressed={tab === k}
+              onClick={() => {
+                select(k);
+              }}
+            >
+              {k}
+            </button>
+          ))}
         <button
           className="mini"
           onClick={() => {

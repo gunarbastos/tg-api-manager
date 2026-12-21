@@ -31,6 +31,7 @@ cat > "$base/bin/xdg-open" <<'JS'
 exec node "$HOME/fixture-browser.mjs" "$@"
 JS
 cp tools/fixture-browser.mjs "$base/"
+printf '\000\377A\000\200\376\r\n' > "$base/test.bin"
 chmod +x "$base/bin/xdg-open"
 printf '%s' "$fixture" > "$base/fixture"
 dbus-run-session -- bash -c '

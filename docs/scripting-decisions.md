@@ -6,7 +6,7 @@ Decisions 1–50 were agreed in discussion. The owner reviewed 51–70 and accep
 
 51. [Should personal overrides work by reference only?](#private-values) **Yes.** Keep their values out of script inputs, including explicit resolution. Permit a temporary replacement without reading the old secret.
 52. [Should TGAM retain control of OAuth grants?](#private-values) **Yes.** Select an existing named configuration. Leave token inspection, acquisition, refresh preferences and revocation in Authorization.
-53. [Should scripts receive a protected view of the response?](#private-values) **No.** Deliver the complete target response to the post-response script. Preserve protection for display and history. Allow exact token extraction and reuse.
+53. [Should scripts receive a protected view of the response?](#private-values) **No.** Deliver the original response to the post-response script within the 2 MiB preview limit introduced in 4.1. Preserve protection for display and history. Allow exact token extraction and reuse.
 
 ## 10 · Additional requests
 

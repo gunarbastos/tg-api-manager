@@ -157,6 +157,122 @@ export async function smoke({
       if (result.executionHost !== expected) throw Error("Wrong lab transport");
       return result;
     };
+    for (const title of ["Binary bytes", "Retry bytes", "Keep QUERY"]) {
+      const check = await runLab(title);
+      if (
+        check.method !== "QUERY" ||
+        check.hex !== "00ff410080fe0d0a" ||
+        check.bytes !== 8
+      )
+        throw Error("Binary QUERY failed: " + title);
+      if (title === "Retry bytes") {
+        button("Sent request").click();
+        await wait(() => {
+          const s = el(".response pre")?.textContent;
+          return s?.startsWith("[") && JSON.parse(s).length === 2;
+        }, "two transfers");
+      }
+    }
+    await openLab("Binary file");
+    button("Body").click();
+    await wait(() => button("Choose file"), "binary chooser");
+    button("Send").click();
+    await wait(
+      () =>
+        el(".execution [role=alert]")?.textContent.includes("Choose a file"),
+      "missing file",
+    );
+    if (desktop) button("Choose file").click();
+    else {
+      const picker = el('.file-cell input[type="file"]');
+      const files = new window.DataTransfer();
+      files.items.add(
+        new window.File(
+          [new Uint8Array([0, 255, 65, 0, 128, 254, 13, 10])],
+          "test.bin",
+        ),
+      );
+      picker.files = files.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await wait(() => button("test.bin · 8 B"), "selected local file");
+    button("Send").click();
+    (await wait(() => button("Send once"), "file confirmation")).click();
+    await wait(
+      () => el(".response pre")?.textContent.includes("00ff410080fe0d0a"),
+      "file QUERY",
+    );
+    await openLab("Mixed parts");
+    button("Body").click();
+    await wait(() => button("Choose file"), "multipart file picker");
+    for (let i = 0; i < 2; i++) {
+      if (desktop) button("Choose file").click();
+      else {
+        const picker = document.querySelectorAll(
+          '.file-cell input[type="file"]',
+        )[i];
+        const files = new window.DataTransfer();
+        files.items.add(
+          new window.File(
+            [new Uint8Array(i ? [] : [0, 255, 65, 0, 128, 254, 13, 10])],
+            i ? "empty.bin" : "test.bin",
+          ),
+        );
+        picker.files = files.files;
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await wait(
+        () =>
+          [...document.querySelectorAll(".file-cell > button")].filter((b) =>
+            b.textContent.includes(" B"),
+          ).length ===
+          i + 1,
+        "multipart file selection",
+      );
+    }
+    button("Send").click();
+    (
+      await wait(() => button("Send once"), "multipart file confirmation")
+    ).click();
+    await wait(
+      () => el(".response pre")?.textContent.includes("parts"),
+      "mixed response",
+    );
+    const mixed = JSON.parse(el(".response pre").textContent);
+    if (
+      mixed.executionHost !== expected ||
+      mixed.method !== "QUERY" ||
+      mixed.parts.map((p) => p.hex).join() !==
+        [
+          "696e766f696365",
+          "00ff410080fe0d0a",
+          "757267656e74",
+          desktop ? "00ff410080fe0d0a" : "",
+        ].join() ||
+      !mixed.parts[0].headers[0].includes('name="tag"') ||
+      !mixed.parts[2].headers[0].includes('name="tag"')
+    )
+      throw Error("Multipart wire mismatch");
+    await openLab("Download error.zip");
+    button("Send").click();
+    await wait(
+      () =>
+        button("Download") &&
+        el(".response b")?.textContent.includes("422") &&
+        el(".response pre")?.textContent.includes("50 4B 03 04"),
+      "binary HTTP error",
+    );
+    await openLab("Download slow");
+    button("Send").click();
+    await wait(
+      () => el(".execution")?.textContent.includes("Receiving"),
+      "receiving bytes",
+    );
+    button("Cancel").click();
+    await wait(
+      () => el(".execution [role=alert]")?.textContent.includes("cancelled"),
+      "cancel ongoing download",
+    );
     const collection = lab ? "Interchange Lab" : "Interchange " + expected;
     const request = lab ? "Find by category" : "Imported QUERY " + expected;
     const unit = (kind, name, id, parent = null) => ({

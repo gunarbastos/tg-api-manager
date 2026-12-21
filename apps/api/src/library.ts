@@ -1,3 +1,4 @@
+import { validPayload } from "../../../common/api/payload.js";
 import { validTree } from "../../../common/api/interchange.js";
 import type { PoolClient } from "pg";
 import {
@@ -139,6 +140,11 @@ function validBook(b: unknown) {
             (!record(v) ||
               !Number.isInteger(v.status) ||
               !text(v.reason) ||
+              (v.bytes !== undefined &&
+                (!Number.isSafeInteger(v.bytes) || Number(v.bytes) < 0)) ||
+              (v.hex !== undefined &&
+                (!isText(v.hex, 8192) ||
+                  !/^(?:[a-f0-9]{2})*$/i.test(v.hex.replace(/\s/g, "")))) ||
               !text(v.body))
           )
             return false;
@@ -201,6 +207,7 @@ export function validate(
     !validRows(d.params) ||
     (d.paths !== undefined && !validRows(d.paths)) ||
     !validRows(d.form) ||
+    !validPayload(d, validRows) ||
     !isText(d.body, 1048576)
   )
     throw new Problem("Invalid request definition or body too large.");
@@ -306,7 +313,7 @@ export async function detail(db: PoolClient, w: string, id: string) {
   const {
     rows: [row],
   } = await db.query<Item>(
-    `SELECT ${columns},settings,json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
     [w, id],
   );
   if (!row) unavailable();
@@ -411,16 +418,17 @@ export async function save(
     JSON.stringify(d.form),
     pos,
     JSON.stringify(d.paths ?? []),
+    d.payload ?? null,
   ];
   const {
     rows: [row],
   } = old
     ? await db.query<{ id: string }>(
-        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,revision=revision+1 WHERE workspace_id=$1 AND id=$15 RETURNING id`,
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,revision=revision+1 WHERE workspace_id=$1 AND id=$16 RETURNING id`,
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
         [...fields, user, item.kind],
       );
   if (!row) unavailable();

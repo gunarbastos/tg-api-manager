@@ -1,3 +1,4 @@
+import { validPayload } from "../../../../common/api/payload";
 import { field, newItem, type Field } from "../../../../common/api/rest";
 import type { Unit } from "../../../../common/api/interchange";
 export type Obj = Record<string, unknown>;
@@ -24,7 +25,12 @@ export function definition(v: unknown): v is Unit {
     typeof obj(settings.auth).mode === "string" &&
     Array.isArray(settings.variables) &&
     Array.isArray(settings.headers) &&
-    typeof obj(u.request).base === "string"
+    typeof obj(u.request).base === "string" &&
+    validPayload((v as Unit).request, (rows) =>
+      rows.every(
+        (h) => typeof obj(h).key === "string" && typeof h.value === "string",
+      ),
+    )
   );
 }
 export function unit(

@@ -144,7 +144,7 @@ request. libcurl connects to a checked OS-resolved IP with the original
 Host and TLS identity. Private targets and loopback are supported. Metadata,
 link-local and other prohibited addresses are blocked. Each of up to five
 same-origin redirects is checked again. One target deadline covers DNS,
-connection, redirects and receiving up to 2 MiB. Cancellation ends the
+connection, redirects and receiving the response. Cancellation ends the
 transfer but cannot undo effects at the target.
 
 Only target results and failures return to the editor. A target can echo a
@@ -347,3 +347,39 @@ use the backend's outbound policy. Native transfers use a separate verified
 libcurl operation. Neither automatically follows references or redirects.
 The exported ZIP is independent of TGAM and includes no application session.
 See [interchange behavior and limitations](interchange.md).
+
+## Payload transport
+
+Migration 009 adds a nullable JSONB definition. Stable part IDs address
+slots independently of names and order. The common preparer emits UTF-8
+fragments, literal hex, selected-name markers and file references. A
+generated boundary belongs to one preparation. The transport calculates
+Content-Length from the encoded fragments and verified file sizes. It
+reuses that plan across redirects. A script retry resolves the template
+again, so a generated boundary or substituted value may change.
+
+Web requests stage selected files after destination approval. Only the
+session and workspace that created a transfer can operate on it. The API
+uses unlinked private files with individually authenticated AES-256-GCM
+records, random nonces and ephemeral keys for uploads and responses.
+Uploads are released at the end of Send. Completed responses remain
+available for download. The tab renews active results every five minutes.
+Release, logout, process exit and an idle sweep after 65 minutes reclaim
+storage. A disconnect can leave data until that sweep.
+
+Desktop removes the transfer record before asking the API to prepare a
+request. The native picker creates random session tokens. The local vault
+binds remembered selections to installation, account, workspace, request
+or draft, slot and revision. The transport verifies method, file slots,
+destination and file metadata before streaming through libcurl. Desktop
+response files are local, unlinked on Linux and delete-on-close on Windows.
+The database receives no attachments. Inline hex is part of the definition.
+History omits transfer IDs, raw buffers and attempt traces. A target may
+echo input into its text response or headers. Scripts, saved examples and
+history can therefore contain sensitive response data.
+
+Both hosts follow at most five same-origin redirects with fresh outbound
+checks. 301, 302, 307 and 308 preserve method and body. A 303 stops unless
+the request is a bodyless GET or HEAD. Other origins and exhausted chains
+return the redirect for inspection. Only post-response code can schedule
+one retry. A missing, changed or unavailable replay source stops execution.

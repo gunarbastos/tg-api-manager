@@ -1,3 +1,5 @@
+import { Job, transfers } from "./transfers.js";
+import type { Readable } from "node:stream";
 import { snapshot, applyImport, undoImport } from "./interchange.js";
 import type {
   ImportPlan,
@@ -107,7 +109,9 @@ export function restRoutes(
   );
   app.post<{
     Params: Params;
-    Body: import("../../../common/api/prepare.js").Prepared;
+    Body: import("../../../common/api/prepare.js").Prepared & {
+      binary?: string;
+    };
   }>(path + "/transfer", large, async (req) => {
     await scoped(req, "read", () => Promise.resolve());
     const b = req.body;
@@ -129,10 +133,100 @@ export function restRoutes(
     req.raw.on("aborted", () => {
       controller.abort();
     });
-    return execute(b, 30, controller.signal, undefined, true, false);
+    if (b.payload !== undefined) throw new Problem("Invalid preview payload.");
+    if (b.binary !== undefined) {
+      if (typeof b.binary !== "string" || b.body || b.binary.length > 1398104)
+        throw new Problem("Invalid preview file.");
+      const buf = Buffer.from(b.binary, "base64");
+      if (buf.length > 1048576 || buf.toString("base64") !== b.binary)
+        throw new Problem("Invalid preview file.");
+      b.payload = {
+        warnings: [],
+        boundary: "",
+        segments: [{ hex: buf.toString("hex") }],
+      };
+    }
+    const job = new Job();
+    try {
+      const result = await execute(
+        b,
+        30,
+        controller.signal,
+        undefined,
+        true,
+        false,
+        job,
+        { id: "preview", files: {} },
+      );
+      if (result.truncated)
+        throw new Problem("Response too large for preview.", 502);
+      delete result.trace;
+      return result;
+    } finally {
+      job.close();
+    }
   });
-  const workers = scriptWorkers();
+  const jobs = transfers(),
+    workers = scriptWorkers();
+  const jobPath = path + "/payload/:id";
+  app.addContentTypeParser(
+    "application/octet-stream",
+    (_request, stream, done) => {
+      done(null, stream);
+    },
+  );
+  async function jobFor(
+    req: FastifyRequest<{ Params: Params }>,
+    create = false,
+  ) {
+    if (desktop(req)) throw new Problem("Web transfers only.", 403);
+    const w = await scoped(req, "read", (c) => Promise.resolve(c.w));
+    const session = (await binding(req)) ?? "";
+    workers.touch(session, w, req.params.id);
+    return jobs.job(session, w, req.params.id, create);
+  }
+  app.post<{ Params: Params; Body: Readable; Querystring: { slot: string } }>(
+    jobPath,
+    async (req, reply) => {
+      if (req.headers["content-type"] !== "application/octet-stream")
+        throw new Problem("Binary upload expected.");
+      await (await jobFor(req, true)).upload(req.query.slot, req.body);
+      return reply.code(204).send();
+    },
+  );
+  app.get<{ Params: Params; Querystring: { download?: string } }>(
+    jobPath,
+    async (req, reply) => {
+      const job = await jobFor(req);
+      if (!req.query.download) return job.progress;
+      if (!job.ready || job.progress.phase !== "Done")
+        throw new Problem("Download incomplete.", 409);
+      return reply
+        .type("application/octet-stream")
+        .header("Content-Disposition", "attachment")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Length", job.response.size)
+        .send(job.download());
+    },
+  );
+  app.delete<{ Params: Params; Body: { uploads?: boolean } | null }>(
+    jobPath,
+    async (req, reply) => {
+      const job = await jobFor(req);
+      if (req.body?.uploads) job.close(true);
+      else
+        jobs.remove(
+          ((await binding(req)) ?? "") +
+            ":" +
+            req.params.workspace.toLowerCase() +
+            ":" +
+            req.params.id,
+        );
+      return reply.code(204).send();
+    },
+  );
   app.addHook("onClose", () => {
+    jobs.stop();
     workers.clear();
   });
   app.post<{ Params: Params; Body: PhaseInput }>(
@@ -375,9 +469,9 @@ export function restRoutes(
               !req.body ||
               !Number.isInteger(req.body.timeout) ||
               req.body.timeout < 1 ||
-              req.body.timeout > 300
+              req.body.timeout > 3600
             )
-              throw new Problem("Set the timeout to 1–300 seconds.");
+              throw new Problem("Set the timeout to 1–3600 seconds.");
             const { item, environment, verify, script } = req.body;
             if (script) {
               if (
@@ -448,17 +542,16 @@ export function restRoutes(
                   script?.shared ?? env?.settings.variables ?? [],
                   script ? [...personal, ...script.temporary] : personal,
                   script?.literal,
-                  script?.hooks
-                    ? (key, value) => {
-                        if (
-                          value &&
-                          personal.some(
-                            (f) => f.key === key && f.value === value,
-                          )
-                        )
-                          sensitive.add(value);
-                      }
-                    : undefined,
+                  (key, value) => {
+                    if (
+                      value &&
+                      personal.some((f) => f.key === key && f.value === value)
+                    )
+                      sensitive.add(value);
+                  },
+                  (v) => {
+                    sensitive.add(v);
+                  },
                 ),
               };
             } catch (err) {
@@ -471,7 +564,7 @@ export function restRoutes(
             }
           },
         );
-        if (req.body?.script?.hooks) {
+        if (req.body) {
           const auth = req.body.item.settings.auth;
           for (const [key, value] of prepared.headers)
             if (
@@ -490,7 +583,9 @@ export function restRoutes(
         if (native) {
           if (prepared.oauth && req.headers["x-tgam-oauth"] !== "1")
             throw new Problem("Upgrade the desktop client for OAuth.");
-          return req.body?.script
+          return req.body?.script ||
+            req.body?.transfer ||
+            (req.body && "nativeFiles" in req.body)
             ? { ...prepared, redact: [...sensitive] }
             : prepared;
         }
@@ -506,6 +601,30 @@ export function restRoutes(
           if ("confirm" in auth) return auth;
           values = auth.values;
         }
+        const transfer = req.body?.transfer;
+        if (
+          transfer &&
+          (Object.is(transfer.files, null) ||
+            typeof transfer.files !== "object" ||
+            Array.isArray(transfer.files))
+        )
+          throw new Problem("Invalid transfer metadata.");
+        const files = prepared.payload?.segments.some((s) => "file" in s);
+        if (files) {
+          const target = URL.parse(prepared.address)?.origin;
+          if (!target || target === "null")
+            throw new Problem("Invalid file destination.");
+          if (!transfer || transfer.origin !== target)
+            return { destination: target };
+        }
+        const job = transfer
+          ? jobs.job(
+              (await binding(req)) ?? "",
+              req.params.workspace,
+              transfer.id,
+              true,
+            )
+          : undefined;
         const script = req.body?.script;
         const capture = script?.hooks
           ? workers.reserve(
@@ -522,10 +641,46 @@ export function restRoutes(
             abort.signal,
             undefined,
             prepared.verify,
+            true,
+            job,
+            transfer,
           );
-          capture?.(original);
+          const { trace, ...originalResponse } = original;
+          capture?.(originalResponse);
           // mask replaces headers and strings on the presentation copy.
-          const response = mask({ ...original }, [...values, ...sensitive]);
+          const secrets = [...values, ...sensitive];
+          const response = mask(
+            { ...originalResponse },
+            script?.hooks ? secrets : values,
+          );
+          if (response.body !== original.body) delete response.raw;
+          if (job && transfer) {
+            job.progress.phase = original.incomplete ? "Incomplete" : "Done";
+            if (!original.incomplete) response.download = transfer.id;
+          }
+          if (trace)
+            response.trace = trace.map((row) => {
+              const safe = mask(
+                {
+                  ...originalResponse,
+                  headers: row.headers,
+                  url: row.url,
+                  body: row.preview,
+                },
+                secrets,
+              );
+              return {
+                ...row,
+                url: safe.url ?? "",
+                preview: safe.body,
+                headers: safe.headers.map(([k, v]) => [
+                  k,
+                  /^(cookie|authorization|proxy-authorization)$/i.test(k)
+                    ? "[redacted]"
+                    : v,
+                ]),
+              };
+            });
           if (!req.body?.script?.hooks) delete response.url;
           return response;
         } catch (e) {
@@ -544,6 +699,7 @@ export function restRoutes(
       },
     );
   return (session: string) => {
+    jobs.remove(session + ":");
     workers.clear(session);
     oauth.logout(session);
   };

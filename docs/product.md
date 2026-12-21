@@ -48,7 +48,7 @@ references and review destinations before sending with real access.
 
 The pre-request phase can modify the outgoing request for one Send. The
 post-response phase can inspect a response or transport error, record named
-tests and extract values. Scripts receive the full target response even
+tests and extract values. Scripts receive the original target response within the preview limit even
 when the displayed copy masks credentials. They can classify a request as
 successful or failed independently of its HTTP status and explicitly retry
 the same request once with updated variables. Session values stay in the workspace tab for the
@@ -126,3 +126,45 @@ Swagger UI documentation. Export and review use saved versions.
 - Offline collaborative synchronization.
 - High availability or horizontal scaling.
 - Features inherited merely because Postman or Requestly implements them.
+
+## Files and binary data
+
+In **Body → Multipart**, add rows in transmission order. Names can repeat.
+An enabled blank row is intentional. Disable a row to leave it out. Drag
+rows or use the move controls. Duplicate a part to copy its settings and
+select a new file for it. Picking several files adds separate slots.
+
+Part details control the filename, media type, additional headers and
+descriptions. Automatic sends no type for text and application/octet-stream
+for files. A custom empty filename differs from omitting the parameter.
+Override generated headers to test a missing disposition or repeated headers.
+Use the selectedFilename placeholder inside double braces in a custom file
+disposition to insert the escaped basename. Line breaks and NUL in headers
+or boundaries stop preparation. Use a Binary file to supply arbitrary framing.
+
+An explicit Content-Type in Headers wins over automatic generation. A valid
+declared multipart boundary controls automatic framing. A custom boundary
+controls framing even when it conflicts with that header. Choose Omit to
+suppress the header entirely. Check **Sent request** for the prepared
+headers, framing, sizes, warnings and redirect or retry attempts. The view
+is bounded and masks credentials. The Payload Lab shows what the target read.
+
+**Binary → File** streams one local file. **Hex** stores literal pairs of
+hex digits with optional whitespace. Inline hex, text, custom filenames,
+descriptions and examples become shared data on Save. Treat these as public
+to workspace members. Missing enabled files block Send. Saving works with
+empty slots. A zero-byte file is a valid selection.
+
+Browser choices last for the request tab. Desktop can remember choices
+locally when secure storage is available. A new machine, another user, a
+copy or a conflicting revision can need a fresh selection. The file menu
+has a preview, a next-Send override and Forget file. Check changed files
+before accepting an update. Reselect missing or unreadable files. Review
+the final destination after scripts run. Trust applies to that binding and
+origin. A replacement or different origin can prompt again.
+
+**Body** detects likely binary content. **Raw** shows UTF-8 text and **Hex**
+shows the first 12 KiB. Download saves the complete original response, even
+for an HTTP error. A masked display can hide data that remains in a download.
+Treat downloaded files as untrusted. An incomplete response has no download.
+Save any needed bytes before sending again, closing the tab or signing out.

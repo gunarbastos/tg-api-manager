@@ -213,6 +213,23 @@ export function Editor({
   if (item.kind !== "environment") tabs.push("Docs", "Swagger UI");
   return (
     <div className="editor">
+      {t.filePrompt && (
+        <Modal close={() => t.filePrompt?.finish(0)}>
+          <h2>Review local files</h2>
+          <p>{t.filePrompt.message}</p>
+          <footer>
+            <button onClick={() => t.filePrompt?.finish(0)}>Cancel</button>
+            <button className="primary" onClick={() => t.filePrompt?.finish(1)}>
+              {t.filePrompt.accept}
+            </button>
+            {t.filePrompt.other && (
+              <button onClick={() => t.filePrompt?.finish(2)}>
+                {t.filePrompt.other}
+              </button>
+            )}
+          </footer>
+        </Modal>
+      )}
       {t.confirm && (
         <Modal close={() => t.confirm?.finish(false)}>
           <h2>Confirm OAuth request</h2>
@@ -402,7 +419,7 @@ export function Editor({
                 </>
               )}
               {t.pane === "Body" && !s.book?.unsupportedBody && (
-                <Body d={d} change={change} />
+                <Body key={t.key} d={d} change={change} context={{ c, t }} />
               )}
               {t.pane === "Headers" && (
                 <Headers
@@ -478,6 +495,7 @@ export function Editor({
                   capture({ c, t }, true);
                 }}
                 key={t.key}
+                client={c}
                 result={t.result}
                 report={t.report}
               />
@@ -497,7 +515,7 @@ export function Editor({
               <input
                 type="number"
                 min="1"
-                max="300"
+                max="3600"
                 value={t.timeout || ""}
                 onChange={(e) => {
                   c.patch(t, { timeout: Number(e.target.value) });
@@ -508,8 +526,12 @@ export function Editor({
             {(t.alternative || t.authChoice) && (
               <small>Temporary settings active</small>
             )}
-            <span role="alert">{t.failure}</span>
-            {t.running && <small>{t.report?.phase ?? "Sending"}…</small>}
+            <span role="alert">
+              {t.failure ||
+                (t.running
+                  ? (t.progress || t.report?.phase || "Sending") + "…"
+                  : "")}
+            </span>
             {t.report?.verify === false && (
               <small className="tls-off">
                 ⚠ Sent with TLS verification off

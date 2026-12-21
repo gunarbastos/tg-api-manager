@@ -1,3 +1,5 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
 // TGAM API and target transfers never share handles, cookies, connection pools or credentials.
 use curl::{
     easy::{Easy2, Handler, HttpVersion, List, WriteError},
@@ -22,6 +24,8 @@ const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Deserialize)]
 pub struct Request {
+    #[serde(skip)]
+    pub job: Option<crate::payload::Shared>,
     pub method: String,
     pub address: String,
     pub headers: Vec<(String, String)>,
@@ -30,6 +34,12 @@ pub struct Request {
 }
 #[derive(Serialize, Debug)]
 pub struct Response {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
+    pub truncated: bool,
+    pub incomplete: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trace: Vec<Value>,
     pub status: u32,
     #[serde(rename = "statusText")]
     pub status_text: String,
@@ -49,6 +59,8 @@ impl Response {
 }
 #[derive(Default)]
 struct Sink {
+    job: Option<crate::payload::Shared>,
+    error: Option<String>,
     status_text: String,
     headers: Vec<(String, String)>,
     buffer: Vec<u8>,
@@ -57,7 +69,34 @@ struct Sink {
     overflow: bool,
 }
 impl Handler for Sink {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, curl::easy::ReadError> {
+        if let Some(job) = &self.job {
+            return job.lock().unwrap().read(buf).map_err(|e| {
+                self.error = Some(e);
+                curl::easy::ReadError::Abort
+            });
+        }
+        Ok(0)
+    }
     fn write(&mut self, data: &[u8]) -> Result<usize, WriteError> {
+        if let Some(job) = &self.job {
+            let total = self
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("Content-Length"))
+                .and_then(|(_, v)| v.parse().ok())
+                .unwrap_or(0);
+            let n = match job.lock().unwrap().receive(data, total) {
+                Ok(n) => n,
+                Err(e) => {
+                    self.error = Some(e);
+                    return Ok(0);
+                }
+            };
+            self.buffer
+                .extend(&data[..n.min(self.limit.saturating_sub(self.buffer.len()))]);
+            return Ok(n);
+        }
         if self.buffer.len() + data.len() > self.limit {
             self.overflow = true;
             return Ok(0);
@@ -246,7 +285,11 @@ fn once(
     deadline: Instant,
     limit: usize,
 ) -> Outcome<Response> {
+    if let Some(job) = &req.job {
+        job.lock().unwrap().start()?
+    }
     let mut easy = Easy2::new(Sink {
+        job: req.job.clone(),
         limit,
         ..Sink::default()
     });
@@ -266,7 +309,15 @@ fn once(
     easy.http_version(HttpVersion::V11).map_err(net)?;
     easy.ssl_verify_peer(req.verify).map_err(net)?;
     easy.ssl_verify_host(req.verify).map_err(net)?;
-    if req.method == "HEAD" && req.body.is_empty() {
+    if let Some(job) = &req.job
+        && job.lock().unwrap().upload
+    {
+        easy.upload(true).map_err(net)?;
+        if req.method == "HEAD" {
+            easy.ignore_content_length(true).map_err(net)?;
+        }
+        easy.in_filesize(job.lock().unwrap().size).map_err(net)?;
+    } else if req.method == "HEAD" && req.body.is_empty() {
         easy.nobody(true).map_err(net)?;
     } else if !req.body.is_empty()
         || matches!(req.method.as_str(), "POST" | "PUT" | "PATCH" | "QUERY")
@@ -299,18 +350,36 @@ fn once(
     if easy.get_ref().overflow {
         return Err("Response exceeds the size limit.".into());
     }
-    result.ok_or("No HTTP result.")?.map_err(net)?;
+    if let Some(error) = easy.get_mut().error.take() {
+        return Err(error);
+    }
+    let incomplete = req
+        .job
+        .as_ref()
+        .is_some_and(|j| j.lock().unwrap().incomplete);
+    if !incomplete {
+        result.ok_or("No HTTP result.")?.map_err(net)?;
+    }
     let status = easy.response_code().map_err(net)?;
     let sink = easy.get_mut();
     if req.method == "HEAD" {
         sink.buffer.clear();
     }
+    let bytes = req
+        .job
+        .as_ref()
+        .map_or(sink.buffer.len(), |j| j.lock().unwrap().received as usize);
     Ok(Response {
+        bytes,
+        raw: req.job.as_ref().map(|_| STANDARD.encode(&sink.buffer)),
+        truncated: incomplete || bytes > sink.buffer.len(),
+        incomplete,
+        trace: vec![],
         status,
         status_text: std::mem::take(&mut sink.status_text),
         url: url.to_string(),
         headers: std::mem::take(&mut sink.headers),
-        bytes: sink.buffer.len(),
+
         body: String::from_utf8_lossy(&sink.buffer).into_owned(),
         elapsed: 0,
     })
@@ -347,7 +416,7 @@ pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
     )
 }
 pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
-    if !(1..=300).contains(&seconds)
+    if !(1..=3600).contains(&seconds)
         || !matches!(
             req.method.as_str(),
             "GET" | "QUERY" | "POST" | "PATCH" | "PUT" | "DELETE" | "HEAD" | "OPTIONS"
@@ -371,32 +440,54 @@ pub fn preview(req: Request, cancel: &Cancel) -> Outcome<Response> {
         2 * MIB,
     )
 }
-pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
+pub fn execute(req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
     validate(&req, seconds)?;
     let mut url = parse(&req.address)?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(seconds);
-    for _ in 0..=5 {
+    let mut trace = vec![];
+    for hop in 0..=5 {
         let mut res = once(&req, &url, cancel, deadline, 2 * MIB)?;
-        if let Some(location) = res
-            .header("location")
-            .filter(|_| matches!(res.status, 301 | 302 | 303 | 307 | 308))
-        {
-            let next = url.join(location).map_err(|_| "Invalid redirect.")?;
-            if next.origin() != url.origin() {
-                return Err("Blocked redirect to another origin.".into());
-            }
-            url = parse(next.as_str())?;
-            if (res.status == 303 && req.method != "HEAD")
-                || (matches!(res.status, 301 | 302) && req.method == "POST")
+        if let Some(job) = &req.job {
+            let j = job.lock().unwrap();
+            let mut headers = req.headers.clone();
+            headers.push((
+                "Host".into(),
+                url.host_str().unwrap_or("").to_string()
+                    + &url.port().map(|n| format!(":{n}")).unwrap_or_default(),
+            ));
+            headers.push(("Accept-Encoding".into(), "identity".into()));
+            headers.push(("Connection".into(), "close".into()));
+            if j.upload
+                || !req.body.is_empty()
+                || matches!(req.method.as_str(), "POST" | "PATCH" | "QUERY" | "PUT")
             {
-                req.method = "GET".into();
-                req.body.clear();
+                headers.push(("Content-Length".into(), j.size.to_string()))
             }
-        } else {
-            res.elapsed = start.elapsed().as_millis();
-            return Ok(res);
+            trace.push(json!({"url":url.as_str(),"method":req.method,"headers":headers,"status":res.status,"preview":j.preview,"bytes":j.size,"warnings":j.warnings}));
         }
+        if hop < 5
+            && !res.incomplete
+            && matches!(res.status, 301 | 302 | 303 | 307 | 308)
+            && (res.status != 303
+                || matches!(req.method.as_str(), "HEAD" | "GET")
+                    && req.body.is_empty()
+                    && !req.job.as_ref().is_some_and(|j| j.lock().unwrap().upload))
+            && let Some(location) = res.header("location")
+            && let Ok(next) = url.join(location)
+            && next.origin() == url.origin()
+            && next.username().is_empty()
+            && next.password().is_none()
+        {
+            url = parse(next.as_str())?;
+            continue;
+        }
+        if let Some(j) = &req.job {
+            j.lock().unwrap().finish()
+        }
+        res.trace = trace;
+        res.elapsed = start.elapsed().as_millis();
+        return Ok(res);
     }
     Err("Too many redirects.".into())
 }
@@ -411,6 +502,7 @@ mod tests {
     };
     fn request(port: u16, method: &str) -> Request {
         Request {
+            job: None,
             address: format!("http://127.0.0.1:{port}/products?tag=a&tag=b"),
             method: method.to_string(),
             body: "São Paulo".into(),
@@ -465,6 +557,40 @@ mod tests {
             assert_eq!(res.bytes, if method == "HEAD" { 0 } else { 2 });
             listener.join().unwrap();
         }
+    }
+    #[test]
+    fn binary_query_redirect_replays_exact_bytes_and_keeps_error() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut req = request(server.local_addr().unwrap().port(), "QUERY");
+        req.body.clear();
+        req.job = Some(crate::payload::preview(&json!({"binary":"AP8ADQ=="})).unwrap());
+        let listener = thread::spawn(move || {
+            for status in ["307 Redirect\r\nLocation: /next", "422 Test"] {
+                let (mut stream, _) = server.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut buf = [0; 2048];
+                while !bytes.ends_with(b"\r\n\r\n\0\xff\0\r") {
+                    let n = stream.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                assert!(bytes.starts_with(b"QUERY "));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                stream.write_all(b"\0\xff\x80").unwrap();
+            }
+        });
+        let res = execute(req, 3, &Cancel::default()).unwrap();
+        assert_eq!(res.status, 422);
+        assert_eq!(res.trace.len(), 2);
+        assert_eq!(res.raw.unwrap(), "AP+A");
+        listener.join().unwrap();
     }
     #[test]
     fn policy() {
@@ -523,11 +649,12 @@ mod tests {
                 let _ = stream.read(&mut [0; 2048]).unwrap();
                 let _ = stream.write_all(response.as_bytes());
             });
-            assert!(
-                execute(req, 3, &Cancel::default())
-                    .unwrap_err()
-                    .contains(expected)
-            );
+            let result = execute(req, 3, &Cancel::default());
+            if expected == "Blocked redirect" {
+                assert_eq!(result.unwrap().status, 307)
+            } else {
+                assert!(result.unwrap_err().contains(expected))
+            }
             listener.join().unwrap();
         }
         let server = TcpListener::bind("127.0.0.1:0").unwrap();

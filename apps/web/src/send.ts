@@ -47,14 +47,30 @@ function failure(r: Failure): TransferFailure {
   };
 }
 
+import { fileSend } from "./files";
 export async function send(
   c: Client,
   t: Tab,
   controller: AbortController,
   skip: boolean,
 ) {
+  const id = crypto.randomUUID();
+  const files = fileSend(c, t, id, controller.signal);
+  try {
+    await run(files, id, c, t, controller, skip);
+  } finally {
+    files.finish();
+  }
+}
+async function run(
+  files: ReturnType<typeof fileSend>,
+  id: string,
+  c: Client,
+  t: Tab,
+  controller: AbortController,
+  skip: boolean,
+) {
   const { signal } = controller,
-    id = crypto.randomUUID(),
     started = Math.round(performance.now());
   let item = structuredClone(t.item);
   if (t.alternative)
@@ -63,6 +79,7 @@ export async function send(
       mode: t.alternative.mode,
       body: t.alternative.body,
       form: t.alternative.form,
+      ...(t.alternative.payload ? { payload: t.alternative.payload } : {}),
     };
   if (t.authChoice) item.settings.auth = t.authChoice;
   const environment = c.environment,
@@ -101,6 +118,7 @@ export async function send(
   ];
   const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
   const program: Program = {
+    files: files.metadata,
     id,
     item,
     location: desktop ? "desktop" : "server",
@@ -196,6 +214,7 @@ export async function send(
     }
   }
   const request: Execution = {
+    transfer: files.transfer,
     item,
     environment,
     timeout: initialTimeout,
@@ -253,15 +272,33 @@ export async function send(
       }
       report.phase = attempt === 1 ? "Sending" : "Retrying";
       update();
+      await files.prepare(request.item.request);
       const execute = (confirmed?: string) =>
-        c.call<Result | Confirmation | Failure>(
+        c.call<Result | Confirmation | Failure | { destination: string }>(
           "/execute",
-          { ...request, confirmed },
+          {
+            ...request,
+            confirmed,
+            transfer:
+              desktop || files.transfer.origin
+                ? files.transfer
+                : { id, files: {} },
+          },
           "POST",
           signal,
         );
       let result = await execute();
-      if ("confirm" in result) {
+      let stamp: string | undefined;
+      for (let round = 0; round < 3; round++) {
+        if ("destination" in result) {
+          await files.destination(result.destination, request.timeout);
+          result = await execute(stamp);
+          continue;
+        }
+        if (!("confirm" in result)) break;
+        if (stamp)
+          throw Error("Destination or token changed. Review and send again.");
+
         const message = result.confirm;
         const accepted = await new Promise<boolean>((finish) => {
           if (signal.aborted || c.environment !== environment) {
@@ -282,7 +319,8 @@ export async function send(
           controller.abort();
           throw new RequestError(400, "Request cancelled.");
         }
-        result = await execute(result.stamp);
+        stamp = result.stamp;
+        result = await execute(stamp);
         if ("confirm" in result)
           throw new RequestError(
             409,
@@ -290,9 +328,15 @@ export async function send(
           );
       }
       signal.throwIfAborted();
+      if ("destination" in result || "confirm" in result)
+        throw Error("Review destination and send again.");
       report.http = (report.http ?? 0) + result.elapsed;
       const error = "transport" in result ? failure(result) : null;
       const response = "transport" in result ? null : result;
+      if (response?.trace) {
+        files.trace.push(...response.trace);
+        response.trace = files.trace.slice();
+      }
       if (response && !scripted) delete response.url;
       c.patch(t, { result: response, failure: error?.message ?? "" });
       if (scripted) {

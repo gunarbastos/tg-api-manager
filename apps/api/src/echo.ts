@@ -1,3 +1,4 @@
+import { payloadLab } from "./payload-lab.js";
 import { createServer } from "node:http";
 
 import { provider } from "./oauth-fixture.js";
@@ -7,6 +8,10 @@ export function echoService(
   publicOnly = false,
 ) {
   return createServer((req, res) => {
+    if (!publicOnly && req.url?.startsWith("/payload/")) {
+      payloadLab(req, res, executionHost);
+      return;
+    }
     const parts: Buffer[] = [];
     let size = 0;
     req.on("data", (b: Buffer) => {

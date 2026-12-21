@@ -46,7 +46,7 @@ Each source is a strict synchronous JavaScript function with `tgam` and `console
 | `url`       | Full template including query and fragment. Assignment updates the ordered params. The fragment stays off the wire.                    |
 | `base`      | URL before query and fragment. Assignment preserves params.                                                                            |
 | `path`      | Path starting with `/`, without query or fragment. Set an explicit HTTP(S) base or `{{host}}/path` first if the boundary is ambiguous. |
-| `timeout`   | Integer seconds from 1 to 300 for HTTP.                                                                                                |
+| `timeout`   | Integer seconds from 1 to 3600 for HTTP.                                                                                               |
 | `verifyTLS` | Boolean for this target. False produces a warning. Installation TLS stays separate.                                                    |
 
 ### Headers, params and form rows
@@ -74,7 +74,7 @@ r.body.setJson({ limit: 2 });
 
 ### Body
 
-`tgam.request.body.mode` returns None, JSON, Text, XML or Form. `raw` returns text, an encoded form or an empty string. `json()` parses a fresh value or throws. Set **Content-Type explicitly**, including on QUERY. Every setter below returns undefined and accepts a final optional `{ resolve: false }` to send literal braces. The default substitutes `{{name}}` once.
+`tgam.request.body.mode` returns None, JSON, Text, XML, Form, Multipart or Binary. `raw` returns text, an encoded form or an empty string. `json()` parses a fresh value or throws. Set **Content-Type explicitly** for text and Form, including on QUERY. Every setter below returns undefined and accepts a final optional `{ resolve: false }` to send literal braces. The default substitutes `{{name}}` once.
 
 - `setJson(value, options?)` serializes a JSON value. `setText(text, options?)` and `setXml(text, options?)` select the corresponding text mode.
 - `setRaw(text, options?)` keeps JSON, XML or Text and otherwise selects Text. Use it to send malformed data deliberately.
@@ -126,7 +126,7 @@ In the next pre-request use `tgam.request.body.setRaw(tgam.session.get("nextBody
 
 ## Request outcome and retry
 
-The script sees the original target body as UTF-8 text and all response headers, including Authorization and each Set-Cookie. Display masking is separate. The credential stores still have no script getters. For a login response with a disposable JWT, select an environment and use `tgam.environment.set("labJwt", tgam.response.json().token)` to reuse the complete value in `{{labJwt}}`. Environment writes are shared. For a private workflow in the current tab use `tgam.session.set("labJwt", token)` instead.
+The script sees the original target preview as UTF-8 text and all response headers, including Authorization and each Set-Cookie. Display masking is separate. The credential stores still have no script getters. For a login response with a disposable JWT, select an environment and use `tgam.environment.set("labJwt", tgam.response.json().token)` to reuse the complete value in `{{labJwt}}`. Environment writes are shared. For a private workflow in the current tab use `tgam.session.set("labJwt", token)` instead.
 
 | API                                                        | Post-response behavior                                                                                                                                                                           |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -171,4 +171,45 @@ tgam.test("Expected rejection", (result) => {
 
 **Settings → Script timeout per phase** defaults to 5 seconds (1–60). Each phase has its own budget, separate from HTTP and OAuth waits. **Cancel** stops the active step. A 64 MiB Wasm memory ceiling, 54 MiB JS heap limit, stack and instruction limits can stop work earlier. Diagnostic output is bounded. Large input, expanded variables or clones can exhaust memory.
 
-Scripts run on Send without an extra trust prompt, including changes by teammates. Review shared scripts and destinations before using real credentials. A script can redirect an authenticated request or share response data. The display and history can mask known credential reflections. Scripts receive the original target response, including any reflected secrets. Logging or saving a returned credential can disclose it. Never paste secrets into code or logs. History and drafts can retain source and history can retain response data. Reports, session variables and live functions are never restored.
+Scripts run on Send without an extra trust prompt, including changes by teammates. Review shared scripts and destinations before using real credentials. A script can redirect an authenticated request or share response data. The display and history can mask known credential reflections. Scripts receive the original target preview, including any reflected secrets. Logging or saving a returned credential can disclose it. Never paste secrets into code or logs. History and drafts can retain source and history can retain response data. Reports, session variables and live functions are never restored.
+
+## Multipart and binary
+
+Use `tgam.request.body.multipart.rows()` for ordered copies. A file row
+has `file.available` and `file.size` in bytes. A selected empty file has
+size zero and can be available. The metadata reflects the start of Send.
+The picker, paths, selected filenames, tokens, file bytes and downloads
+are unavailable to scripts. A custom outgoing filename is shared text.
+
+Before sending, use `addText(key, value)`, `move(from, to)`,
+`remove(index)` for text rows or `update(index, patch)` on the multipart
+object. Indices start at zero. Supported changes are key, enabled, value
+for text, headers as an array of field rows, filename and contentType.
+Use null to omit a filename or content type. Disable a file row to skip
+it. Scripts cannot select or introduce local files.
+
+```js
+const parts = tgam.request.body.multipart;
+parts.addText("tag", "review");
+parts.update(0, { value: "revised" });
+```
+
+For Binary, `tgam.request.body.file` is file metadata or null. Read inline
+hex with `tgam.request.body.hex` or use `setHex("00 ff")` on the body
+to replace the outgoing bytes. Whitespace is ignored and variables do
+not expand. The raw text accessor does not read binary or multipart data.
+
+After a response, `tgam.response.hex(offset = 0, length = 32)` reads
+lowercase hex for a byte range in the first 2 MiB. A range past the
+preview throws. `truncated` signals a partial preview. `incomplete` means
+the download itself is incomplete. `json()` throws for a truncated preview.
+HTTP errors still reach the post-response phase. A target can echo file
+contents and credentials into this preview. Avoid logging or sharing them.
+A retry reuses the selected file and stops if it cannot be replayed safely.
+
+```js
+const r = tgam.response;
+if (r && r.bytes >= 4) {
+  tgam.test("ZIP signature", () => tgam.expect(r.hex(0, 4)).toBe("504b0304"));
+}
+```

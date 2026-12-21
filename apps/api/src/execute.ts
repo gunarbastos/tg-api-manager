@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { responseLimit, type Job } from "./transfers.js";
+import type { Trace, Execution } from "../../../common/api/rest.js";
+type Run = { job: Job; plan: ReturnType<Job["plan"]>; trace: Trace[] };
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import * as http from "node:http";
@@ -57,7 +61,7 @@ export function allowed(ip: string, host: string, config: Policy) {
 }
 const reserved =
   /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length|accept-encoding)$/i;
-function outgoing(input: Prepared, url: URL) {
+function outgoing(input: Prepared, url: URL, run?: Run) {
   const headers: string[] = [
     "Host",
     url.host,
@@ -77,8 +81,15 @@ function outgoing(input: Prepared, url: URL) {
     }
     headers.push(key, value);
   }
-  if (input.body || ["POST", "PUT", "PATCH", "QUERY"].includes(input.method))
-    headers.push("Content-Length", String(Buffer.byteLength(input.body)));
+  if (
+    input.payload ||
+    input.body ||
+    ["POST", "PUT", "PATCH", "QUERY"].includes(input.method)
+  )
+    headers.push(
+      "Content-Length",
+      String(run?.plan.size ?? Buffer.byteLength(input.body)),
+    );
   if (
     Buffer.byteLength(headers.join(" ")) > 65536 ||
     Buffer.byteLength(input.body) > 1048576 ||
@@ -93,8 +104,9 @@ function sendOnce(
   ip: string,
   signal: AbortSignal,
   verify: boolean,
+  run?: Run,
 ) {
-  const headers = outgoing(input, url);
+  const headers = outgoing(input, url, run);
   // Connect to the checked address, keeping the original Host and TLS name.
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   const options: https.RequestOptions = {
@@ -112,34 +124,96 @@ function sendOnce(
   return new Promise<Result>((resolve, reject) => {
     const send = url.protocol === "https:" ? https.request : http.request;
     const req = send(options, (res) => {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      res.on("error", reject);
-      res.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > 2097152) {
-          res.destroy(new Problem("Response exceeds 2 MiB.", 502));
-          return;
+      void (async () => {
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        let incomplete = false;
+        if (run) {
+          run.job.reset();
+          run.job.progress = {
+            phase: "Receiving",
+            bytes: 0,
+            total: Number(res.headers["content-length"] ?? 0),
+          };
         }
-        chunks.push(chunk);
-      });
-      res.on("end", () => {
+        for await (const part of res as AsyncIterable<Buffer>) {
+          const chunk = part.subarray(0, Math.max(0, responseLimit - bytes));
+          if (bytes < 2097152) chunks.push(chunk.subarray(0, 2097152 - bytes));
+          bytes += chunk.length;
+          if (run) {
+            run.job.progress.bytes = bytes;
+            run.job.updated = Date.now();
+            await run.job.response.write(chunk);
+          } else if (bytes > 2097152)
+            throw new Problem("Response exceeds 2 MiB.", 502);
+          if (chunk.length !== part.length) {
+            incomplete = true;
+            break;
+          }
+        }
         const rows: [string, string][] = [];
         for (let i = 0; i < res.rawHeaders.length; i += 2)
           rows.push([res.rawHeaders[i] ?? "", res.rawHeaders[i + 1] ?? ""]);
+        const buf = Buffer.concat(chunks);
+        if (run)
+          run.trace.push({
+            method: input.method,
+            url: url.href,
+            status: res.statusCode ?? 0,
+            headers: Array.from({ length: headers.length / 2 }, (_, i) => [
+              headers[2 * i] ?? "",
+              headers[2 * i + 1] ?? "",
+            ]),
+            bytes: run.plan.size,
+            preview: run.plan.preview,
+            warnings: input.payload?.warnings ?? [],
+          });
         resolve({
           status: res.statusCode ?? 0,
           statusText: res.statusMessage ?? "",
           url: url.href,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body: buf.toString("utf8"),
           headers: rows,
           elapsed: 0,
           bytes,
+          ...(run
+            ? {
+                raw: buf.toString("base64"),
+                truncated: bytes > 2097152 || incomplete,
+                incomplete,
+              }
+            : {}),
         });
-      });
+      })().catch(reject);
     });
     req.on("error", reject);
-    req.end(input.body);
+    if (run && input.payload) {
+      const progress = (run.job.progress = {
+        phase: "Sending",
+        bytes: 0,
+        total: run.plan.size,
+      });
+      void (async () => {
+        for await (const chunk of run.plan.read()) {
+          signal.throwIfAborted();
+          if (req.destroyed) return;
+          if (!req.write(chunk)) await once(req, "drain", { signal });
+          progress.bytes += chunk.length;
+          run.job.updated = Date.now();
+        }
+        req.end();
+      })().catch((e: unknown) =>
+        req.destroy(e instanceof Error ? e : Error("Read failed.")),
+      );
+    } else {
+      if (run)
+        run.job.progress = {
+          phase: "Sending",
+          bytes: run.plan.size,
+          total: run.plan.size,
+        };
+      req.end(input.body);
+    }
   });
 }
 export async function execute(
@@ -149,6 +223,8 @@ export async function execute(
   config: Policy = policy(),
   verify = true,
   redirectsAllowed = true,
+  job?: Job,
+  transfer?: Execution["transfer"],
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
@@ -164,6 +240,12 @@ export async function execute(
       "Enter an HTTP or HTTPS URL without embedded credentials.",
     );
   let target = url;
+  const run: Run | undefined =
+    job && transfer
+      ? { job, plan: job.plan(input, transfer), trace: [] }
+      : undefined;
+  if (input.payload && !run)
+    throw new Problem("Payload transfer context required.");
   try {
     for (let redirects = 0; redirects <= 5; redirects++) {
       signal.throwIfAborted();
@@ -200,33 +282,34 @@ export async function execute(
         addresses[0].address,
         signal,
         verify,
+        run,
       );
       const location = response.headers.find(
         ([k]) => k.toLowerCase() === "location",
       )?.[1];
+      const next = location ? URL.parse(location, target) : null;
+      const stop303 =
+        response.status === 303 &&
+        (!["GET", "HEAD"].includes(input.method) ||
+          !!input.body ||
+          !!input.payload);
       if (
+        response.incomplete ||
         !redirectsAllowed ||
         !location ||
-        ![301, 302, 303, 307, 308].includes(response.status)
-      )
-        return { ...response, elapsed: Math.round(performance.now() - start) };
-      const next = URL.parse(location, target);
-      if (
+        ![301, 302, 303, 307, 308].includes(response.status) ||
         !next ||
-        next.protocol !== url.protocol ||
         next.origin !== url.origin ||
         next.username ||
-        next.password
+        next.password ||
+        stop303 ||
+        redirects === 5
       )
-        throw new Problem(
-          "Blocked redirect to another origin or invalid destination.",
-          403,
-        );
-      if (
-        (response.status === 303 && input.method !== "HEAD") ||
-        ([301, 302].includes(response.status) && input.method === "POST")
-      )
-        input = { ...input, body: "", method: "GET" };
+        return {
+          ...response,
+          elapsed: Math.round(performance.now() - start),
+          ...(run ? { trace: run.trace } : {}),
+        };
       target = next;
     }
     throw new Problem("Too many redirects.", 502);
@@ -247,5 +330,7 @@ export async function execute(
         ". Check the server network, URL and TLS certificate.",
       502,
     );
+  } finally {
+    run?.job.finish();
   }
 }

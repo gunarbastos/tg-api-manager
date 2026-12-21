@@ -7,7 +7,14 @@ export interface Example {
   description: string;
   publication: "None" | "Full" | "Request Only" | "Response Only";
   input?: { request: Definition; headers: Field[] };
-  output?: { status: number; reason: string; headers: Field[]; body: string };
+  output?: {
+    status: number;
+    reason: string;
+    headers: Field[];
+    bytes?: number;
+    hex?: string;
+    body: string;
+  };
   publicInput?: Example["input"];
   publicOutput?: Example["output"];
 }
@@ -51,6 +58,7 @@ export interface Book {
   foreign?: Partial<
     Record<Phase, { source: string; format: string; converted: string }>
   >;
+  originalBody?: string;
   unsupportedBody?: string;
   unsupportedAuth?: string;
   media?: string;
@@ -62,7 +70,7 @@ export type Unit = Omit<Item, "kind"> & {
 };
 export interface Packet {
   format: "TGAM";
-  version: "1.0";
+  version: "1.0" | "1.1";
   source: string;
   complete: boolean;
   items: Unit[];

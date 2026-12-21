@@ -1,4 +1,5 @@
 mod oauth;
+mod payload;
 mod scripts;
 mod storage;
 mod transport;
@@ -21,6 +22,7 @@ struct Session {
     remember: bool,
     warning: String,
     workspaces: HashSet<String>,
+    files: payload::Files,
     oauth: oauth::Slots,
     scripts: HashMap<String, scripts::Worker>,
     tasks: HashMap<String, Cancel>,
@@ -352,8 +354,13 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         let mut payload = body.clone();
         payload["verify"] = json!(true);
-        let request: Request = serde_json::from_value(payload).map_err(|_| "Invalid transfer.")?;
+        let mut request: Request =
+            serde_json::from_value(payload).map_err(|_| "Invalid transfer.")?;
+        request.job = Some(payload::preview(body)?);
         let result = transport::preview(request, &cancel)?;
+        if result.truncated {
+            return Err("Response too large for preview.".into());
+        }
         return Ok(json!({"status":200,"data":result}));
     }
     let mut headers = vec![
@@ -368,10 +375,18 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         headers.push(("X-TGAM-User".into(), user.clone()));
     }
     let req = Request {
+        job: None,
         method: method.into(),
         address: format!("{url}/api{}", path.replace("/execute", "/prepare")),
         body: if oauth_action {
             json!({"item":body["item"],"environment":body["environment"]}).to_string()
+        } else if execution {
+            let mut filtered = body.clone();
+            if let Some(map) = filtered.as_object_mut() {
+                map.remove("transfer");
+                map.insert("nativeFiles".into(), json!(true));
+            }
+            filtered.to_string()
         } else if body.is_null() {
             String::new()
         } else {
@@ -393,6 +408,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
     {
         s.oauth.clear();
+        s.files = Default::default();
         s.scripts.clear();
         s.user.clear();
         s.workspaces.clear();
@@ -467,6 +483,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         if s.user != account {
             s.workspaces.clear();
             s.oauth.clear();
+            s.files = Default::default();
             s.scripts.clear();
             s.user = account.into();
             s.key = match store.key(server, account) {
@@ -534,8 +551,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         return oauth::run(d, label, data, &data_out, None, &cancel);
     }
     if execution {
-        drop(lock);
-        let request: Request =
+        let mut request: Request =
             serde_json::from_value(data_out.clone()).map_err(|_| "Invalid prepared request.")?;
         if body["item"]["request"]["method"] != request.method {
             return Err("Unexpected prepared method.".into());
@@ -543,6 +559,29 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         if body["verify"] != request.verify {
             return Err("Unexpected prepared TLS policy.".into());
         }
+        if body["transfer"].is_object() {
+            if data_out["payload"]["segments"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["file"].is_string()))
+            {
+                let target = tauri::Url::parse(&request.address)
+                    .map_err(|_| "Invalid file destination.")?
+                    .origin()
+                    .ascii_serialization();
+                if body["transfer"]["origin"] != target {
+                    return Ok(json!({"status":200,"data":{"destination":target}}));
+                }
+            }
+            request.job = Some(payload::prepare(
+                s,
+                path.split('/').nth(2).unwrap_or(""),
+                body,
+                &data_out,
+            )?);
+        } else if data_out["payload"].is_object() {
+            return Err("Upgrade desktop for binary transfers.".into());
+        }
+        drop(lock);
         if data_out.get("oauth").is_some() {
             return oauth::run(d, label, data, &data_out, Some(request), &cancel);
         }
@@ -594,6 +633,10 @@ async fn local(
         let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
         if s.user.is_empty() || s.user != text(&data, "user") || s.server != text(&data, "server") {
             return Err(EXPIRED.into());
+        }
+        if text(&data, "action") == "payload" {
+            drop(d);
+            return payload::action(&state, window.label(), &data);
         }
         if text(&data, "action") == "export" {
             use base64::{Engine, engine::general_purpose::STANDARD};

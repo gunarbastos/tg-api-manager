@@ -123,7 +123,8 @@ test("vendor import separates scripts, URL choices, unsupported bodies and crede
     /\/\/ pm.sessionUnsupported/,
   );
   assert.match(b.items[1].settings.scripts.post.code, /tgam.session.set/);
-  assert.match(b.items[2].settings.book.unsupportedBody, /placeholder.txt/);
+  assert.match(b.items[2].settings.book.originalBody, /placeholder.txt/);
+  assert.equal(b.items[2].request.mode, "Multipart");
   assert.equal(b.items[4].request.body, "hello");
   assert.doesNotMatch(JSON.stringify(b), /EXCLUDE-ME/);
   const finding = scan(b.items).find((f) =>
@@ -241,4 +242,58 @@ test("older operation and collection formats, unsupported versions and unsafe ke
     assert.ok(result.issues.length);
     assert.equal(result.items.length, 0);
   }
+});
+test("multipart interchange keeps duplicate slots without granting a file binding", async () => {
+  const { promote, schemaFor, specPayload } = await load("payload");
+  const { items } = study("04-requestly.json");
+  const u = items[1];
+  u.request = promote(
+    JSON.stringify({
+      mode: "formdata",
+      formdata: [
+        { key: "tag", value: "one" },
+        { key: "attachment", type: "file", src: "/private/local.pdf" },
+        { key: "tag", value: "two" },
+      ],
+    }),
+    u.request,
+  );
+  const packet = { items: [...blank.items, ...items], links: [], version: 1 },
+    selected = new Set(items.map((x) => x.id));
+  const write = (format) => generate(packet, selected, { ...initial, format });
+  assert.throws(() => write("TGAM Native JSON 1.0"), /1.1/);
+  for (const format of [
+    "TGAM Native JSON",
+    "Postman Collection 2.1",
+    "Requestly Collection 1.0.0",
+  ]) {
+    const result = write(format);
+    assert.doesNotMatch(result.source, /local\.pdf|private/);
+    if (format === "TGAM Native JSON") assert.equal(result.data.version, "1.1");
+    const imported = read(
+      [{ name: "test.json", content: result.source }],
+      defaults,
+    );
+    const d = imported.items.find((x) => x.kind === "request").request;
+    assert.equal(d.mode, "Multipart", format);
+    assert.deepEqual(
+      d.payload.parts.map((x) => [x.key, x.kind, x.value]),
+      [
+        ["tag", "Text", "one"],
+        ["attachment", "File", ""],
+        ["tag", "Text", "two"],
+      ],
+    );
+  }
+  const media = "multipart/form-data",
+    schema = schemaFor(u.request, "3.2.0").content[media];
+  const restored = specPayload(media, schema, newItem("request").request);
+  assert.deepEqual(
+    restored.payload.parts.map((p) => p.key),
+    ["tag", "attachment", "tag"],
+  );
+  assert.equal(
+    promote('{"mode":"file","file":{"content":"abc"}}', u.request),
+    null,
+  );
 });

@@ -353,3 +353,27 @@ test("only one explicit retry, preserving the run and re-resolving staged variab
   assert.equal(last.changes[0].before, null);
   assert.equal(last.events[0].kind, "warn");
 });
+
+test("binary and multipart operations stay in the guest, typed bytes and truncation are explicit", () => {
+  const [pre, post, again] = run(
+    'tgam.request.body.multipart.addText("tag","v");tgam.request.body.multipart.update(0,{value:"two",contentType:"text/plain"})',
+    'if(tgam.execution.attempt===1)return tgam.request.retry();tgam.assert(tgam.response.hex(0,3)==="00ff41");let blocked=false;try{tgam.response.json()}catch{blocked=true}tgam.assert(blocked)',
+    undefined,
+    {
+      response: {
+        headers: [],
+        status: 200,
+        body: "{}",
+        raw: "AP9B",
+        bytes: 8,
+        truncated: true,
+      },
+      error: null,
+    },
+  );
+  assert.equal(pre.request.payload.parts[0].value, "two");
+  assert.equal(post.retry, true);
+  assert.equal(again.failure, undefined);
+  const [hex] = run('tgam.request.body.setHex("00 ff")');
+  assert.equal(hex.request.payload.hex, "00ff");
+});

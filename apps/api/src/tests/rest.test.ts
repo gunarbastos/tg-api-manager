@@ -199,7 +199,7 @@ void test("real method bytes, response limits, redirects, managed headers and ca
     (await run("/redirect", { method: "QUERY", body: "abc" })).body,
     /"method":"QUERY"/,
   );
-  await assert.rejects(run("/blocked"), /Blocked redirect/);
+  assert.equal((await run("/blocked")).status, 307);
   await assert.rejects(
     run("/echo", { headers: [["Host", "other"]] }),
     /transport-managed/,
@@ -272,3 +272,56 @@ void test(
     await assert.rejects(run(), /TLS certificate/);
   },
 );
+
+import {
+  emptyPayload,
+  part,
+  buildPayload,
+  compactHex,
+  validPayload,
+} from "../../../../common/api/payload.js";
+void test("Ordered multipart bytes preserve empty fields, duplicates and deliberate header overrides", () => {
+  const d = newItem("request").request;
+  const p = emptyPayload();
+  d.mode = "Multipart";
+  d.payload = p;
+  p.parts = [
+    part("Text", ""),
+    { ...part("Text", "tag"), value: "one\ntwo" },
+    { ...part("File", "skip"), enabled: false },
+    {
+      ...part("Text", "tag"),
+      override: true,
+      headers: [field("X-Key", "one"), field("X-Key", "two")],
+    },
+    part("File", "pdf", "pdf"),
+  ];
+  const h: [string, string][] = [
+    ["content-type", "multipart/form-data; boundary=fixed"],
+  ];
+  const build = () => buildPayload(d, h, false, (s) => s);
+  const result = build();
+  assert.equal(result.boundary, "fixed");
+  assert.deepEqual(result.warnings, []);
+  const wire = result.segments
+    .map((x) =>
+      "text" in x ? x.text : "file" in x ? "<bytes>" : "invoice.pdf",
+    )
+    .join("");
+  assert.equal(
+    wire,
+    '--fixed\r\nContent-Disposition: form-data; name=""\r\n\r\n\r\n--fixed\r\nContent-Disposition: form-data; name="tag"\r\n\r\none\ntwo\r\n--fixed\r\nX-Key: one\r\nX-Key: two\r\n\r\n\r\n--fixed\r\nContent-Disposition: form-data; name="pdf"; filename="invoice.pdf"\r\nContent-Type: application/octet-stream\r\n\r\n<bytes>\r\n--fixed--\r\n',
+  );
+  p.custom = true;
+  p.boundary = "different";
+  assert.match(build().warnings.join(), /disagree/);
+  p.boundary = "bad\r\n";
+  assert.throws(build, /Line breaks/);
+  p.parts.push(part("Text", "tag", "pdf"));
+  assert.equal(
+    validPayload(d, () => true),
+    false,
+  );
+  assert.throws(() => compactHex("ff f"));
+  assert.throws(() => compactHex("{{name}}"));
+});

@@ -8,6 +8,10 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Ordered multipart text and file fields, per-part overrides, machine-local file selection and binary file or hex bodies on web and desktop, including QUERY (#8).
+- Streamed transfers, origin review, progress, cancellation, an attempt inspector, bounded response previews and original downloads on HTTP errors. Exercise both clients in Payload Lab.
+- Native JSON 1.1 with 1.0 compatibility, reviewed conversion of preserved bodies, payload-aware publication and script access to part metadata and response bytes.
+
 - Native interchange with stable identities, merge previews, explicit conflict choices, revision checks and guarded undo on web and desktop.
 - Postman, Requestly and OpenAPI adapters, local file and reference analysis, sensitive value review and assisted script conversion.
 - Path parameters, editable examples, internal Markdown, reusable schemas, inherited Swagger UI controls, sandboxed preview, portable static ZIP and a local Interchange Lab.

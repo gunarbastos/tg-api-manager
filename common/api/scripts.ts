@@ -45,6 +45,7 @@ export interface Change {
   after: Field | null;
 }
 export interface Program {
+  files?: Record<string, { available: boolean; size: number }>;
   id: string;
   location: "desktop" | "server";
   environment: Entry | null;

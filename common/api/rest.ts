@@ -8,7 +8,15 @@ export const methods = [
   "HEAD",
   "OPTIONS",
 ] as const;
-export const bodyModes = ["None", "JSON", "Text", "XML", "Form"] as const;
+export const bodyModes = [
+  "None",
+  "JSON",
+  "Text",
+  "XML",
+  "Form",
+  "Multipart",
+  "Binary",
+] as const;
 export const authModes = [
   "Inherit",
   "No Auth",
@@ -64,6 +72,7 @@ export interface Definition {
   mode: (typeof bodyModes)[number];
   body: string;
   form: Field[];
+  payload?: import("./payload.js").Payload;
 }
 export interface Item {
   id: string;
@@ -116,6 +125,11 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  transfer?: {
+    id: string;
+    origin?: string;
+    files: Record<string, { name: string; size: number; token?: string }>;
+  };
   script?: {
     id: string;
     hooks: boolean;
@@ -130,7 +144,21 @@ export interface Execution {
   environment: string | null;
   timeout: number;
 }
+export interface Trace {
+  method: string;
+  url: string;
+  headers: [string, string][];
+  bytes: number;
+  status: number;
+  preview: string;
+  warnings: string[];
+}
 export interface Result {
+  raw?: string;
+  truncated?: boolean;
+  incomplete?: boolean;
+  download?: string;
+  trace?: Trace[];
   status: number;
   statusText?: string;
   url?: string;
