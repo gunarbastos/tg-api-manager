@@ -7,6 +7,7 @@ import { obj, str } from "./data";
 
 export function Preview({ c, data }: { c: Client; data: unknown }) {
   const [ready, rendered] = useState(false);
+  const [imageLoaded, setImage] = useState(false);
   const [stage, setStage] = useState("loading");
   const frame = useRef<HTMLIFrameElement>(null);
   const [pending, ask] = useState<
@@ -21,6 +22,10 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
         e.origin !== "null"
       )
         return;
+      if (obj(e.data).imageLoaded === true) {
+        setImage(true);
+        return;
+      }
       if (obj(e.data).started === true) setStage("rendering");
       if (obj(e.data).ready === true) {
         rendered(true);
@@ -69,7 +74,12 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
     }
   }
   return (
-    <section className="x-preview" data-ready={ready} data-stage={stage}>
+    <section
+      className="x-preview"
+      data-image={imageLoaded}
+      data-ready={ready}
+      data-stage={stage}
+    >
       {pending && (
         <div className="x-row">
           <strong>

@@ -1,3 +1,4 @@
+import { editingLab } from "./editing-lab.js";
 import { emptyPayload, part } from "../../../common/api/payload.js";
 import { samples } from "./payload-lab.js";
 import type { PoolClient } from "pg";
@@ -120,6 +121,7 @@ export async function examples(db: PoolClient, w: string, user: string) {
     }
     await save(db, w, user, item);
   }
+  await editingLab(db, w, user, base);
   const playground = newItem("collection", null, "OAuth Playground");
   playground.settings.variables = [field("provider", base)];
   playground.settings.headers = [

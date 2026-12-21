@@ -1,7 +1,10 @@
+import { Hex } from "../edit/Hex";
+import { Code } from "../edit/Code";
+import { detect } from "../edit/language";
 import { binary } from "../files";
 import { promote } from "./payload";
-import { useState, type ReactNode } from "react";
-import { marked, type Token } from "marked";
+import { useState } from "react";
+import { Markdown, Description } from "../edit/Markdown";
 import type { Client, Tab } from "../client";
 import { Rows, Body, Auth } from "../fields";
 import {
@@ -92,11 +95,11 @@ export function Paths({
                 set({ value: e.target.value, unset: false });
               }}
             />
-            <input
-              placeholder="Description"
+            <Description
+              id={"path" + p.key}
               value={p.description}
-              onChange={(e) => {
-                set({ description: e.target.value });
+              set={(description) => {
+                set({ description });
               }}
             />
             <label>
@@ -121,79 +124,6 @@ export function Paths({
       })}
     </>
   ) : null;
-}
-function render(tokens: Token[], depth = 0): ReactNode {
-  if (depth > 32) return null;
-  return tokens.map((t, i) => {
-    const body: ReactNode =
-      "tokens" in t && Array.isArray(t.tokens)
-        ? render(t.tokens, depth + 1)
-        : str("text" in t ? t.text : "", t.raw);
-    switch (t.type) {
-      case "heading":
-        return <h3 key={i}>{body}</h3>;
-      case "paragraph":
-        return <p key={i}>{body}</p>;
-      case "strong":
-        return <strong key={i}>{body}</strong>;
-      case "em":
-        return <em key={i}>{body}</em>;
-      case "code":
-        return <pre key={i}>{body}</pre>;
-      case "codespan":
-        return <code key={i}>{body}</code>;
-      case "blockquote":
-        return <blockquote key={i}>{body}</blockquote>;
-      case "list":
-        return <ul key={i}>{render(t.items as Token[], depth + 1)}</ul>;
-      case "list_item":
-        return <li key={i}>{body}</li>;
-      case "link":
-        return (
-          <span key={i}>
-            {body} ({str(t.href)})
-          </span>
-        );
-      case "br":
-        return <br key={i} />;
-      default:
-        return <span key={i}>{body}</span>;
-    }
-  });
-}
-function Markdown({ value, set }: { value: string; set: (v: string) => void }) {
-  const [preview, toggle] = useState(false);
-  let output: ReactNode;
-  if (preview)
-    try {
-      output = render(marked.lexer(value));
-    } catch {
-      output = "Cannot render Markdown.";
-    }
-  return (
-    <div>
-      <button
-        className="mini"
-        onClick={() => {
-          toggle(!preview);
-        }}
-      >
-        {preview ? "Edit Markdown" : "Preview Markdown"}
-      </button>
-      {preview ? (
-        <article>{output}</article>
-      ) : (
-        <textarea
-          className="x-doc"
-          value={value}
-          placeholder="Markdown"
-          onChange={(e) => {
-            set(e.target.value);
-          }}
-        />
-      )}
-    </div>
-  );
 }
 function publication(e: Example, set: (v: Example) => void) {
   return (
@@ -281,7 +211,7 @@ export function Examples({ c, t }: Props) {
                   set({ ...e, [key]: { ...input, headers } });
                 }}
               />
-              <Body d={d} change={change} />
+              <Body editorId={e.id + key} d={d} change={change} />
             </>
           );
         };
@@ -320,21 +250,28 @@ export function Examples({ c, t }: Props) {
               {out.bytes !== undefined && (
                 <label>
                   {out.bytes} bytes · optional shared hex sample
-                  <input
-                    maxLength={8192}
+                  <Hex
+                    id={e.id + key + "hex"}
                     value={out.hex ?? ""}
-                    onChange={(x) => {
-                      change({ hex: x.target.value });
+                    set={(hex) => {
+                      change({ hex });
                     }}
                   />
                 </label>
               )}
-              <textarea
+              <Code
+                label="Example response"
+                id={e.id + key}
                 value={out.body}
-                placeholder="Response body"
-                onChange={(x) => {
-                  change({ body: x.target.value });
+                set={(body) => {
+                  change({ body });
                 }}
+                lang={detect(
+                  out.headers.find(
+                    (x) => x.key.toLowerCase() === "content-type",
+                  )?.value ?? "",
+                  out.body,
+                )}
               />
             </>
           );
@@ -353,11 +290,11 @@ export function Examples({ c, t }: Props) {
               />
               {publication(e, set)}
             </div>
-            <input
-              placeholder="Description"
+            <Description
+              id={e.id}
               value={e.description}
-              onChange={(x) => {
-                set({ ...e, description: x.target.value });
+              set={(description) => {
+                set({ ...e, description });
               }}
             />
             <div className="x-row">
@@ -544,7 +481,12 @@ export function Alternatives({
             <summary>
               Original {f.format} · {phase}
             </summary>
-            <pre>{f.source}</pre>
+            <Code
+              value={f.source}
+              label="Original script"
+              lang="JavaScript"
+              fixed
+            />
           </details>
         ))}
       </>
@@ -559,7 +501,11 @@ export function Alternatives({
       <div className="book">
         <details>
           <summary>Unsupported authentication · review</summary>
-          <pre>{code}</pre>
+          <Code
+            label="Original authentication"
+            value={code}
+            lang={detect("", code)}
+          />
         </details>
         <button
           onClick={() => {
@@ -605,7 +551,7 @@ export function Alternatives({
     return (
       <details>
         <summary>Original imported body</summary>
-        <pre>{book.originalBody}</pre>
+        <Code value={book.originalBody} label="Original body" lang="Text" />
       </details>
     );
   if (!book?.unsupportedBody)
@@ -620,7 +566,11 @@ export function Alternatives({
         </button>
         {preview && (
           <div>
-            <pre>{preview}</pre>
+            <Code
+              label="Conversion preview"
+              value={preview}
+              lang={detect("", preview)}
+            />
             <button
               onClick={() => {
                 c.edit(t, {
@@ -646,7 +596,11 @@ export function Alternatives({
       {converted && (
         <details>
           <summary>Review conversion to {converted.mode}</summary>
-          <pre>{json(converted.payload)}</pre>
+          <Code
+            label="Converted payload"
+            value={json(converted.payload)}
+            lang="JSON"
+          />
           <button
             onClick={() => {
               const b = { ...book, originalBody: book.unsupportedBody ?? "" };
@@ -664,7 +618,11 @@ export function Alternatives({
       )}
       <details>
         <summary>Unsupported body · original definition</summary>
-        <pre>{book.unsupportedBody}</pre>
+        <Code
+          value={book.unsupportedBody}
+          label="Unsupported body"
+          lang="Text"
+        />
       </details>
       <button
         onClick={() => {
@@ -770,7 +728,11 @@ function Schema({
       ))}
       {preview && (
         <>
-          <pre>{preview}</pre>
+          <Code
+            label="Conversion preview"
+            value={preview}
+            lang={detect("", preview)}
+          />
           <button
             disabled={!preview.startsWith("{")}
             onClick={() => {
@@ -837,11 +799,13 @@ function Schema({
       >
         + Property
       </button>
-      <textarea
-        aria-label="Schema source"
+      <Code
+        label="Schema source"
+        id={"schema" + model.id}
         value={model.source}
-        onChange={(e) => {
-          change({ ...model, source: e.target.value });
+        lang="JSON"
+        set={(source) => {
+          change({ ...model, source });
         }}
       />
       <small>{error}</small>
@@ -859,9 +823,12 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
   };
   if (t.pane === "Docs")
     return (
-      <div className="book">
+      <div className="book internal-docs">
         <h3>Internal documentation</h3>
         <Markdown
+          key="docs"
+          id="docs"
+          copy={p.description ?? ""}
           value={b.docs ?? ""}
           set={(docs) => {
             update({ c, t }, { docs });
@@ -972,6 +939,9 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
       ))}
       <h3>Public description</h3>
       <Markdown
+        key="public"
+        id="public"
+        copy={b.docs ?? ""}
         value={p.description ?? ""}
         set={(description) => {
           set({ description });
@@ -1074,11 +1044,11 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                 />
                 Required
               </label>
-              <input
+              <Description
+                id={"param" + String(i)}
                 value={f.description}
-                placeholder="Description"
-                onChange={(e) => {
-                  change({ description: e.target.value });
+                set={(description) => {
+                  change({ description });
                 }}
               />
               <button
@@ -1109,19 +1079,13 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
         ).map((k) => (
           <label key={k}>
             {k}
-            <textarea
-              placeholder={
-                k === "servers"
-                  ? '[{"url":"https://api.example.com"}]'
-                  : k === "responses"
-                    ? '{"200":{"description":"Success"}}'
-                    : k === "body"
-                      ? '{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Customer"}}}}'
-                      : ""
-              }
+            <Code
+              label={"OpenAPI " + k}
+              id={"publish" + k}
               value={p[k] ?? ""}
-              onChange={(e) => {
-                set({ [k]: e.target.value });
+              lang="JSON"
+              set={(v) => {
+                set({ [k]: v });
               }}
             />
           </label>

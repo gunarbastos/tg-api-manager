@@ -216,3 +216,9 @@ if (r && r.bytes >= 4) {
   tgam.test("Assinatura ZIP", () => tgam.expect(r.hex(0, 4)).toBe("504b0304"));
 }
 ```
+
+## Editor e comentários em JSON
+
+Em Scripts, use Ctrl+Espaço para ver sugestões locais e passe o mouse sobre os nomes da API do TGAM para consultar as assinaturas. A ajuda segue a preferência de idioma do editor. A fase atual, os scripts herdados e as linhas desativadas afetam as sugestões. O diagnóstico nunca executa o código. Quando houver indicação de linha, use o atalho do relatório para abrir o código. A linha corresponde à versão executada.
+
+Com **Strip JSON comments before sending** ativado, o TGAM remove os comentários `//` e `/* … */` da cópia usada na execução antes dos scripts de pré-requisição e da substituição de variáveis. `tgam.request.body.raw` recebe essa cópia. URLs e marcadores de comentário dentro de strings permanecem intactos. O editor, a definição salva e o histórico mantêm o modelo original. Um script pode usar `setRaw` para enviar texto inválido de propósito. O TGAM não remove comentários novamente depois que o script altera o corpo. Desative a opção para testar comentários literais. Essas regras também se aplicam ao método QUERY.

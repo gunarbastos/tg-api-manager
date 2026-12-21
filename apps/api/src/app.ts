@@ -207,32 +207,40 @@ export function buildApp(
     if (user)
       return (
         await pool.query<{ verify: boolean; scriptTimeout: number }>(
-          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout" FROM users WHERE id=$1',
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
     return undefined;
   });
-  app.post<{ Body: { verify: boolean; scriptTimeout?: number } | null }>(
-    "/settings",
-    async (request, reply) => {
-      const user = await authenticated(request, reply);
-      if (!user) return;
-      if (typeof request.body?.verify !== "boolean")
-        throw new Problem("Invalid TLS setting.");
-      const seconds = request.body.scriptTimeout;
-      if (
-        seconds !== undefined &&
-        (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
-      )
-        throw new Problem("Script timeout must be 1–60 seconds.");
-      await pool.query(
-        "UPDATE users SET verify_tls=$1,script_timeout=COALESCE($3,script_timeout) WHERE id=$2",
-        [request.body.verify, user.id, seconds ?? null],
-      );
-      return reply.code(204).send();
-    },
-  );
+  app.post<{
+    Body: { verify: boolean; scriptTimeout?: number; editor?: unknown } | null;
+  }>("/settings", async (request, reply) => {
+    const user = await authenticated(request, reply);
+    if (!user) return;
+    if (typeof request.body?.verify !== "boolean")
+      throw new Problem("Invalid TLS setting.");
+    const seconds = request.body.scriptTimeout;
+    const editor = request.body.editor;
+    if (
+      editor !== undefined &&
+      (!editor ||
+        typeof editor !== "object" ||
+        Array.isArray(editor) ||
+        JSON.stringify(editor).length > 12000)
+    )
+      throw new Problem("Invalid editor preferences.");
+    if (
+      seconds !== undefined &&
+      (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
+    )
+      throw new Problem("Script timeout must be 1–60 seconds.");
+    await pool.query(
+      "UPDATE users SET verify_tls=$1,script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences) WHERE id=$2",
+      [request.body.verify, user.id, seconds ?? null, editor ?? null],
+    );
+    return reply.code(204).send();
+  });
 
   async function authenticated(request: FastifyRequest, reply: FastifyReply) {
     const user = await session.current(request);

@@ -12,7 +12,10 @@ import {
   type Part,
 } from "../../../common/api/payload";
 import { desktop } from "./platform";
-import { native, hexDump, remember, type Binding } from "./files";
+import { Hex, fromBase64 } from "./edit/Hex";
+import { Code } from "./edit/Code";
+import { detect } from "./edit/language";
+import { native, remember, type Binding } from "./files";
 import { Rows } from "./fields";
 import type { Tab, Client } from "./client";
 type Context = { c: Client; t: Tab };
@@ -190,17 +193,19 @@ function FileCell({
                 >
                   {text ? "Hex" : "Text"}
                 </button>
-                <pre>
-                  {preview === "empty"
-                    ? "0 B"
-                    : text
-                      ? new TextDecoder().decode(
-                          Uint8Array.from(atob(preview), (c) =>
-                            c.charCodeAt(0),
-                          ),
-                        )
-                      : hexDump(preview)}
-                </pre>
+                {preview === "empty" ? (
+                  "0 B"
+                ) : text ? (
+                  <Code
+                    label="Local text preview"
+                    lang="Text"
+                    value={new TextDecoder().decode(
+                      Uint8Array.from(atob(preview), (c) => c.charCodeAt(0)),
+                    )}
+                  />
+                ) : (
+                  <Hex value={fromBase64(preview)} />
+                )}
                 <small>First 4 KiB · local only</small>
               </>
             )}
@@ -211,6 +216,7 @@ function FileCell({
   );
 }
 export function PayloadEditor({
+  editorId,
   d,
   change,
   context,
@@ -218,6 +224,7 @@ export function PayloadEditor({
   d: Definition;
   change: (d: Partial<Definition>) => void;
   context: Context | undefined;
+  editorId: string;
 }) {
   const p = d.payload ?? emptyPayload(),
     rows = p.parts,
@@ -315,13 +322,11 @@ export function PayloadEditor({
       {d.mode === "Binary" ? (
         p.source === "Hex" ? (
           <>
-            <textarea
-              rows={6}
-              aria-label="Hex bytes"
-              placeholder="DE AD BE EF"
+            <Hex
+              id={editorId + "Hex"}
               value={p.hex}
-              onChange={(e) => {
-                update({ hex: e.target.value });
+              set={(hex) => {
+                update({ hex });
               }}
             />
             <small>Inline hex is shared on Save.</small>
@@ -402,13 +407,14 @@ export function PayloadEditor({
                     <option>File</option>
                   </select>
                   {r.kind === "Text" ? (
-                    <textarea
-                      aria-label="Part value"
-                      rows={1}
-                      placeholder="Value"
+                    <Code
+                      label="Part value"
+                      id={editorId + r.id}
                       value={r.value}
-                      onChange={(e) => {
-                        patch({ value: e.target.value });
+                      template
+                      lang={detect(r.mime, r.value)}
+                      set={(value) => {
+                        patch({ value });
                       }}
                     />
                   ) : context ? (

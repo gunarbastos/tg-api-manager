@@ -1,3 +1,4 @@
+import { jsonComments } from "../../../common/api/json";
 import { referencedTemporary } from "../../../common/api/prepare";
 import type { Client, Tab } from "./client";
 import { desktop, RequestError } from "./platform";
@@ -47,7 +48,7 @@ function failure(r: Failure): TransferFailure {
   };
 }
 
-import { fileSend } from "./files";
+import { choice, fileSend } from "./files";
 export async function send(
   c: Client,
   t: Tab,
@@ -81,6 +82,21 @@ async function run(
       form: t.alternative.form,
       ...(t.alternative.payload ? { payload: t.alternative.payload } : {}),
     };
+  t.sent = structuredClone(item);
+  if (item.request.mode === "JSON" && item.request.stripComments) {
+    const parsed = jsonComments(item.request.body);
+    if (parsed.unfinished) {
+      const accepted = await choice(
+        c,
+        t,
+        signal,
+        "Unclosed JSON block comment. Send the original source including all comments for this Send?",
+        "Send original",
+      );
+      if (!accepted) return;
+    } else item.request.body = parsed.active;
+    delete item.request.stripComments;
+  }
   if (t.authChoice) item.settings.auth = t.authChoice;
   const environment = c.environment,
     initialTimeout = t.timeout,
@@ -121,7 +137,7 @@ async function run(
   const program: Program = {
     files: files.metadata,
     id,
-    item,
+    item: { ...item, settings: { ...item.settings, book: {} } },
     location: desktop ? "desktop" : "server",
     parents,
     environment: env,
@@ -140,7 +156,7 @@ async function run(
     throw Error(
       "Choose temporary authentication under Authorization before sending.",
     );
-  t.sent = item;
+  if (t.authChoice) t.sent.settings.auth = t.authChoice;
   const missing =
     !!item.settings.book?.unsupportedBody &&
     !t.alternative &&

@@ -9,15 +9,15 @@ versions. Save the editor explicitly to include a draft.
 
 ## Format choices
 
-| Files                   | Read                  | Write                       | What to expect                                                                                                                                                                       |
-| ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0, 1.1              | 1.1 default, compatible 1.0 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
-| Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0                 | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
-| Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
-| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
-| Swagger JSON or YAML    | 2.0                   | —                           | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
-| Swagger UI              | —                     | Static ZIP                  | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
+| Files                   | Read                  | Write                               | What to expect                                                                                                                                                                       |
+| ----------------------- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TGAM Native JSON        | 1.0, 1.1, 1.2         | 1.2 default, compatible 1.0 and 1.1 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| Postman Collection JSON | 2.0, 2.1              | 2.1                                 | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
+| Requestly JSON          | 1.0.0                 | 1.0.0                               | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Environment JSON        | Postman and Requestly | Postman and Requestly               | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default         | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
+| Swagger JSON or YAML    | 2.0                   | —                                   | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
+| Swagger UI              | —                     | Static ZIP                          | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
 
 The [OpenAPI specification](https://spec.openapis.org/oas/v3.2.0.html)
 defines an API description, including the query operation. A collection can
@@ -137,7 +137,7 @@ document. API access control belongs on the target.
 
 ## Payload portability
 
-Prefer Native 1.1 for repeated names, explicit framing, disabled parts,
+Use Native 1.1 or later for repeated names, explicit framing, disabled parts,
 inline hex, per-part headers, original source and examples. The 1.0 option
 refuses definitions requiring 1.1. Slot IDs survive a Native round trip.
 Imports still use workspace identity, version checks and conflict review.
@@ -168,3 +168,11 @@ uses the recipient's browser. Complex encodings, duplicate keys, explicit
 body fragments and binary QUERY remain documentation-only in this view.
 Use the TGAM editor to send those requests. Never use Try it out to
 validate exact multipart framing.
+
+## Advanced editing and publication
+
+Native 1.2 carries the original Markdown, assets and per-request JSON comment preference, including examples. Previous versions still import. Legacy export rejects managed images and enabled comment stripping. For external formats review **Source** or **Effective**. Effective removes enabled JSON comments from the outgoing copy before conversion. A literal body can contain disabled values or secrets. OpenAPI JSON examples must parse and retain their token spelling. Duplicate keys or a lossy number conversion require a reviewed alternative. No export changes a saved request.
+
+Keep the internal and public fields independent. Use **More → Copy from** for an explicit, reviewed replacement. Images attached to an item are available to workspace members. Internal denotes audience, not an access control boundary. A full Native backup can contain unused or internal attachments. Public output follows the selected publication fields. Review each referenced managed image before preview or export. Data images embedded in public Markdown also require review. SVG is unsupported. Remote images are never fetched for an export.
+
+Standalone OpenAPI retains relative image links. Select **ZIP with managed images** to package the JSON or YAML and referenced files. The Swagger UI ZIP additionally includes the renderer, licenses and an offline copy for rendering. Third-party renderers may filter images or have different relative URL rules. Extract the ZIP before use. Try it out still requires a reachable target and its original authorization and browser permissions.

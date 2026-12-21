@@ -423,6 +423,7 @@ export function fields(
   if (!equal(before?.variables ?? [], after.variables)) need(a, "variables");
   if (
     !equal(before?.book?.docs, after.book?.docs) ||
+    !equal(before?.book?.assets, after.book?.assets) ||
     !equal(before?.book?.publish, after.book?.publish) ||
     item.description !== (old?.description ?? "")
   )

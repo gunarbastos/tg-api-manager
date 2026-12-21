@@ -42,8 +42,7 @@ Numbers are stable identifiers. The work order after Milestone 4 is below.
 Detailed designs and approval to implement later tasks remain separate.
 
 1. **4.1 — Multipart and binary payloads.** Complete (#8).
-   [Payload Lab](payload-qa.md) covers both clients. Native JSON 1.1 is now
-   the default with 1.0 compatibility for older definitions. Ordered multipart text and file
+   [Payload Lab](payload-qa.md) covers both clients. Native JSON 1.1 introduced payload support with 1.0 compatibility for older definitions. Ordered multipart text and file
    parts, repeated fields, per-part headers, filenames and content types.
    Binary request bodies, response inspection and downloads. Address file
    selection, per-machine bindings, missing files, limits, streaming, progress
@@ -53,9 +52,7 @@ Detailed designs and approval to implement later tasks remain separate.
    connects Codex, Claude Code and Antigravity to the serving window.
    [MCP Lab](mcp-qa.md) exercises permissions, drafts, native execution
    and guarded edits. Markdown remains the documentation contract.
-3. **7 — Advanced Editing.** Bidirectional Markdown source and WYSIWYG
-   editing, syntax highlighting, diagnostics and related editor improvements.
-   Preserve intentional invalid input and explicit saving.
+3. **7 — Advanced Editing.** Implemented for owner QA (#10). [Advanced Editing Lab](editing-qa.md) covers visual and source Markdown, image publication, highlighted request and response inspection, scripting assistance, configurable shortcuts, JSON comments, byte editing, explicit saves and conflicts. Native 1.2 adds attachments and comment preferences. The earlier documentation scope was completed in Milestone 4.
 4. **Build, packaging and release engineering.** Versioned standalone Linux
    and Windows executables, API and web distribution, production Compose,
    installation, configuration, upgrades, backups and HTML scripting

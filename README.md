@@ -17,6 +17,8 @@ Connect Codex, Claude Code or Antigravity through [local Desktop MCP](docs/mcp.m
 Inspect drafts, run temporary requests and review changes with the [MCP Lab](docs/mcp-qa.md).
 Keep the matching `tgam-mcp` companion next to the desktop executable.
 
+Try the [Advanced Editing Lab](docs/editing-qa.md) for visual Markdown, source editing, JSON comments, script assistance, keyboard preferences and byte inspection.
+
 Write JavaScript before and after a Send with inherited scripts, scoped
 variables and named tests. Try the [Scripting Lab](docs/scripting-qa.md).
 The full reference is available in [English](docs/scripting-en-US.md)

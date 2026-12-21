@@ -8,6 +8,9 @@ The project uses semantic version numbers when versions are published.
 
 ### Added
 
+- Advanced Editing for browser and desktop, with Visual, Markdown and Preview views, protected source, managed raster images, reviewed publication, portable OpenAPI assets and TGAM Native JSON 1.2 (#10).
+- Source and byte editors, script and variable assistance, personal shortcuts, optional JSON comment removal on the execution copy, read-only inspection, conflict comparison and a local Advanced Editing Lab.
+
 - Local Desktop MCP for Codex, Claude Code and Antigravity with reviewed registration and companion updates, shared access controls, rate limits and activity (#9).
 - MCP tools for live drafts, versioned edits, Markdown, tests, interchange and native execution including QUERY, file bindings and bounded response inspection. Added a development-only MCP Lab.
 

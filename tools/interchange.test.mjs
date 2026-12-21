@@ -7,7 +7,7 @@ import { newItem } from "../dist/api/common/api/rest.js";
 import { resolveBase } from "../dist/api/common/api/prepare.js";
 const server = await createServer({
   configFile: false,
-  server: { middlewareMode: true, hmr: false, watch: null },
+  server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   appType: "custom",
   optimizeDeps: { noDiscovery: true },
 });
@@ -269,7 +269,7 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
   ]) {
     const result = write(format);
     assert.doesNotMatch(result.source, /local\.pdf|private/);
-    if (format === "TGAM Native JSON") assert.equal(result.data.version, "1.1");
+    if (format === "TGAM Native JSON") assert.equal(result.data.version, "1.2");
     const imported = read(
       [{ name: "test.json", content: result.source }],
       defaults,
@@ -295,5 +295,64 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
   assert.equal(
     promote('{"mode":"file","file":{"content":"abc"}}', u.request),
     null,
+  );
+});
+
+test("Native 1.2 preserves JSON comments and image identity, public ZIP contains only referenced images", async () => {
+  const copy = structuredClone(snapshot);
+  const request = copy.items[3];
+  const image = "assets/00000000-0000-0000-0000-000000000001.gif",
+    privateImage = image.replace("1.gif", "2.gif");
+  const picture = {
+    type: "image/gif",
+    data: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+  };
+  const book = request.settings.book;
+  book.assets = { [image]: picture, [privateImage]: picture };
+  book.docs = "![private](" + privateImage + ")";
+  book.publish.description = "![public](" + image + ")";
+  request.request.stripComments = true;
+  request.request.body = '/* disabled */ {"v":1}';
+  const write = (format, extra = {}) =>
+    generate(copy, ids, { ...initial, format, ...extra });
+  assert.throws(() => write("TGAM Native JSON 1.1"), /1.2/);
+  const native = write("TGAM Native JSON");
+  const imported = read(
+    [{ name: "editing.tgam.json", content: native.source }],
+    defaults,
+  ).items.find((i) => i.name === request.name);
+  assert.equal(imported.request.stripComments, true);
+  assert.deepEqual(imported.settings.book.assets, book.assets);
+  const out = write("OpenAPI 3.2.0", { assetZip: true });
+  assert.deepEqual(Object.keys(out.assets), [image]);
+  assert.ok(!out.source.includes(privateImage));
+  const { portable } = await load("write");
+  const { unzipSync } = await import("fflate");
+  const archive = unzipSync(await portable(out.source, out.assets, false));
+  assert.deepEqual(Object.keys(archive).sort(), [image, "openapi.json"]);
+  assert.equal(Buffer.from(archive[image]).toString("base64"), picture.data);
+  assert.match(request.request.body, /disabled/);
+});
+
+test("automation exports image-free OpenAPI ZIPs and defers embedded image review to the GUI", async () => {
+  const { output: exportDefinitions } = await server.ssrLoadModule(
+    "/apps/web/src/mcp/exchange.ts",
+  );
+  const { unzipSync } = await import("fflate");
+  const args = {
+    format: "OpenAPI 3.2.0",
+    yaml: true,
+    options: { assetZip: true },
+  };
+  const { content } = await exportDefinitions(snapshot, args);
+  const archive = unzipSync(Buffer.from(content, "base64"));
+  assert.deepEqual(Object.keys(archive), ["openapi.yaml"]);
+  assert.match(Buffer.from(archive["openapi.yaml"]).toString(), /query:/);
+  const copy = structuredClone(snapshot);
+  copy.items[3].settings.book.publish.description =
+    "![Pixel](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)";
+  await assert.rejects(
+    exportDefinitions(copy, args),
+    /Review images in the TGAM export dialog/,
   );
 });

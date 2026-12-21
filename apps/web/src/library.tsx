@@ -2,6 +2,7 @@ import { capture } from "./exchange/book";
 import { Exchange } from "./exchange/dialog";
 import "./exchange/book.less";
 import { desktop, platform } from "./platform";
+import { Scope } from "./edit/journal";
 import { History } from "./controls";
 import { Split, useLayout, useSize } from "./split";
 import { sideThreshold } from "./layout";
@@ -891,13 +892,15 @@ export function LibraryView({
             </select>
           </div>
           {c.active ? (
-            <Editor
-              key={c.active.key}
-              c={c}
-              t={c.active}
-              preferences={preferences}
-              mode={mode}
-            />
+            <Scope.Provider value={{ c, t: c.active }}>
+              <Editor
+                key={c.active.key}
+                c={c}
+                t={c.active}
+                preferences={preferences}
+                mode={mode}
+              />
+            </Scope.Provider>
           ) : (
             <div className="overview">{overview}</div>
           )}

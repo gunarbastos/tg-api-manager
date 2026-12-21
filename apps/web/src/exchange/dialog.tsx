@@ -1,3 +1,5 @@
+import { forPreview, references } from "./assets";
+import { Code } from "../edit/Code";
 import LocalReader from "./reader.worker?worker&inline";
 import { useEffect, useRef, useState } from "react";
 import { stringify } from "yaml";
@@ -203,6 +205,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   const [focus, show] = useState("");
   const [assigned] = useState(() => new Map<string, string>());
   const [activate, enable] = useState(false);
+  const [approved, review] = useState<string[]>([]);
   const [ack, accept] = useState(false);
   const [selected, mark] = useState(new Set<string>());
   const [settings, setSettings] = useState<ExportOptions>({
@@ -250,6 +253,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     c.dismissExchange();
   }
   function reset() {
+    review([]);
     accept(false);
     edit(undefined);
     fail("");
@@ -382,10 +386,20 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   );
   const exported = generated.result;
   const data = redacted ?? exported?.data;
+  const paths = references(
+    exported && Object.keys(exported.assets).length ? data : undefined,
+  );
+  const assets = Object.fromEntries(
+    Object.entries(exported?.assets ?? {}).filter(([path]) => paths.has(path)),
+  );
+  const embedded = exported?.embedded ?? [];
+  const unreviewed = [...embedded, ...Object.keys(assets)].some(
+    (k) => !approved.includes(k),
+  );
   const source =
     redacted === undefined
       ? exported?.source
-      : exported?.extension === "yaml"
+      : exported?.yaml
         ? stringify(data)
         : json(data);
   const u = batch?.items.find((i) => i.id === focus);
@@ -442,10 +456,10 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     c.report(undo ? "Import undone." : "Import applied.");
   }
   async function save() {
-    if (!exported || !source) return;
+    if (!exported || !source || unreviewed) return;
     if (preview) {
       close();
-      c.preview(data);
+      c.preview(forPreview(data, assets));
       return;
     }
     const filename =
@@ -455,7 +469,14 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     if (
       await download(
         filename,
-        exported.extension === "zip" ? await portable(source) : source,
+        exported.extension === "zip"
+          ? await portable(
+              source,
+              assets,
+              settings.format === "Swagger UI ZIP",
+              exported.yaml,
+            )
+          : source,
       )
     )
       close();
@@ -536,13 +557,12 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               </div>
               <details open={!sources.length}>
                 <summary>Paste JSON or YAML</summary>
-                <textarea
-                  aria-label="Paste JSON or YAML"
+                <Code
+                  label="Paste JSON or YAML"
+                  lang={/^\s*[[{]/.test(paste) ? "JSON" : "YAML"}
                   value={paste}
-                  onChange={(e) => {
-                    type(e.target.value);
-                  }}
-                />
+                  set={type}
+                />{" "}
               </details>
               <details open={!batch}>
                 <summary>Import options</summary>
@@ -661,6 +681,29 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   })}
                 </label>
               )}
+              {!settings.format.startsWith("TGAM") && (
+                <label>
+                  JSON comments{" "}
+                  {select(
+                    settings.comments ?? "Source",
+                    ["Source", "Effective"],
+                    (v) => {
+                      exportOptions({
+                        comments: v === "Effective" ? "Effective" : "Source",
+                      });
+                    },
+                  )}
+                </label>
+              )}
+              {settings.format.startsWith("OpenAPI") &&
+                !preview &&
+                check(
+                  "ZIP with managed images",
+                  !!settings.assetZip,
+                  (assetZip) => {
+                    exportOptions({ assetZip });
+                  },
+                )}
               {settings.format.startsWith("OpenAPI") &&
                 !preview &&
                 check("YAML", settings.yaml, (yaml) => {
@@ -762,6 +805,34 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               {drafts.length > 0 && "Resolve affected drafts before applying."}
             </p>
           )}
+          {embedded.map((url, i) => (
+            <div key={i}>
+              <img alt="Embedded raster" width="80" src={url} />
+              {check(
+                "Approve embedded image " + String(i + 1),
+                approved.includes(url),
+                (on) => {
+                  review(
+                    on ? [...approved, url] : approved.filter((k) => k !== url),
+                  );
+                },
+              )}
+            </div>
+          ))}
+          {Object.entries(assets).map(([path, img]) => (
+            <div key={path}>
+              <img
+                alt={path}
+                width="80"
+                src={"data:" + img.type + ";base64," + img.data}
+              />
+              {check("Approve image " + path, approved.includes(path), (on) => {
+                review(
+                  on ? [...approved, path] : approved.filter((k) => k !== path),
+                );
+              })}
+            </div>
+          ))}
           {issues.map((x, n) => (
             <p className="warning" key={n}>
               {x}
@@ -1002,35 +1073,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     </article>
                   ))}
                   {u && (
-                    <details key={json(u)}>
-                      <summary>Inspect or edit incoming JSON</summary>
-                      <textarea className="source" defaultValue={json(u)} />
-                      <button
-                        onClick={(e) => {
-                          try {
-                            const v = JSON.parse(
-                              (
-                                e.currentTarget
-                                  .previousElementSibling as HTMLTextAreaElement
-                              ).value,
-                            ) as Unit;
-                            if (
-                              !validTree(v) ||
-                              v.id !== u.id ||
-                              v.kind !== u.kind ||
-                              typeof v.name !== "string" ||
-                              !definition(v)
-                            )
-                              throw Error("Keep the item identity and type.");
-                            update(v);
-                          } catch (err) {
-                            fail(reason(err));
-                          }
-                        }}
-                      >
-                        Update preview
-                      </button>
-                    </details>
+                    <Incoming key={json(u)} u={u} update={update} fail={fail} />
                   )}
                   <details>
                     <summary>Local and proposed versions</summary>
@@ -1057,6 +1100,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 <Sensitive
                   data={data}
                   update={(path, v) => {
+                    review([]);
                     edit(replace(data, path, v));
                     accept(false);
                   }}
@@ -1068,7 +1112,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 >
                   {reveal ? "Hide" : "Inspect"} output
                 </button>
-                {reveal && <pre>{source}</pre>}
+                {reveal && (
+                  <Code
+                    label="Export preview"
+                    value={source ?? ""}
+                    lang={exported.yaml ? "YAML" : "JSON"}
+                  />
+                )}
                 {!preview && (
                   <label>
                     File name
@@ -1118,7 +1168,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   !!drafts.length ||
                   !!batch?.mismatches.length ||
                   !(affected.size || out.links.length)
-                : !source || !selected.size)
+                : unreviewed || !source || !selected.size)
             }
             onClick={() => {
               task(() => (importing ? commit() : save()));
@@ -1135,5 +1185,43 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         )}
       </footer>
     </dialog>
+  );
+}
+
+function Incoming({
+  u,
+  update,
+  fail,
+}: {
+  u: Unit;
+  update: (unit: Unit) => void;
+  fail: (error: string) => void;
+}) {
+  const [value, set] = useState(() => json(u));
+  return (
+    <details>
+      <summary>Inspect or edit incoming JSON</summary>
+      <Code label="Incoming definition" value={value} set={set} lang="JSON" />
+      <button
+        type="button"
+        onClick={() => {
+          try {
+            const candidate: unknown = JSON.parse(value);
+            if (
+              !validTree(candidate) ||
+              !definition(candidate) ||
+              candidate.id !== u.id ||
+              candidate.kind !== u.kind
+            )
+              throw Error("Keep the item identity and type.");
+            update(candidate);
+          } catch (e) {
+            fail(reason(e));
+          }
+        }}
+      >
+        Update preview
+      </button>
+    </details>
   );
 }

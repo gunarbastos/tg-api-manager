@@ -51,6 +51,7 @@ export interface Publication {
   tagDefinitions?: string;
 }
 export interface Book {
+  assets?: Record<string, import("./images.js").Picture>;
   docs?: string;
   examples?: Example[];
   schemas?: Model[];
@@ -70,7 +71,7 @@ export type Unit = Omit<Item, "kind"> & {
 };
 export interface Packet {
   format: "TGAM";
-  version: "1.0" | "1.1";
+  version: "1.0" | "1.1" | "1.2";
   source: string;
   complete: boolean;
   items: Unit[];

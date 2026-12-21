@@ -58,13 +58,24 @@ export async function output(snapshot: Snapshot, args: Args) {
     format,
     yaml: args.yaml === true,
   });
+  if (Object.keys(result.assets).length || result.embedded.length)
+    throw Error(
+      "Review images in the TGAM export dialog before publishing this documentation.",
+    );
   return {
     issues: result.issues,
     extension: result.extension,
     redaction: "Sensitive fields masked before conversion",
     content:
       result.extension === "zip"
-        ? base64(await portable(result.source))
+        ? base64(
+            await portable(
+              result.source,
+              result.assets,
+              format === "Swagger UI ZIP",
+              result.yaml,
+            ),
+          )
         : result.source,
   };
 }
@@ -91,7 +102,7 @@ export async function prepareChanges(
     const b = await parse(args);
     const result = plan(
       snapshot,
-      { ...b, format: "TGAM", version: "1.1" },
+      { ...b, format: "TGAM", version: "1.2" },
       (args.choices ?? {}) as Decisions,
       new Map(),
       args.activate === true,

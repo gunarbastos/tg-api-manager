@@ -88,6 +88,16 @@ void test("MCP plans retain identities, invalid wire text and revision guards ac
     (k) => !["documentation", "scripts", "variables", "delete"].includes(k),
   );
   assert.throws(() => run(edit));
+  const assets = {
+    "assets/00000000-0000-0000-0000-000000000001.gif": {
+      type: "image/gif",
+      data: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+    },
+  };
+  const attach = { ...edit, patch: { settings: { book: { assets } } } };
+  assert.throws(() => run(attach), /Permission required: documentation/);
+  a.methods.push("documentation");
+  assert.deepEqual(run(attach).changes[0]?.settings.book?.assets, assets);
   assert.throws(() =>
     run({
       ...edit,

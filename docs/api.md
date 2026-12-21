@@ -137,8 +137,8 @@ from proxy logs.
   24 hours since its last rotation receives a replacement token or cookie.
   The old digest is valid for one minute to accommodate in-flight requests.
   Logout invalidates both immediately. Expiry never slides.
-- `GET /settings` returns `{ verify, scriptTimeout }`. `POST /settings` accepts
-  `verify` and optional `scriptTimeout` and returns 204. TLS defaults to true. Add `settings=1` to a
+- `GET /settings` returns `{ verify, scriptTimeout, editor }`. `POST /settings` accepts
+  `verify`, optional `scriptTimeout` and optional `editor` and returns 204. TLS defaults to true. Add `settings=1` to a
   library read to include `tls: { verify, overrides, scriptTimeout }` even at an unchanged
   workspace revision. `POST /workspaces/:workspace/rest/tls/:id` accepts
   `{ verify: boolean | null }` for a folder or collection. Null clears a
@@ -301,3 +301,10 @@ actor, operation and time, without request contents.
 - Batch preview is local. Applying uses the existing exchange transaction
   and version guard. Draft generations, proposal IDs, file handles and MCP
   permissions stay local. No new remote file path or credential API exists.
+
+## Advanced editing contracts
+
+- `Definition.stripComments?: boolean` is meaningful for JSON mode. Absence preserves the literal body. Store the exact `body`, including disabled alternatives. On Send, scan before pre-request scripts and variable resolution, replace each nonblank run inside a comment with whitespace, retain line breaks and remove the flag from the execution copy. The shared preparation path also handles direct templates. Do not apply stripping a second time to script-generated source. Unclosed block comments require an explicit literal choice in the client. QUERY follows the same path.
+- `settings.book.docs` and `settings.book.publish.description` remain separate Markdown strings. `settings.book.assets` is an optional map keyed by `assets/<uuid>.<extension>`. Each value contains `type` and canonical base64 `data`. JPG, PNG, GIF and WebP must have matching media type, extension and signature. Item limits are 64 assets, 3 MiB apiece and 12 MiB total. Use item detail or the exchange snapshot to read assets. Library summaries omit them. Save a complete item with its revision. A stale save returns 409.
+- `editor` on the personal settings endpoints is an object with optional `account`, `web` and `desktop` overrides. The serialized object is limited to 12,000 characters. An omitted field preserves the current preference. The account default applies before device overrides. Command names map to arrays of shortcut strings. These settings never enter the shared library or Native export.
+- Native packets use `version: "1.2"` by default. Stable IDs and merge decisions remain independent of Markdown and asset contents. Other consumers should retain unknown optional fields, use the detail endpoint before saving and avoid rendering or normalizing source to produce an update.

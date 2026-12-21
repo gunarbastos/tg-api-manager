@@ -303,6 +303,17 @@ try {
       (await call("get_item", { id })).item.settings.book,
       saved.item.settings.book,
     );
+    const {
+      items: [commented],
+    } = await call("list_items", { search: "Commented QUERY" });
+    const ids = [commented.id, commented.parent];
+    for (const format of ["Swagger UI ZIP", "OpenAPI 3.2.0"]) {
+      const blocked = await call("export_definitions", { ids, format }, true);
+      assert.match(blocked.error, /Review images in the TGAM export dialog/);
+    }
+    const native = await call("export_definitions", { ids });
+    assert.equal(JSON.parse(native.content).version, "1.2");
+    assert.match(native.content, /neverResolve/);
     const exported = await call("export_definitions", { ids: [id, parent] });
     assert.match(exported.content, /QUERY/);
     const parsed = await call("preview_import", {

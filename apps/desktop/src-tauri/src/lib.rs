@@ -719,6 +719,18 @@ async fn local(
             drop(d);
             return payload::action(&state, window.label(), &data);
         }
+        if text(&data, "action") == "external" {
+            let url = tauri::Url::parse(text(&data, "value")).map_err(|_| "Invalid link")?;
+            if !matches!(url.scheme(), "http" | "https")
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err("Invalid link".into());
+            }
+            drop(d);
+            oauth::launch(&url)?;
+            return Ok(json!(true));
+        }
         if text(&data, "action") == "export" {
             use base64::{Engine, engine::general_purpose::STANDARD};
             let name = text(&data, "record");

@@ -308,3 +308,9 @@ The multi-user fixture includes [Payload Lab](payload-qa.md). The API
 and desktop echo serve matching data on their own loopback interfaces.
 The inspector hashes the complete stream and decodes individual parts for
 requests up to 8 MiB. It is a fixture for controlled inputs.
+
+## Advanced Editing Lab
+
+The multi-user development fixture includes [Advanced Editing Lab](editing-qa.md). Use a fresh isolated task project for automated checks. The two client smokes share the GUI driver and should run sequentially with the task's own host echo active. They exercise actual editor selection and clipboard events, visual Markdown changes, undo, redo, malformed drafts, large documents, diagnostics, authorized Swagger images and QUERY echo. The stack suite checks persistence, conflicts, image validation and account isolation. The unit suite checks source offsets, byte-preserving JSON formatting, clipboard filtering and publication archives.
+
+The editor packages are pinned in `package.json`. Their notices are in `apps/web/public/editor-licenses.txt` and ship with the web assets. Recheck transitive notices, WebKitGTK behavior, bundle measurements and offline loading whenever editor packages change. The GUI tests supplement the Ubuntu workflow's repository and stack checks. No editor or language service requires an online account.

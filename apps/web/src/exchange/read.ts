@@ -49,7 +49,7 @@ export function read(sources: Source[], options: Options) {
     try {
       if (d.format === "TGAM") {
         if (
-          (d.version !== "1.0" && d.version !== "1.1") ||
+          (d.version !== "1.0" && d.version !== "1.1" && d.version !== "1.2") ||
           !Array.isArray(d.items) ||
           !str(d.source)
         )

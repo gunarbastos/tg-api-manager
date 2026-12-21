@@ -401,7 +401,17 @@ function example(target: Obj, type: string, name: string, body: string) {
     throw Error("Invalid example or media name.");
   if (Object.hasOwn(examples, name))
     throw Error("Duplicate published example: " + name);
-  examples[name] = { value: type.includes("json") ? fragment(body) : body };
+  if (type.toLowerCase().includes("json")) {
+    const value = fragment(body);
+    const tokens = (s: string) =>
+      s.match(/"(?:[^"\\]|\\.)*"|[^\s"]/g)?.join("");
+    if (value === undefined || tokens(body) !== tokens(JSON.stringify(value)))
+      throw Error(
+        "JSON example cannot round-trip exactly. Review duplicate keys, number spelling and escapes in " +
+          name,
+      );
+    examples[name] = { value };
+  } else examples[name] = { value: body };
   delete m.example;
   m.examples = examples;
   content[type] = m;

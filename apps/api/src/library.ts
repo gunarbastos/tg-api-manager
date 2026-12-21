@@ -56,11 +56,24 @@ export function validRows(rows: (Field | null)[]) {
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
+import { validPicture } from "../../../common/api/images.js";
 function validBook(b: unknown) {
   if (!record(b) || !validTree(b)) return false;
   const text = (v: unknown) => isText(v, 1048576);
   for (const [key, value] of Object.entries(b)) {
-    if (key === "publish") {
+    if (key === "assets") {
+      if (
+        !record(value) ||
+        Object.keys(value).length > 64 ||
+        Object.values(value).reduce<number>(
+          (n, v) =>
+            n + (record(v) && typeof v.data === "string" ? v.data.length : 0),
+          0,
+        ) > 16777216 ||
+        !Object.entries(value).every(([path, img]) => validPicture(path, img))
+      )
+        return false;
+    } else if (key === "publish") {
       if (!record(value)) return false;
       for (const [k, v] of Object.entries(value)) {
         if (k === "params") {
@@ -207,6 +220,7 @@ export function validate(
     !validRows(d.params) ||
     (d.paths !== undefined && !validRows(d.paths)) ||
     !validRows(d.form) ||
+    (d.stripComments !== undefined && typeof d.stripComments !== "boolean") ||
     !validPayload(d, validRows) ||
     !isText(d.body, 1048576)
   )
@@ -302,7 +316,7 @@ export async function entries(db: PoolClient, w: string) {
     await db.query<Entry>(
       `SELECT ${columns},method,
        (SELECT json_agg(json_build_object('id',e->>'id','name',e->>'name','status',e#>'{output,status}')) FROM jsonb_array_elements(settings#>'{book,examples}') e) AS "exampleNames",
-       CASE WHEN kind='request' THEN $2::jsonb ELSE settings END AS settings
+       CASE WHEN kind='request' THEN $2::jsonb ELSE settings #- '{book,assets}' END AS settings
        FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
       [w, newItem("request").settings],
     )
@@ -313,7 +327,7 @@ export async function detail(db: PoolClient, w: string, id: string) {
   const {
     rows: [row],
   } = await db.query<Item>(
-    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
     [w, id],
   );
   if (!row) unavailable();
@@ -419,16 +433,17 @@ export async function save(
     pos,
     JSON.stringify(d.paths ?? []),
     d.payload ?? null,
+    d.stripComments ?? null,
   ];
   const {
     rows: [row],
   } = old
     ? await db.query<{ id: string }>(
-        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,revision=revision+1 WHERE workspace_id=$1 AND id=$16 RETURNING id`,
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,strip_comments=$16,revision=revision+1 WHERE workspace_id=$1 AND id=$17 RETURNING id`,
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
         [...fields, user, item.kind],
       );
   if (!row) unavailable();

@@ -1,3 +1,8 @@
+import { Template } from "./edit/Template";
+import { Compare } from "./edit/Compare";
+import { Code } from "./edit/Code";
+import { Hex } from "./edit/Hex";
+import { Description } from "./edit/Markdown";
 import {
   Examples,
   Paths,
@@ -129,6 +134,7 @@ export function Editor({
           {t.conflict && (
             <>
               <span>Changed elsewhere. Draft preserved.</span>
+              <Compare c={c} t={t} />
               <button
                 onClick={() => {
                   c.run(() => c.reload(t));
@@ -183,13 +189,34 @@ export function Editor({
             Open as new draft
           </button>
         </div>
-        <pre>
+        <p>
           {d.method} {urlText(d)}
-          {"\n"}
-          {JSON.stringify(item.settings, null, 2)}
-          {"\n"}
-          {d.mode === "Form" ? JSON.stringify(d.form, null, 2) : d.body}
-        </pre>
+        </p>
+        <details>
+          <summary>Request settings</summary>
+          <Code
+            label="Historical settings"
+            lang="JSON"
+            value={JSON.stringify(item.settings, null, 2)}
+          />
+        </details>
+        {d.mode === "Binary" && d.payload?.source === "Hex" ? (
+          <Hex value={d.payload.hex} />
+        ) : (
+          <Code
+            label="Historical request"
+            lang={
+              ["Form", "Multipart", "Binary"].includes(d.mode) ? "JSON" : d.mode
+            }
+            value={
+              d.mode === "Form"
+                ? JSON.stringify(d.form, null, 2)
+                : d.mode === "Multipart" || d.mode === "Binary"
+                  ? JSON.stringify(d.payload ?? {}, null, 2)
+                  : d.body
+            }
+          />
+        )}
         {t.failure && <p role="alert">{t.failure}</p>}
         {t.result && <ResponseView result={t.result} />}
       </div>
@@ -215,7 +242,11 @@ export function Editor({
     <div className="editor">
       {t.filePrompt && (
         <Modal close={() => t.filePrompt?.finish(0)}>
-          <h2>Review local files</h2>
+          <h2>
+            {t.filePrompt.accept === "Send original"
+              ? "Review JSON comments"
+              : "Review local files"}
+          </h2>
           <p>{t.filePrompt.message}</p>
           <footer>
             <button onClick={() => t.filePrompt?.finish(0)}>Cancel</button>
@@ -271,6 +302,7 @@ export function Editor({
       {t.conflict && (
         <div className="conflict" role="alert">
           Changed or deleted elsewhere. Your draft is intact.
+          <Compare t={t} c={c} />
           <button
             disabled={t.saving}
             onClick={() => {
@@ -319,11 +351,11 @@ export function Editor({
             )}
             <label>
               Description
-              <input
-                maxLength={4000}
+              <Description
+                id={"description"}
                 value={item.description}
-                onChange={(e) => {
-                  c.edit(t, { description: e.target.value });
+                set={(description) => {
+                  c.edit(t, { description });
                 }}
               />
             </label>
@@ -349,7 +381,7 @@ export function Editor({
                   </option>
                 ))}
               </select>
-              <input
+              <Template
                 aria-label="Request URL"
                 placeholder="Enter URL"
                 spellCheck={false}

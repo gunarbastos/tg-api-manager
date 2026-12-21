@@ -213,3 +213,9 @@ if (r && r.bytes >= 4) {
   tgam.test("ZIP signature", () => tgam.expect(r.hex(0, 4)).toBe("504b0304"));
 }
 ```
+
+## Editor and JSON comments
+
+In Scripts, use Ctrl+Space for local suggestions and hover over TGAM names for signatures. Help follows the editor language preference. The active phase, inherited sources and disabled rows affect suggestions. A diagnostic never executes code. Use the report's source link when a line is available. It refers to the source at execution time.
+
+With **Strip JSON comments before sending** enabled, TGAM removes `//` and `/* … */` comments on the execution copy before pre-request scripts and variable substitution. `tgam.request.body.raw` sees that copy. Quoted URL text and comment markers inside strings remain intact. The editor, saved body and history retain the original template. A script can still use `setRaw` to send deliberately malformed text. TGAM does not strip comments again after a script changes the body. Disable stripping to test literal comments. These rules also apply to QUERY.

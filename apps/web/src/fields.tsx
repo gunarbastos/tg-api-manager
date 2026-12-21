@@ -1,3 +1,8 @@
+import { Template } from "./edit/Template";
+import { Description } from "./edit/Markdown";
+import { shortcut } from "./edit/options";
+import { Code } from "./edit/Code";
+import { detect } from "./edit/language";
 import { ReportView } from "./scripts";
 import type { Report } from "../../../common/api/scripts";
 import { formatJson } from "../../../common/api/json";
@@ -64,7 +69,7 @@ export function Rows({
               <small>Suppressed</small>
             ) : (
               <div className="value-cell">
-                <input
+                <Template
                   aria-label={"Value " + String(i + 1)}
                   placeholder={r.bare ? "Bare flag" : "Value"}
                   value={r.value}
@@ -88,12 +93,11 @@ export function Rows({
                 )}
               </div>
             )}
-            <input
-              aria-label={"Description " + String(i + 1)}
-              placeholder="Optional"
+            <Description
+              id={"row" + String(i)}
               value={r.description}
-              onChange={(e) => {
-                update(i, { description: e.target.value });
+              set={(description) => {
+                update(i, { description });
               }}
             />
             <button
@@ -102,16 +106,13 @@ export function Rows({
                 reorder ? "Remove row · Alt+Up or Alt+Down to move" : undefined
               }
               onKeyDown={(e) => {
-                if (
-                  reorder &&
-                  e.altKey &&
-                  ["ArrowUp", "ArrowDown"].includes(e.key)
-                ) {
+                const action = shortcut(e.nativeEvent, "Row");
+                if (reorder && (action === "Row up" || action === "Row down")) {
                   e.preventDefault();
                   const next = [...rows];
                   next.splice(i, 1);
                   next.splice(
-                    Math.max(0, i + (e.key === "ArrowUp" ? -1 : 1)),
+                    Math.max(0, i + (action === "Row up" ? -1 : 1)),
                     0,
                     r,
                   );
@@ -389,21 +390,20 @@ export function Auth({
 }
 import { PayloadEditor } from "./payload";
 import type { Client, Tab } from "./client";
-import { binary, hexDump, download } from "./files";
+import { Hex, fromBase64 } from "./edit/Hex";
+import { binary, download } from "./files";
 import { emptyPayload } from "../../../common/api/payload";
 export function Body({
+  editorId = "request",
   context,
   d,
   change,
 }: {
+  editorId?: string;
   context?: { c: Client; t: Tab };
   d: Definition;
   change: (d: Partial<Definition>) => void;
 }) {
-  const json = useMemo(
-    () => (d.mode === "JSON" ? formatJson(d.body) : null),
-    [d.mode, d.body],
-  );
   return (
     <>
       <div className="line body-mode">
@@ -414,6 +414,11 @@ export function Body({
             const mode = e.target.value as Definition["mode"];
             change({
               mode,
+              ...(mode === "JSON" &&
+              d.stripComments === undefined &&
+              (!context?.t.item.id || d.mode !== "JSON")
+                ? { stripComments: true }
+                : {}),
               ...(!d.payload && ["Multipart", "Binary"].includes(mode)
                 ? { payload: emptyPayload() }
                 : {}),
@@ -431,19 +436,28 @@ export function Body({
           ))}
         </select>
         {d.mode === "JSON" && (
-          <button
-            className="mini"
-            disabled={!json}
-            onClick={() => {
-              if (json) change({ body: json });
-            }}
+          <label
+            className="check"
+            title="Remove // and /* */ comments on the execution copy before scripts and substitution"
           >
-            Format JSON
-          </button>
+            <input
+              type="checkbox"
+              checked={d.stripComments === true}
+              onChange={(e) => {
+                change({ stripComments: e.target.checked });
+              }}
+            />
+            Strip JSON comments before sending
+          </label>
         )}
       </div>
       {d.mode === "Multipart" || d.mode === "Binary" ? (
-        <PayloadEditor d={d} change={change} context={context} />
+        <PayloadEditor
+          editorId={editorId}
+          d={d}
+          change={change}
+          context={context}
+        />
       ) : d.mode === "None" ? (
         <p className="note">This request has no active body.</p>
       ) : d.mode === "Form" ? (
@@ -454,14 +468,16 @@ export function Body({
           }}
         />
       ) : (
-        <textarea
-          className="payload"
-          spellCheck={false}
-          aria-label="Request body"
+        <Code
+          label="Request body"
+          id={editorId}
           value={d.body}
-          onChange={(e) => {
-            change({ body: e.target.value });
+          set={(body) => {
+            change({ body });
           }}
+          lang={d.mode === "Text" ? "Text" : d.mode}
+          strip={!!d.stripComments}
+          template
         />
       )}
     </>
@@ -485,7 +501,7 @@ export function ResponseView({
       tab === "Sent request"
         ? JSON.stringify(result.trace, null, 2)
         : (tab === "Hex" || (tab === "Body" && binary(result))) && result.raw
-          ? hexDump(result.raw)
+          ? fromBase64(result.raw)
           : tab === "Headers"
             ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
             : tab === "Body"
@@ -598,13 +614,51 @@ export function ResponseView({
               );
           }}
         >
-          {copied || "Copy"}
+          {copied || (result.truncated ? "Copy preview" : "Copy")}
         </button>
+        {tab === "Body" && !binary(result) && (
+          <button
+            className="mini"
+            onClick={() =>
+              void navigator.clipboard.writeText(result.body).then(
+                () => {
+                  feedback("Copied");
+                },
+                () => {
+                  feedback("Copy failed");
+                },
+              )
+            }
+          >
+            Copy raw{result.truncated ? " preview" : ""}
+          </button>
+        )}
       </div>
       {report && tab === "Scripts" ? (
         <ReportView report={report} />
+      ) : (tab === "Hex" || (tab === "Body" && binary(result))) &&
+        result.raw ? (
+        <Hex key={tab} value={text} />
       ) : (
-        <pre>{text || "No response body"}</pre>
+        <Code
+          key={tab}
+          label={"Response " + tab}
+          value={text}
+          lang={
+            tab === "Headers"
+              ? "HTTP"
+              : tab === "Sent request"
+                ? "JSON"
+                : tab === "Hex" || (tab === "Body" && binary(result))
+                  ? "Hex"
+                  : detect(
+                      result.headers.find(
+                        ([k]) => k.toLowerCase() === "content-type",
+                      )?.[1] ?? "",
+                      text,
+                    )
+          }
+        />
       )}
     </section>
   );

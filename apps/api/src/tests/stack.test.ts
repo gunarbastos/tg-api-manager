@@ -1627,3 +1627,45 @@ void test("payload uploads and downloads are session-private and preserve QUERY 
   assert.equal(redirect.trace?.length, 1);
   await remove(endpoint, {}, alice);
 });
+
+void test("editor settings are personal and Markdown, images and comments follow request revisions", async (t) => {
+  const { alice, bob, path, post, get, library, save } = await sharedFixture(t);
+  const editor = { account: { size: 15 }, desktop: { numbers: false } };
+  assert.equal(
+    (await post("/settings", { verify: true, editor }, alice)).statusCode,
+    204,
+  );
+  assert.deepEqual(
+    (await get("/settings", alice)).json<{ editor: unknown }>().editor,
+    editor,
+  );
+  assert.deepEqual(
+    (await get("/settings", bob)).json<{ editor: unknown }>().editor,
+    {},
+  );
+  const id = (await library()).entries.find(
+    (e) => e.name === "Commented QUERY",
+  )?.id;
+  assert.ok(id);
+  const read = async () =>
+    (await get(path + "/items/" + id, alice)).json<Item>();
+  const original = await read(),
+    draft = structuredClone(original);
+  assert.equal(original.request.stripComments, true);
+  assert.equal(original.request.method, "QUERY");
+  assert.ok(draft.settings.book?.docs?.includes("\r\n"));
+  assert.ok(draft.settings.book);
+  draft.settings.book.docs =
+    (draft.settings.book.docs ?? "") + "\r\n<private>\r\n";
+  draft.request.body = "/* unfinished";
+  await save(draft, bob);
+  assert.equal((await post(path + "/items", original, alice)).statusCode, 409);
+  const current = await read();
+  assert.deepEqual(current.settings.book, draft.settings.book);
+  assert.equal(current.request.body, draft.request.body);
+  assert.equal(current.request.stripComments, true);
+  current.settings.book = {
+    assets: { "../escape.png": { type: "image/png", data: "AAAA" } },
+  };
+  assert.equal((await post(path + "/items", current, alice)).statusCode, 400);
+});

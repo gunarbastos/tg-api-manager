@@ -47,7 +47,7 @@ fn provider_error(code: &str) -> String {
     format!("OAuth provider: {safe}")
 }
 #[cfg(target_os = "linux")]
-fn launch(url: &Url) -> Result<()> {
+pub(crate) fn launch(url: &Url) -> Result<()> {
     use std::process::{Command, Stdio};
     let mut child = Command::new("xdg-open")
         .arg(url.as_str())
@@ -62,7 +62,7 @@ fn launch(url: &Url) -> Result<()> {
     Ok(())
 }
 #[cfg(windows)]
-fn launch(url: &Url) -> Result<()> {
+pub(crate) fn launch(url: &Url) -> Result<()> {
     use std::ptr::null;
     #[link(name = "shell32")]
     unsafe extern "system" {

@@ -326,7 +326,7 @@ YAML uses the core schema with alias bounds. Only selected files and
 individually approved HTTP(S) responses enter reference resolution. The
 application never opens a path supplied by a document. Parsing, conversion,
 merge planning and serialization use data only. Acorn inspects syntax.
-Markdown is tokenized and rendered with React elements, without raw HTML.
+Markdown is parsed into a bounded ProseMirror projection. Raw HTML stays literal.
 The client creates downloads locally. Native saves require a file dialog.
 
 Migration 008 stores path rows alongside the existing definition. Shared
@@ -410,3 +410,13 @@ negotiates 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. It supports
 up to twelve concurrent calls per process, sixteen private connections per
 window and an 8 MiB message ceiling. Resources, prompts, remote transports
 and a standalone backend agent service are outside this integration.
+
+## Editor boundaries
+
+CodeMirror 6 handles editable and read-only source. ProseMirror handles the visual representation. A Lezer Markdown tree maps text runs and image nodes to ranges in the original string. CRLF conversion occurs at the view boundary. Local edits replace a source range. Structural actions can rewrite an explicitly selected table. Edits that cannot safely map back to a run require source editing. Unsupported blocks are text. The server persists Markdown and separate raster data, with no HTML or editor tree as a second source of truth.
+
+An in-memory journal per tab and field holds source deltas and selection offsets across views. The journal trims older changes after 500 entries or about four million changed UTF-16 units, keeping the latest operation. Recovery stores the draft separately. The byte grid virtualizes rows and falls back to hex source for incomplete pairs. Above 300,000 units or a line over 32,000, source assistance starts reduced. Visual editing switches to source above 300,000 units. Fence highlighting loads on demand and skips individual blocks over 32,768 units. These thresholds bound editor work independently of transfer and database limits.
+
+Clipboard HTML is parsed with parse5 outside the live DOM. Only supported elements produce Markdown. Remote image references stay inert until a user approves a bounded transfer through the selected client. Links are limited to HTTP(S) without embedded credentials. The desktop opens an approved target through its system launcher. No editor evaluates a script, an HTML response or an imported expression. Completion and diagnostics are local and can be wrong about runtime values. Personal override values remain hidden.
+
+Migration 011 adds a nullable JSON comment flag and private editor preferences. Shared assets use the existing revisioned book field. Use public Markdown fields and referenced image identities for publication. The Swagger frame and ZIP use a data-only image policy. Reviewed image bytes are supplied separately from the canonical OpenAPI file and resolved locally by the renderer. Shared API consumers can use the plain Markdown, asset map, request flags and existing revision checks without an editor dependency.

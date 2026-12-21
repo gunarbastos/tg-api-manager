@@ -40,6 +40,54 @@ export async function smoke({
     );
   };
   const el = (s) => document.querySelector(s);
+  const key = (node, key, extra = {}) =>
+    node.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...extra,
+      }),
+    );
+  function selectAll(node) {
+    node.focus();
+    key(node, "a", { ctrlKey: true });
+  }
+  function readCode(node) {
+    if (!node) return;
+    const clipboardData = new window.DataTransfer();
+    selectAll(node);
+    node.dispatchEvent(
+      new window.ClipboardEvent("copy", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    return clipboardData.getData("text/plain");
+  }
+  const response = () => {
+    const node = el(".response .cm-content,.response .hex-grid");
+    return (
+      node && {
+        textContent: node.classList.contains("hex-grid")
+          ? node.textContent
+          : readCode(node),
+      }
+    );
+  };
+  function replaceCode(node, value) {
+    const clipboardData = new window.DataTransfer();
+    clipboardData.setData("text/plain", value);
+    selectAll(node);
+    node.dispatchEvent(
+      new window.ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
   const button = (name) =>
     [...document.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === name && b.getClientRects().length,
@@ -215,7 +263,7 @@ export async function smoke({
       bubbles: true,
     }),
   );
-  const pre = await wait(() => el(".response pre"), "response");
+  const pre = await wait(() => response(), "response");
   const data = JSON.parse(pre.textContent);
   if (
     data.executionHost !== expected ||
@@ -242,10 +290,168 @@ export async function smoke({
         throw Error(
           "Lab failure: " + el(".execution [role=alert]").textContent,
         );
-      const result = JSON.parse(el(".response pre").textContent);
+      const result = JSON.parse(response().textContent);
       if (result.executionHost !== expected) throw Error("Wrong lab transport");
       return result;
     };
+    const comment = await runLab("Commented QUERY");
+    if (
+      comment.method !== "QUERY" ||
+      comment.body.includes("disabled") ||
+      comment.body.includes("tools") ||
+      JSON.parse(comment.body).url !== "https://example.invalid/a/*literal*/"
+    )
+      throw Error("Unsafe JSON comment substitution");
+    button("Body").click();
+    await wait(
+      () => el('[aria-label="Request body"] .tg-muted'),
+      "highlighted comments",
+    );
+    const body = el('[aria-label="Request body"]');
+    const authored = readCode(body);
+    if (!authored.includes("disabled")) throw Error("Comments lost from draft");
+    for (const [open, close] of [
+      ["{", "}"],
+      ["(", ")"],
+      ["[", "]"],
+      ["<", ">"],
+      ['"', '"'],
+      ["'", "'"],
+      ["\x60", "\x60"],
+    ]) {
+      selectAll(body);
+      key(body, open);
+      if (readCode(body) !== open + authored + close)
+        throw Error("Surround selection failed for " + open);
+      key(body, "z", { ctrlKey: true });
+      if (readCode(body) !== authored) throw Error("Surround undo failed");
+    }
+    key(body, "/", { ctrlKey: true });
+    await wait(() => readCode(body)?.startsWith("//"), "JSON comment shortcut");
+    key(body, "z", { ctrlKey: true });
+    await wait(() => readCode(body) === authored, "comment undo");
+    key(body, "f", { ctrlKey: true });
+    await wait(() => el(".configuration .cm-search"), "source search");
+    key(el(".configuration .cm-search input"), "Escape");
+    const expand = el('.configuration [aria-label="Expand or restore editor"]');
+    expand.click();
+    await wait(
+      () =>
+        el(".configuration .full-editor")?.getBoundingClientRect().width >
+        window.innerWidth * 0.8,
+      "expanded source",
+    );
+    expand.click();
+    await wait(() => !el(".configuration .full-editor"), "restore source");
+    const before = el(".command").getBoundingClientRect().top;
+    replaceCode(body, '{"unfinished":');
+    await wait(
+      () => el(".crumb")?.textContent.includes("Unsaved"),
+      "invalid draft",
+    );
+    await wait(
+      () => el(".configuration .cm-lintRange-error"),
+      "nonblocking diagnostics",
+    );
+    if (el(".command").getBoundingClientRect().top !== before)
+      throw Error("Diagnostic moved a control");
+    key(body, "z", { ctrlKey: true });
+    await wait(
+      () => !el(".crumb")?.textContent.includes("Unsaved"),
+      "source undo",
+    );
+    button("Docs").click();
+    const mdButton = (label) =>
+      [...document.querySelectorAll(".md-editor button")].find(
+        (b) => b.textContent === label,
+      );
+    await wait(
+      () =>
+        el(".ProseMirror table td") &&
+        el(".ProseMirror .unknown") &&
+        el(".ProseMirror img[src]"),
+      "visual table, image and preserved extension",
+    );
+    if (
+      el(".ProseMirror img[src]:not([src^='data:'])") ||
+      el(".ProseMirror script")
+    )
+      throw Error("Untrusted mark loaded");
+    mdButton("Markdown").click();
+    const sourceNode = () => el('[aria-label="Markdown source"]');
+    const original = readCode(await wait(sourceNode, "Markdown source"));
+    if (!original.includes("<custom") || !original.includes("price"))
+      throw Error("Source lost");
+    replaceCode(sourceNode(), original.replace("price", "amount"));
+    await wait(
+      () => el(".crumb")?.textContent.includes("Unsaved"),
+      "Markdown manual edit",
+    );
+    mdButton("Visual").click();
+    const cell = await wait(() => {
+      const p = el(".ProseMirror td p");
+      return p?.textContent === "amount" && p;
+    }, "edited visual table");
+    const selection = window.getSelection();
+    cell.closest(".ProseMirror").focus();
+    const range = document.createRange();
+    range.selectNodeContents(cell.firstChild);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (!document.execCommand("insertText", false, "cost"))
+      throw Error("Could not insert table value");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (el(".ProseMirror td p")?.textContent !== "cost")
+      throw Error(
+        "Table edit produced " +
+          el(".ProseMirror td p")?.textContent +
+          " / " +
+          el(".md-editor .floating-note")?.textContent,
+      );
+    await wait(
+      () => el(".ProseMirror td p")?.textContent === "cost",
+      "visual edit",
+    );
+    mdButton("Markdown").click();
+    const edited = readCode(
+      await wait(sourceNode, "Markdown after visual edit"),
+    );
+    if (edited !== original.replace("price", "cost"))
+      throw Error("Visual edit damaged unrelated text");
+    mdButton("Undo").click();
+    await wait(
+      () => readCode(sourceNode()) === original.replace("price", "amount"),
+      "shared undo",
+    );
+    mdButton("Redo").click();
+    await wait(() => readCode(sourceNode()) === edited, "shared redo");
+    mdButton("Undo").click();
+    await wait(
+      () => readCode(sourceNode()) === original.replace("price", "amount"),
+      "undo visual",
+    );
+    mdButton("Undo").click();
+    await wait(
+      () => !el(".crumb")?.textContent.includes("Unsaved"),
+      "undo source",
+    );
+    mdButton("Preview").click();
+    await wait(
+      () => el(".ProseMirror[contenteditable=false] table"),
+      "safe preview",
+    );
+    await openLab("Large source");
+    button("Body").click();
+    await wait(
+      () => button("Reduced assistance · Retry") && el(".cm-content"),
+      "large source",
+    );
+    if (
+      el(".configuration").querySelectorAll(".cm-line").length > 500 ||
+      !readCode(el('[aria-label="Request body"]')).endsWith("last line")
+    )
+      throw Error("Virtualization or copy truncated data");
     for (const title of ["Binary bytes", "Retry bytes", "Keep QUERY"]) {
       const check = await runLab(title);
       if (
@@ -257,7 +463,7 @@ export async function smoke({
       if (title === "Retry bytes") {
         button("Sent request").click();
         await wait(() => {
-          const s = el(".response pre")?.textContent;
+          const s = response()?.textContent;
           return s?.startsWith("[") && JSON.parse(s).length === 2;
         }, "two transfers");
       }
@@ -288,7 +494,7 @@ export async function smoke({
     button("Send").click();
     (await wait(() => button("Send once"), "file confirmation")).click();
     await wait(
-      () => el(".response pre")?.textContent.includes("00ff410080fe0d0a"),
+      () => response()?.textContent.includes("00ff410080fe0d0a"),
       "file QUERY",
     );
     await openLab("Mixed parts");
@@ -324,10 +530,10 @@ export async function smoke({
       await wait(() => button("Send once"), "multipart file confirmation")
     ).click();
     await wait(
-      () => el(".response pre")?.textContent.includes("parts"),
+      () => response()?.textContent.includes("parts"),
       "mixed response",
     );
-    const mixed = JSON.parse(el(".response pre").textContent);
+    const mixed = JSON.parse(response().textContent);
     if (
       mixed.executionHost !== expected ||
       mixed.method !== "QUERY" ||
@@ -348,7 +554,7 @@ export async function smoke({
       () =>
         button("Download") &&
         el(".response b")?.textContent.includes("422") &&
-        el(".response pre")?.textContent.includes("50 4B 03 04"),
+        response()?.textContent.includes("50 4B 03 04"),
       "binary HTTP error",
     );
     await openLab("Download slow");
@@ -419,14 +625,22 @@ export async function smoke({
     };
     (await wait(() => button("Import"), "import action")).click();
     const area = await wait(
-      () => el('.exchange textarea[aria-label="Paste JSON or YAML"]'),
+      () => el('.exchange [aria-label="Paste JSON or YAML"]'),
       "import dialog",
     );
-    Object.getOwnPropertyDescriptor(
-      window.window.HTMLTextAreaElement.prototype,
-      "value",
-    ).set.call(area, lab ?? JSON.stringify(sample));
-    area.dispatchEvent(new Event("input", { bubbles: true }));
+    const packet = lab ? JSON.parse(lab) : sample;
+    const main = packet.items.find((i) => i.kind === "collection").settings
+      .book;
+    packet.version = "1.2";
+    const picture = "assets/ff510bed-aec1-4e3b-9c1b-d6d6ec2df26f.gif";
+    main.assets = {
+      [picture]: {
+        type: "image/gif",
+        data: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+      },
+    };
+    main.publish.description = "![Approved](" + picture + ")";
+    replaceCode(area, JSON.stringify(packet));
     (
       await wait(
         () => !button("Analyze")?.disabled && button("Analyze"),
@@ -454,10 +668,23 @@ export async function smoke({
       throw Error("Imported QUERY wire data");
     await click('[aria-label="Actions for ' + collection + '"]');
     (await wait(() => button("Preview Swagger UI"), "preview action")).click();
+    const consent = await wait(
+      () =>
+        [...document.querySelectorAll(".exchange label")]
+          .find((l) => l.textContent.includes("Approve image"))
+          ?.querySelector("input"),
+      "image consent",
+    );
+    if (consent.checked) throw Error("Unexpected image approval");
+    consent.click();
     await confirmExchange("Open preview");
     await wait(
       () => el('.x-preview[data-ready="true"]'),
       "rendered Swagger UI",
+    );
+    await wait(
+      () => el('.x-preview[data-image="true"]'),
+      "approved Swagger image",
     );
     await click('[aria-label="Interchange options"]');
     (await wait(() => button("Import history"), "import log")).click();
@@ -479,8 +706,9 @@ export async function smoke({
     button("Scripts").click();
     await wait(
       () =>
-        el('[aria-label="Pre-request script"]')?.value.includes("setJson") &&
-        el(".script-parent"),
+        readCode(el('[aria-label="Pre-request script"]'))?.includes(
+          "setJson",
+        ) && el(".script-parent"),
       "inherited collection script",
     );
     if (el(".script-parent details").getBoundingClientRect().width < 100)
@@ -488,12 +716,14 @@ export async function smoke({
     button("Post-response").click();
     await wait(
       () =>
-        el('[aria-label="Post-response script"]')?.value.includes("productId"),
+        readCode(el('[aria-label="Post-response script"]'))?.includes(
+          "productId",
+        ),
       "post script source",
     );
     button("Session variables").click();
     await wait(
-      () => el('[aria-label="Session JSON"]')?.value.includes("42"),
+      () => readCode(el('[aria-label="Session JSON"]'))?.includes("42"),
       "session inspector",
     );
     await click("dialog footer button:nth-child(2)");
@@ -516,13 +746,13 @@ export async function smoke({
       () => el('[aria-label="Post-response script"]'),
       "edit test",
     );
-    const source = script.value;
+    const source = readCode(script);
     function editScript(value) {
-      Object.getOwnPropertyDescriptor(
-        Object.getPrototypeOf(script),
-        "value",
-      ).set.call(script, value);
-      script.dispatchEvent(new Event("input", { bubbles: true }));
+      replaceCode(
+        el(".script-panel .cm-content[contenteditable=true]") ??
+          el(".configuration .cm-content[contenteditable=true]"),
+        value,
+      );
     }
     editScript(
       'tgam.test("explicit pass", result => result.pass("expected 422")); tgam.test.fail("explicit fail", "missing name");',
@@ -532,10 +762,7 @@ export async function smoke({
       "unsaved script",
     );
     button("Send").click();
-    await wait(
-      () => button("Send") && el(".response pre"),
-      "explicit test results",
-    );
+    await wait(() => button("Send") && response(), "explicit test results");
     await click(".response .tabs button:nth-child(4)");
     await wait(
       () =>
@@ -567,7 +794,7 @@ export async function smoke({
       () => el('[aria-label="Pre-request script"]'),
       "retry pre-request",
     );
-    const originalPre = script.value;
+    const originalPre = readCode(el('[aria-label="Pre-request script"]'));
     const originalURL = el('[aria-label="Request URL"]').value;
     editScript(
       'tgam.local.set("loginToken","expired"); tgam.request.auth.bearer("{{loginToken}}");',
@@ -630,7 +857,7 @@ export async function smoke({
     await click('[aria-label="Send options"]');
     await click(".send-once");
     await wait(
-      () => el(".response pre")?.textContent.includes(expected),
+      () => response()?.textContent.includes(expected),
       "script bypass",
     );
     await click('.tree-link[title="Find products"]');
@@ -745,8 +972,7 @@ export async function smoke({
       button("Send").click();
       await click("dialog[open] .primary");
       const protectedData = JSON.parse(
-        (await wait(() => el(".response pre"), "OAuth QUERY result"))
-          .textContent,
+        (await wait(() => response(), "OAuth QUERY result")).textContent,
       );
       if (
         protectedData.executionHost !== expected ||
@@ -795,7 +1021,7 @@ export async function smoke({
     select.dispatchEvent(new Event("change", { bubbles: true }));
     (await wait(() => button("Send"), "send with environment")).click();
     await wait(
-      () => el(".response pre")?.textContent.includes("Bearer example-token"),
+      () => response()?.textContent.includes("Bearer example-token"),
       "environment token",
     );
     await click('.tree-link[title="Slow"]');

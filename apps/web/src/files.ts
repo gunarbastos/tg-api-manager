@@ -114,7 +114,7 @@ export async function download(c: Client, r: Result) {
   a.download = name;
   a.click();
 }
-function choice(
+export function choice(
   c: Client,
   t: Tab,
   signal: AbortSignal,
@@ -380,26 +380,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
     },
   };
 }
-export function hexDump(raw: string) {
-  const bytes = atob(raw.slice(0, 16384));
-  return (
-    (bytes.match(/[\s\S]{1,16}/g) ?? [])
-      .map(
-        (row, i) =>
-          (i * 16).toString(16).padStart(8, "0") +
-          "  " +
-          Array.from(row)
-            .map((c) =>
-              c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"),
-            )
-            .join(" ")
-            .padEnd(48) +
-          " " +
-          row.replace(/[^ -~]/g, "."),
-      )
-      .join("\n") + (raw.length > 16384 ? "\n… Preview limited to 12 KiB" : "")
-  );
-}
+
 export function binary(r: Result) {
   const type =
     r.headers.find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";

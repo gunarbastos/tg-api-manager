@@ -107,6 +107,16 @@ Use [Native JSON](interchange.md) for shared TGAM work. Review imports before
 applying them. Keep internal Markdown separate from published OpenAPI and
 Swagger UI documentation. Export and review use saved versions.
 
+## Advanced Editing
+
+Use Visual for supported Markdown, Markdown for direct source control and Preview for reading. Switching views never saves. Docs and public descriptions remain separate. Check image approvals, audience and publication choices on the saved revision. Use the paragraph button to expand short descriptions.
+
+Source editors support highlighting, search and replace, line navigation, folding, indentation, completion and optional pairing. Plain text has no language coloring. Use the editor menu for commands, including deliberate formatting. Diagnostics are advisory. Ctrl+S saves and Ctrl+Enter sends the current draft where supported. Change editor and key preferences in Settings.
+
+A JSON request can strip line and block comments on a temporary execution copy. This starts enabled for new JSON bodies. Existing requests without the flag retain literal behavior. Explicitly choose whether to send an unfinished block literally. Preserve intentionally malformed inputs and use the original download when a response is truncated.
+
+Try the [Advanced Editing Lab](editing-qa.md) on both clients.
+
 ## Longer-term scope
 
 - Workspaces grouping collections, environments, documentation, and automation.

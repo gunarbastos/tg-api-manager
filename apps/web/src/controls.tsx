@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
+import { Preferences } from "./edit/Preferences";
+import { configure, readOptions, type StorageOptions } from "./edit/options";
 import { api, errorMessage } from "./api";
 import {
   desktop,
@@ -279,13 +281,17 @@ export function Servers({
 
 export function Settings({ close }: { close: () => void }) {
   const [p, update] = useState({ ...preferences });
+  const [editPrefs, changePrefs] = useState<StorageOptions>({});
   const [seconds, setSeconds] = useState(5);
   const [verify, setVerify] = useState<boolean>();
   const [choice, select] = useState("");
   const [error, report] = useState("");
   useEffect(() => {
-    void api<{ verify: boolean; scriptTimeout?: number }>("/settings")
+    void api<{ verify: boolean; scriptTimeout?: number; editor?: unknown }>(
+      "/settings",
+    )
       .then((v) => {
+        changePrefs(readOptions(v.editor));
         setVerify(v.verify);
         setSeconds(v.scriptTimeout ?? 5);
       })
@@ -300,7 +306,12 @@ export function Settings({ close }: { close: () => void }) {
   async function save() {
     try {
       if (verify === undefined) return;
-      await api("/settings", { verify, scriptTimeout: seconds });
+      await api("/settings", {
+        verify,
+        scriptTimeout: seconds,
+        editor: editPrefs,
+      });
+      configure(editPrefs);
       if (desktop) {
         await profiles("choice", { choice });
         if (platform.access) await local("settings", p);
@@ -335,6 +346,7 @@ export function Settings({ close }: { close: () => void }) {
         }}
       >
         <h2>Settings</h2>
+        <Preferences value={editPrefs} set={changePrefs} />
         <label>
           Script timeout per phase (s)
           <input

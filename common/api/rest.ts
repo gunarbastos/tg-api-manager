@@ -64,6 +64,7 @@ export interface Settings {
   auth: Authorization;
 }
 export interface Definition {
+  stripComments?: boolean;
   method: Method;
   base: string;
   paths?: Field[];

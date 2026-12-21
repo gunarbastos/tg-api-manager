@@ -118,6 +118,7 @@ export interface Prepared {
   body: string;
   headers: [string, string][];
 }
+import { activeJson } from "./json.js";
 export function prepare(
   item: Item,
   parents: Entry[],
@@ -233,7 +234,17 @@ export function prepare(
           literal ? f.value : substitute(f.value),
         );
     body = data.toString();
-  } else if (d.mode !== "None") body = literal ? d.body : substitute(d.body);
+  } else if (d.mode !== "None") {
+    let text = d.body;
+    if (d.mode === "JSON" && d.stripComments && !literal) {
+      try {
+        text = activeJson(text);
+      } catch {
+        throw new PreparationError("Unclosed JSON block comment.");
+      }
+    }
+    body = literal ? text : substitute(text);
+  }
   return { address, method: d.method, headers: pairs, body };
 }
 
@@ -287,7 +298,8 @@ export function referencedTemporary(
               scan(h.value);
             }
         }
-    } else if (d.mode !== "Binary") scan(d.body);
+    } else if (d.mode !== "Binary")
+      scan(d.mode === "JSON" && d.stripComments ? activeJson(d.body) : d.body);
   }
   return rows.filter((row) => keys.has(row.key));
 }

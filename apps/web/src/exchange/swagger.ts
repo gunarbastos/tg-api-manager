@@ -18,6 +18,37 @@ function render(
   embedded: boolean,
 ) {
   if (embedded) parent.postMessage({ started: true }, "*");
+  const assets = (spec as Record<string, unknown>)["x-tgam-managed-images"];
+  Reflect.deleteProperty(spec, "x-tgam-managed-images");
+  if (assets && typeof assets === "object") {
+    const hydrate = () => {
+      for (const img of document.querySelectorAll<HTMLImageElement>(
+        "#api img",
+      )) {
+        const path = img.getAttribute("src") ?? "";
+        if (!/^assets\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(path)) continue;
+        const data = (assets as Record<string, unknown>)[path];
+        if (
+          typeof data === "string" &&
+          /^data:image\/(png|jpeg|gif|webp);base64,/.test(data)
+        ) {
+          if (embedded)
+            img.addEventListener(
+              "load",
+              () => {
+                parent.postMessage({ imageLoaded: true }, "*");
+              },
+              { once: true },
+            );
+          img.src = data;
+        }
+      }
+    };
+    new MutationObserver(hydrate).observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+  }
   const routes = Object.entries(spec.paths).flatMap(([path, group]) =>
     Object.entries(group).map(([method, o]) => ({
       method,

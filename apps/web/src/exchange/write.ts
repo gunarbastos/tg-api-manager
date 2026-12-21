@@ -1,3 +1,6 @@
+import { pictures, forPreview, embeddedImages } from "./assets";
+import { jsonComments, activeJson } from "../../../../common/api/json";
+import type { Picture } from "../../../../common/api/images";
 import { external } from "./payload";
 import { strToU8, zipSync } from "fflate";
 import { stringify } from "yaml";
@@ -23,6 +26,7 @@ export const formats = [
   "OpenAPI 3.2.0",
   "OpenAPI 3.1.0",
   "Swagger UI ZIP",
+  "TGAM Native JSON 1.1",
   "TGAM Native JSON 1.0",
 ] as const;
 export type Format = (typeof formats)[number];
@@ -33,6 +37,8 @@ export interface ExportOptions {
   registration: string;
   omit: string[];
   original: boolean;
+  comments?: "Source" | "Effective";
+  assetZip?: boolean;
 }
 export const initial: ExportOptions = {
   format: formats[0],
@@ -109,6 +115,34 @@ export function selectItems(
       settings.auth = { mode: "No Auth", key: "", value: "", query: false };
       (settings.book ??= {}).unsupportedAuth = "OAuth configuration omitted";
     }
+    if (!opts.format.startsWith("TGAM")) {
+      const publishing =
+        opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
+      const requests = (b?.examples ?? []).flatMap((e) =>
+        publishing &&
+        e.publication !== "Full" &&
+        e.publication !== "Request Only"
+          ? []
+          : [(publishing ? (e.publicInput ?? e.input) : e.input)?.request],
+      );
+      if (!publishing) requests.push(u.request);
+      for (const d of requests) {
+        if (!d || d.mode !== "JSON") continue;
+        if (d.stripComments || jsonComments(d.body).ranges.length) {
+          if (opts.comments === "Effective" && d.stripComments) {
+            d.body = activeJson(d.body);
+            issues.push(
+              u.name +
+                " · removed enabled JSON comments on the export copy only.",
+            );
+          } else
+            issues.push(
+              u.name +
+                " · source retained. The receiver may handle comments differently. Review disabled values and secrets.",
+            );
+        }
+      }
+    }
     if (b) {
       if (opts.omit.includes("Examples")) delete b.examples;
       if (opts.omit.includes("Scripts")) delete b.foreign;
@@ -121,6 +155,19 @@ export function selectItems(
           delete e.publicInput;
           delete e.publicOutput;
         }
+      }
+      if (
+        b.assets &&
+        (opts.omit.includes("Internal docs") ||
+          opts.omit.includes("Publication"))
+      ) {
+        const remaining = json({
+          ...u,
+          settings: { ...u.settings, book: { ...b, assets: undefined } },
+        });
+        b.assets = Object.fromEntries(
+          Object.entries(b.assets).filter(([path]) => remaining.includes(path)),
+        );
       }
     }
   }
@@ -467,6 +514,26 @@ export function generate(
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
+    if (opts.format.endsWith("1.1") || opts.format.endsWith("1.0")) {
+      for (const u of packet.items) {
+        const b = u.settings.book;
+        if (Object.keys(b?.assets ?? {}).length)
+          throw Error("Managed images require TGAM Native 1.2.");
+        if (b) delete b.assets;
+        for (const d of [
+          u.request,
+          ...(b?.examples ?? []).flatMap((e) => [
+            e.input?.request,
+            e.publicInput?.request,
+          ]),
+        ]) {
+          if (d?.stripComments)
+            throw Error("JSON comment removal requires TGAM Native 1.2.");
+          if (d) delete d.stripComments;
+        }
+      }
+      packet.version = "1.1";
+    }
     if (opts.format.endsWith("1.0")) {
       if (
         packet.items.some(
@@ -487,13 +554,25 @@ export function generate(
     }
     data = packet;
   } else data = foreign(items, opts, issues);
+  const assets = spec ? pictures(data, items, issues) : {};
+  if (
+    Object.keys(assets).length &&
+    opts.format.startsWith("OpenAPI") &&
+    !opts.assetZip
+  )
+    issues.push(
+      "Standalone OpenAPI keeps relative image links. Choose ZIP to include the image files.",
+    );
   const yaml = spec && opts.yaml && opts.format !== "Swagger UI ZIP";
   return {
     data,
+    assets,
+    embedded: spec ? embeddedImages(data) : [],
+    yaml,
     source: yaml ? stringify(data) : json(data),
     issues: [...new Set(issues)],
     extension:
-      opts.format === "Swagger UI ZIP"
+      opts.format === "Swagger UI ZIP" || (spec && opts.assetZip)
         ? "zip"
         : yaml
           ? "yaml"
@@ -502,8 +581,21 @@ export function generate(
             : "json",
   };
 }
-export async function portable(source: string) {
+export async function portable(
+  source: string,
+  assets: Record<string, Picture> = {},
+  swagger = true,
+  yaml = false,
+) {
   const files: Record<string, Uint8Array> = {};
+  for (const [path, img] of Object.entries(assets))
+    files[path] = Uint8Array.from(atob(img.data), (c) => c.charCodeAt(0));
+  if (!swagger)
+    return zipSync({
+      ...files,
+      [yaml ? "openapi.yaml" : "openapi.json"]: strToU8(source),
+    });
+
   await Promise.all(
     [
       "swagger-ui-bundle.js",
@@ -520,7 +612,9 @@ export async function portable(source: string) {
   );
   files["openapi.json"] = strToU8(source);
   files["spec.js"] = strToU8(
-    "window.publication=JSON.parse(" + JSON.stringify(source) + ");",
+    "window.publication=JSON.parse(" +
+      JSON.stringify(JSON.stringify(forPreview(JSON.parse(source), assets))) +
+      ");",
   );
   files["index.html"] = strToU8(
     `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src https: http:; base-uri 'none'; form-action 'none'"><title>API documentation</title><link rel="stylesheet" href="swagger-ui.css"><div id="api"></div><script src="swagger-ui-bundle.js"></script><script src="spec.js"></script><script src="start.js"></script>`,

@@ -20,6 +20,9 @@ import {
 } from "../../../common/api/rest";
 import { RequestError, errorMessage } from "./api";
 import type { Rows, Report } from "../../../common/api/scripts";
+import { forgetEditors } from "./edit/journal";
+import { shortcut } from "./edit/options";
+import { equal } from "../../../common/api/interchange";
 import { send } from "./send";
 import type { OAuthStatus } from "../../../common/api/oauth";
 import {
@@ -58,6 +61,7 @@ export interface Tab {
   modified: boolean;
   conflict: boolean;
   pane: string;
+  jump?: { phase: "pre" | "post"; line: number } | undefined;
   editing: boolean;
   timeout: number;
   verify: boolean | undefined;
@@ -420,6 +424,7 @@ export class Client {
     if (t.modified) this.patch(t, { conflict: true });
     else {
       clearFiles(this, t);
+      forgetEditors(t);
       this.replace(t, saved);
     }
   }
@@ -521,12 +526,14 @@ export class Client {
       if (
         !this.visible ||
         platform.locked ||
-        !(e.ctrlKey || e.metaKey) ||
+        e.defaultPrevented ||
+        e.isComposing ||
         !this.active ||
         document.querySelector("dialog[open]")
       )
         return;
-      if (desktop && e.key.toLowerCase() === "w") {
+      const action = shortcut(e);
+      if (desktop && action === "Close") {
         e.preventDefault();
         const t = this.active;
         this.guard([t], () => {
@@ -534,13 +541,13 @@ export class Client {
         });
       }
       if (this.active.historical) return;
-      if (e.key.toLowerCase() === "s") {
+      if (action === "Save") {
         e.preventDefault();
         this.requestSave(this.active);
       }
       if (
         !this.active.example &&
-        e.key === "Enter" &&
+        action === "Send" &&
         this.active.item.kind === "request"
       ) {
         e.preventDefault();
@@ -587,7 +594,7 @@ export class Client {
     this.message = "";
     this.patch(t, {
       item,
-      modified: t.conflict || JSON.stringify(item) !== JSON.stringify(t.saved),
+      modified: t.conflict || !equal(item, t.saved),
     });
   }
   replace(t: Tab, item: Item) {
@@ -687,6 +694,11 @@ export class Client {
     }
   }
   async reload(t: Tab) {
+    if (
+      t.modified &&
+      !confirm("Discard your draft and reload the latest saved version?")
+    )
+      return;
     const id = t.item.id;
     if (!this.library.entries.some((e) => e.id === id)) {
       this.drop(t);
@@ -696,6 +708,7 @@ export class Client {
     try {
       const current = await this.call<Item>("/items/" + id);
       clearFiles(this, t);
+      forgetEditors(t);
       this.replace(t, current);
       this.report("");
     } finally {

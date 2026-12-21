@@ -1,3 +1,4 @@
+import { configure } from "./edit/options";
 import { restore } from "./session";
 import {
   call,
@@ -38,6 +39,7 @@ export async function load() {
     const { user } = await api<AuthResponse>("/auth/me");
     platform.user = user.id;
     await api("/auth/renew", {});
+    configure((await api<{ editor?: unknown }>("/settings")).editor);
     if (desktop) {
       try {
         Object.assign(preferences, await local<object>("preferences"));

@@ -1,11 +1,18 @@
-import { useState } from "react";
+import { Code } from "./edit/Code";
+import { Scope } from "./edit/journal";
+import { useState, useContext } from "react";
 import {
   hook,
   scriptChain,
   type Report,
   type Rows,
 } from "../../../common/api/scripts";
-import type { Entry, Hook, Phase } from "../../../common/api/rest";
+import {
+  lineage,
+  type Entry,
+  type Hook,
+  type Phase,
+} from "../../../common/api/rest";
 import type { Client, Tab } from "./client";
 import { Modal } from "./controls";
 
@@ -56,15 +63,7 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
         {c.library.entries.find((e) => e.id === env)?.name ?? "No environment"}{" "}
         · This workspace tab only. Enter a JSON object.
       </p>
-      <textarea
-        aria-label="Session JSON"
-        spellCheck={false}
-        rows={10}
-        value={value}
-        onChange={(e) => {
-          set(e.target.value);
-        }}
-      />
+      <Code label="Session JSON" lang="JSON" value={value} set={set} />
       <div role="alert" className="session-error">
         {error}
       </div>
@@ -94,7 +93,7 @@ export function Scripts({
   t: Tab;
   parents: Entry[];
 }) {
-  const [phase, select] = useState<Phase>("pre");
+  const [phase, select] = useState<Phase>(t.jump?.phase ?? "pre");
   const [session, show] = useState(false);
   const { item } = t;
   const workspace = c.library.entries.find((e) => e.kind === "workspace");
@@ -165,7 +164,12 @@ export function Scripts({
               {s.name}
               {!s.enabled ? " · Disabled at source" : ""}
             </summary>
-            <pre>{s.code}</pre>
+            <Code
+              value={s.code}
+              label={s.name + " inherited"}
+              lang="JavaScript"
+              fixed
+            />
           </details>
           <button
             className="mini"
@@ -187,28 +191,24 @@ export function Scripts({
         />{" "}
         Enabled · {item.name || "This request"}
       </label>
-      <textarea
-        className="payload script-source"
-        aria-label={
-          phase === "pre" ? "Pre-request script" : "Post-response script"
-        }
-        spellCheck={false}
+      <Code
+        key={phase}
+        id={"script:" + phase}
+        label={phase === "pre" ? "Pre-request script" : "Post-response script"}
         value={current.code}
-        maxLength={131072}
-        placeholder={
-          phase === "pre"
-            ? 'tgam.request.headers.set("X-Trace", String(Date.now()));'
-            : "console.log(tgam.response?.status, tgam.error);"
-        }
-        onChange={(e) => {
-          update({ code: e.target.value });
+        set={(code) => {
+          update({ code });
         }}
+        lang="JavaScript"
+        phase={phase}
+        line={t.jump?.phase === phase ? t.jump.line : undefined}
       />
     </>
   );
 }
 
 export function ReportView({ report }: { report: Report }) {
+  const scope = useContext(Scope);
   const events = report.events;
   const count = (kind: string) => events.filter((e) => e.kind === kind).length;
   return (
@@ -256,6 +256,39 @@ export function ReportView({ report }: { report: Report }) {
             {e.phase === "pre" ? "Pre" : "Post"} · {e.source} · {e.kind}
           </small>
           <div>{e.message}</div>
+          {scope && e.kind === "error" && /line \d+/.test(e.message) && (
+            <button
+              onClick={() => {
+                const { c, t } = scope;
+                const line = Number(/line (\d+)/.exec(e.message)?.[1]);
+                const sources = scriptChain(
+                  [
+                    ...c.library.entries.filter((x) => x.kind === "workspace"),
+                    ...lineage(c.library.entries, t.item.parent),
+                    t.item,
+                  ],
+                  e.phase,
+                ).filter((x) => x.name === e.source);
+                const origin = sources[0];
+                if (!origin || sources.length !== 1) {
+                  c.report(
+                    "Check script source · ambiguous or changed since Send.",
+                  );
+                  return;
+                }
+                c.run(async () => {
+                  if (origin.id !== t.item.id) await c.open(origin.id);
+                  if (c.active)
+                    c.patch(c.active, {
+                      jump: { phase: e.phase, line },
+                      pane: "Scripts",
+                    });
+                });
+              }}
+            >
+              Open source · line at execution
+            </button>
+          )}
         </div>
       ))}
     </div>
