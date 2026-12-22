@@ -1,59 +1,52 @@
-# Changelog
+# TG API Manager changelog
 
-All notable changes to TG API Manager will be documented in this file.
+## 1.0.0 · 22 December 2026
 
-The project uses semantic version numbers when versions are published.
+**First stable release** · A self-hosted REST workspace for individuals and small, trusted teams.
 
-## [Unreleased]
+Save a request once and choose where it runs. Open it in the browser to reach a service from your TGAM server, or open it on desktop to reach a development server on `localhost` or a private API over your VPN. Both clients connect to the same installation. The **Server** or **Desktop** indicator tells you which machine will send the request.
 
-### Added
+### Build a collection together
 
-- Offline Linux server deployment, direct HTTPS and reverse proxy support, operator diagnostics, encrypted backups, restore, upgrades and rollback (#11).
-- Administration, one-time activation and password recovery, workspace membership controls, optional OpenID Connect with Google preset and authenticator codes with single-use backups.
-- Universal macOS 13+ desktop and MCP companion for Apple Silicon and Intel. Uses Keychain for local keys and remembered sessions. Ad hoc signed with native QA pending. The self-hosted build has no associated domain for Apple Passwords.
-- Generic Linux, Nobara 44 and Windows 10+ x64 desktop releases with matching MCP companions, encrypted local backup and bilingual offline scripting guides. Update desktop and server together for protocol 2. Existing installations need explicit administrator selection.
+- Organize requests in ordered folders and share links straight to a workspace or request. Workspace owners control membership and can give each workspace its own icon and color.
+- **Send** runs the draft in the current tab. **Save** records a revision. If a teammate saves first, compare the changes before deciding what to keep.
+- Inherit headers and authorization, switch environments and keep personal values in encrypted overrides. Share a request with the team while each person supplies their own credentials.
 
-- Advanced Editing for browser and desktop, with Visual, Markdown and Preview views, protected source, managed raster images, reviewed publication, portable OpenAPI assets and TGAM Native JSON 1.2 (#10).
-- Source and byte editors, script and variable assistance, personal shortcuts, optional JSON comment removal on the execution copy, read-only inspection, conflict comparison and a local Advanced Editing Lab.
+### Follow a request from draft to response
 
-- Local Desktop MCP for Codex, Claude Code and Antigravity with reviewed registration and companion updates, shared access controls, rate limits and activity (#9).
-- MCP tools for live drafts, versioned edits, Markdown, tests, interchange and native execution including QUERY, file bindings and bounded response inspection. Added a development-only MCP Lab.
+- Send GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS and **QUERY with a body**. Keep URL parameters in sync with the editor and send deliberately malformed JSON to exercise error handling.
+- Edit source with script and variable suggestions, customize shortcuts and arrange the response beside or below the request. Optionally strip JSON comments when sending while preserving the saved source.
+- Mix text and files in ordered multipart bodies, override individual parts or send binary data from a file or the hex editor. File selections stay on the machine where you made them.
+- Review the destination, follow transfer progress and cancel a send. Inspect individual attempts, preview response bytes and download the original body even when the API returns an HTTP error.
+- Use OAuth 2.0 authorization code with S256 PKCE, device authorization or client credentials. Inspect, refresh and revoke tokens. Web and desktop keep separate encrypted authorizations.
 
-- Ordered multipart text and file fields, per-part overrides, machine-local file selection and binary file or hex bodies on web and desktop, including QUERY (#8).
-- Streamed transfers, origin review, progress, cancellation, an attempt inspector, bounded response previews and original downloads on HTTP errors. Exercise both clients in Payload Lab.
-- Native JSON 1.1 with 1.0 compatibility, reviewed conversion of preserved bodies, payload-aware publication and script access to part metadata and response bytes.
+### Automate checks and investigate failures
 
-- Native interchange with stable identities, merge previews, explicit conflict choices, revision checks and guarded undo on web and desktop.
-- Postman, Requestly and OpenAPI adapters, local file and reference analysis, sensitive value review and assisted script conversion.
-- Path parameters, editable examples, internal Markdown, reusable schemas, inherited Swagger UI controls, sandboxed preview, portable static ZIP and a local Interchange Lab.
+- Run JavaScript before a request and after its response. Inherit scripts from a workspace, collection or folder, override them by phase or skip them for one send.
+- Change the outgoing request, inspect response bytes, report named tests and request one retry. Review console output and test results alongside the response. Offline scripting guides are available in English and Brazilian Portuguese.
+- Connect **Codex, Claude Code or Antigravity** through the desktop MCP companion. An agent can inspect an open draft, propose edits and run requests. MCP starts disabled. Choose the workspaces, tools, approval mode and response detail agents can access.
 
-- Complete target response access for post-response scripts, including returned credentials. Display and history retain separate protections.
-- Script-defined request success or failure, explicit named test outcomes and one optional script-directed retry of the same request.
+### Import collections and publish documentation
 
-- Shared pre-request and post-response JavaScript at workspace, collection, folder and request levels. Send a draft, skip scripts once or change inherited sources independently by phase.
-- Isolated QuickJS workers on the server for web and in the standalone desktop executable for native requests. One Cancel button covers the whole Send.
-- Per-Send request changes, QUERY bodies, OAuth selection, editable response copies, named tests, console output and per-phase deadlines.
-- Temporary and session variables, conflict-aware shared updates, a local Scripting Lab and complete scripting references in English and Brazilian Portuguese.
+- Preview imports, review sensitive values and script conversions, resolve conflicts and undo eligible batches. TGAM Native JSON 1.2 preserves shared definitions, scripts and documentation. You can also import Native 1.0 and 1.1 files.
+- Import Postman collections 2.0 and 2.1, Requestly 1.0.0 and 1.1.0, OpenAPI 3.0 through 3.2 and Swagger 2.0. Export Postman 2.1, Requestly 1.0.0 or OpenAPI 3.1 and 3.2. Choose OpenAPI 3.2 to document QUERY.
+- Switch between visual editing, Markdown and preview. Add images, examples and reusable schemas, then review what readers will see before exporting a portable Swagger UI ZIP.
 
-- OAuth 2.0 for target APIs with authorization code and S256 PKCE, device authorization, client credentials, refresh, revocation and access token inspection.
-- Reusable inherited OAuth configurations, separate encrypted web and desktop authorizations, opt-in renewal and collection or folder destination warnings.
-- Local OAuth Playground with consent, token rotation and protected QUERY examples. Browser and native smoke checks exercise all three grants.
-- Web deployment under a configured path prefix and standalone desktop builds with the Windows release console suppressed.
+### Run your own installation
 
-- Tauri desktop server profiles, per-installation sessions, workspace tabs and native HTTP/1.1 execution with QUERY bodies.
-- Optional 30-day Remember me on both clients, desktop keyring integration, encrypted recovery and configurable local history.
-- Personal target TLS verification settings with collection, folder and temporary request-tab overrides.
-- Desktop and browser execution markers, native transport tests and isolated browser and WebView smoke checks.
+- Install the Linux x86-64 server offline with Docker Engine and Compose. The archive includes two images, one for the API and web client and one for PostgreSQL. Use loopback HTTP, direct HTTPS or an HTTPS reverse proxy, including deployments under a path prefix.
+- Invite users with one-time activation links. Manage recovery, link an OpenID Connect provider or enable authenticator codes with single-use backups. Browser setup and sign-in support password autofill.
+- Diagnose the service, create encrypted backups, restore an installation and roll back an upgrade. Desktop has a separate encrypted backup for local history, authorizations and preferences.
 
-- Initial project foundation for the API, web, and desktop deployables.
-- Isolated Docker Compose development environments and task worktree tooling.
-- Project documentation and automated quality checks.
-- One-time browser setup, local sign-in and revocable 24-hour sessions.
-- Private workspace creation, membership-based lists and bookmarkable workspace links.
-- Resettable development fixtures and PostgreSQL integration tests.
-- Workspace icon and color picker, custom hex colors and owner-only editing of workspace details.
-- Workspace collections, ordered folders and bookmarkable requests with tabbed editing, explicit saves and conflict handling.
-- REST execution through the TGAM backend, including QUERY with a body, response inspection, cancellation, timeouts and administrator-controlled destinations.
-- Inherited headers and authorization, environment selection, shared variables and encrypted personal overrides.
-- Development echo service, sample requests, upgrade and integration tests, and a browser QA guide.
-- Side-by-side and stacked request/response views, resizable panes and per-user layout preferences in the browser.
+### Desktop downloads and compatibility
+
+| Platform                 | Choose this build                                                         |
+| ------------------------ | ------------------------------------------------------------------------- |
+| Linux x86-64             | Generic build with a Debian 12 baseline, WebKitGTK 4.1 and Secret Service |
+| Nobara 44 x86-64         | Native build for systems compatible with the release host's CPU features  |
+| Windows 10 or later, x64 | Windows ZIP, requires WebView2 Evergreen and Credential Manager           |
+| macOS 13 or later        | Universal app for Apple Silicon and Intel with Keychain storage           |
+
+Keep the desktop client and its matching `tgam-mcp` together. On macOS the companion is inside the app. Linux and Windows executables are unsigned. The Mac app is ad hoc signed and lacks notarization. Gatekeeper may block it. Native Mac testing is pending, and the standard build does not include the domain-specific Apple Passwords picker.
+
+**Coming from a preview build?** Back up server and desktop data separately. Update the desktop client and server together for protocol 2. If the installation has no administrator, run `./tgam recover-admin` on the server and choose the existing account. Open `docs/index.html` in any extracted distribution for setup and recovery instructions.
