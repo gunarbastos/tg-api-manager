@@ -1,0 +1,754 @@
+import { Job, transfers } from "./transfers.js";
+import type { Readable } from "node:stream";
+import { snapshot, applyImport, undoImport } from "./interchange.js";
+import type {
+  ImportPlan,
+  ImportRecord,
+} from "../../../common/api/interchange.js";
+import type { OAuth, OAuthCommand, Plan } from "../../../common/api/oauth.js";
+import { commitVariables, scriptWorkers } from "./scripts.js";
+import type { Change, PhaseInput } from "../../../common/api/scripts.js";
+import { validRows } from "./library.js";
+import { effective } from "../../../common/api/prepare.js";
+import { configure, resolveOAuth, fingerprint } from "./oauth-config.js";
+import { mask, oauthService } from "./oauth.js";
+import { desktop } from "./session.js";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Pool, PoolClient } from "pg";
+import { transaction } from "./database/transaction.js";
+import {
+  access,
+  entries,
+  library,
+  detail,
+  validate,
+  move,
+  save,
+  remove,
+  unavailable,
+  conflict,
+  Problem,
+  uuid,
+} from "./library.js";
+import { readValues, storeValue } from "./personal.js";
+import { execute } from "./execute.js";
+import {
+  methods,
+  lineage,
+  tlsPolicy,
+  type TlsSettings,
+  type Item,
+  type Move,
+  type Execution,
+} from "../../../common/api/rest.js";
+import { prepare, PreparationError } from "../../../common/api/prepare.js";
+
+type Auth = (request: FastifyRequest) => Promise<{ id: string } | undefined>;
+interface Params {
+  workspace: string;
+  id: string;
+}
+type Context = {
+  db: PoolClient;
+  w: string;
+  user: string;
+  rights: Awaited<ReturnType<typeof access>>;
+};
+export function restRoutes(
+  app: FastifyInstance,
+  pool: Pool,
+  current: Auth,
+  master: Buffer,
+  origin: URL,
+  binding: (req: FastifyRequest) => Promise<string | undefined>,
+) {
+  const path = "/workspaces/:workspace/rest";
+  const large = { bodyLimit: 2097152 };
+  async function scoped<T>(
+    req: FastifyRequest<{ Params: Params }>,
+    change: "read" | "write" | "personal",
+    run: (c: Context) => Promise<T>,
+  ) {
+    const w = req.params.workspace.toLowerCase();
+    const user = (await current(req))?.id;
+    if (!user) throw new Problem("Sign in to continue.", 401);
+    return transaction(pool, async (db) => {
+      const rights = await access(db, w, user, change !== "read");
+      const result = await run({ db, w, user, rights });
+      if (change === "write")
+        await db.query(
+          "UPDATE workspaces SET rest_version=rest_version+1 WHERE id=$1",
+          [w],
+        );
+      if (
+        change === "write" &&
+        desktop(req) &&
+        req.headers["x-tgam-automation"] === "mcp"
+      ) {
+        const operation = req.url.split("/rest/")[1]?.split("/")[0] ?? "change";
+        await db.query(
+          "INSERT INTO mcp_changes(workspace_id,version,actor,operation) VALUES($1,$2,$3,$4)",
+          [w, rights.version + 1, user, operation],
+        );
+      }
+      return result;
+    });
+  }
+  app.post<{ Params: Params; Body: Item }>(
+    path + "/validate",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (req) =>
+      scoped(req, "read", () => {
+        validate(req.body, true);
+        return Promise.resolve({ valid: true });
+      }),
+  );
+  app.get<{ Params: Params }>(path + "/changes", async (req) =>
+    scoped(
+      req,
+      "read",
+      async ({ db, w }) =>
+        (
+          await db.query<import("../../../common/api/mcp.js").WorkspaceAudit>(
+            "SELECT c.version,u.username AS actor,c.operation,c.created FROM mcp_changes c JOIN users u ON c.actor=u.id WHERE c.workspace_id=$1 ORDER BY c.version DESC LIMIT 100",
+            [w],
+          )
+        ).rows,
+    ),
+  );
+  app.get<{ Params: Params }>(path + "/exchange", async (req) =>
+    scoped(req, "read", snapshot),
+  );
+  app.get<{ Params: Params }>(path + "/imports", async (req) =>
+    scoped(
+      req,
+      "read",
+      async ({ db, w }) =>
+        (
+          await db.query<ImportRecord>(
+            "SELECT id,label,created,version,undone FROM import_log WHERE workspace_id=$1 ORDER BY created DESC LIMIT 100",
+            [w],
+          )
+        ).rows,
+    ),
+  );
+  app.post<{ Params: Params; Body: ImportPlan }>(
+    path + "/exchange",
+    { bodyLimit: 256 * 1024 * 1024 },
+    async (req) => scoped(req, "write", (c) => applyImport(c, req.body)),
+  );
+  app.post<{ Params: Params }>(path + "/imports/:id/undo", async (req) =>
+    scoped(req, "write", (c) => undoImport(c, req.params.id)),
+  );
+  app.post<{
+    Params: Params;
+    Body: import("../../../common/api/prepare.js").Prepared & {
+      binary?: string;
+    };
+  }>(path + "/transfer", large, async (req) => {
+    await scoped(req, "read", () => Promise.resolve());
+    const b = req.body;
+    if (
+      Object.is(b, null) ||
+      !methods.includes(b.method) ||
+      typeof b.address !== "string" ||
+      typeof b.body !== "string" ||
+      !Array.isArray(b.headers) ||
+      b.headers.some(
+        (h) =>
+          !Array.isArray(h) ||
+          !Object.is(h.length, 2) ||
+          h.some((v) => typeof v !== "string"),
+      )
+    )
+      throw new Problem("Invalid transfer.");
+    const controller = new AbortController();
+    req.raw.on("aborted", () => {
+      controller.abort();
+    });
+    if (b.payload !== undefined) throw new Problem("Invalid preview payload.");
+    if (b.binary !== undefined) {
+      if (typeof b.binary !== "string" || b.body || b.binary.length > 1398104)
+        throw new Problem("Invalid preview file.");
+      const buf = Buffer.from(b.binary, "base64");
+      if (buf.length > 1048576 || buf.toString("base64") !== b.binary)
+        throw new Problem("Invalid preview file.");
+      b.payload = {
+        warnings: [],
+        boundary: "",
+        segments: [{ hex: buf.toString("hex") }],
+      };
+    }
+    const job = new Job();
+    try {
+      const result = await execute(
+        b,
+        30,
+        controller.signal,
+        undefined,
+        true,
+        false,
+        job,
+        { id: "preview", files: {} },
+      );
+      if (result.truncated)
+        throw new Problem("Response too large for preview.", 502);
+      delete result.trace;
+      return result;
+    } finally {
+      job.close();
+    }
+  });
+  const jobs = transfers(),
+    workers = scriptWorkers();
+  const jobPath = path + "/payload/:id";
+  app.addContentTypeParser(
+    "application/octet-stream",
+    (_request, stream, done) => {
+      done(null, stream);
+    },
+  );
+  async function jobFor(
+    req: FastifyRequest<{ Params: Params }>,
+    create = false,
+  ) {
+    if (desktop(req)) throw new Problem("Web transfers only.", 403);
+    const w = await scoped(req, "read", (c) => Promise.resolve(c.w));
+    const session = (await binding(req)) ?? "";
+    workers.touch(session, w, req.params.id);
+    return jobs.job(session, w, req.params.id, create);
+  }
+  app.post<{ Params: Params; Body: Readable; Querystring: { slot: string } }>(
+    jobPath,
+    async (req, reply) => {
+      if (req.headers["content-type"] !== "application/octet-stream")
+        throw new Problem("Binary upload expected.");
+      await (await jobFor(req, true)).upload(req.query.slot, req.body);
+      return reply.code(204).send();
+    },
+  );
+  app.get<{ Params: Params; Querystring: { download?: string } }>(
+    jobPath,
+    async (req, reply) => {
+      const job = await jobFor(req);
+      if (!req.query.download) return job.progress;
+      if (!job.ready || job.progress.phase !== "Done")
+        throw new Problem("Download incomplete.", 409);
+      return reply
+        .type("application/octet-stream")
+        .header("Content-Disposition", "attachment")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Length", job.response.size)
+        .send(job.download());
+    },
+  );
+  app.delete<{ Params: Params; Body: { uploads?: boolean } | null }>(
+    jobPath,
+    async (req, reply) => {
+      const job = await jobFor(req);
+      if (req.body?.uploads) job.close(true);
+      else
+        jobs.remove(
+          ((await binding(req)) ?? "") +
+            ":" +
+            req.params.workspace.toLowerCase() +
+            ":" +
+            req.params.id,
+        );
+      return reply.code(204).send();
+    },
+  );
+  app.addHook("onClose", () => {
+    jobs.stop();
+    workers.clear();
+  });
+  app.post<{ Params: Params; Body: PhaseInput }>(
+    path + "/scripts",
+    { bodyLimit: 16 * 1024 * 1024 },
+    async (req, reply) => {
+      const session = await binding(req);
+      if (!session || desktop(req))
+        throw new Problem("Wrong script client.", 403);
+      const w = await scoped(req, "read", (c) => Promise.resolve(c.w));
+      const abort = new AbortController();
+      reply.raw.once("close", () => {
+        if (!reply.raw.writableEnded) abort.abort();
+      });
+      return workers.phase(session, w, req.body, abort.signal);
+    },
+  );
+  app.post<{ Params: Params; Body: Change[] }>(
+    path + "/variables",
+    large,
+    async (req, reply) => {
+      await scoped(req, "write", async ({ db, w }) => {
+        await commitVariables(db, w, req.body);
+      });
+      return reply.code(204).send();
+    },
+  );
+  const oauth = oauthService(app, pool, master);
+  async function context(
+    req: FastifyRequest<{
+      Params: Params;
+      Body: Execution | OAuthCommand | null;
+    }>,
+    plan: Plan,
+    signal: AbortSignal,
+  ) {
+    const input = req.body;
+    const session = await binding(req),
+      w = req.params.workspace.toLowerCase(),
+      user = (await current(req))?.id;
+    if (!session || !user) throw new Problem("Sign in to continue.", 401);
+    return {
+      plan,
+      w,
+      user,
+      session,
+      signal,
+      valid: async () =>
+        !!input &&
+        session === (await binding(req)) &&
+        (await scoped(
+          req,
+          "read",
+          async ({ db, w }) =>
+            fingerprint(
+              (
+                await resolveOAuth(
+                  db,
+                  w,
+                  input.item,
+                  input.environment,
+                  false,
+                  origin,
+                )
+              ).plan,
+            ) === fingerprint(plan),
+        )),
+    };
+  }
+  for (const method of ["POST", "DELETE"] as const)
+    app.route<{ Params: Params; Body: OAuth }>({
+      method,
+      url: path + "/oauth-config",
+      ...large,
+      handler: async (req) =>
+        scoped(
+          req,
+          "write",
+          async ({ db, w }) =>
+            (await configure(db, w, req.body, method === "DELETE")) ?? {},
+        ),
+    });
+  app.post<{ Params: Params; Body: OAuthCommand | null }>(
+    path + "/oauth",
+    large,
+    async (req, reply) => {
+      if (!req.body) throw new Problem("Invalid OAuth operation.");
+      const abort = new AbortController();
+      reply.raw.once("close", () => {
+        if (!reply.raw.writableEnded) abort.abort();
+      });
+      const native = desktop(req);
+      const payload = req.body;
+      const { plan } = await scoped(req, "read", ({ db, w }) =>
+        resolveOAuth(db, w, payload.item, payload.environment, native, origin),
+      );
+      if (native) return plan;
+      return oauth.action(
+        await context(req, plan, abort.signal),
+        req.body,
+        reply,
+      );
+    },
+  );
+  async function tls(
+    db: PoolClient,
+    w: string,
+    user: string,
+  ): Promise<TlsSettings> {
+    const { rows } = await db.query<TlsSettings>(
+      `
+      SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", COALESCE((SELECT json_object_agg(item_id,verify)
+        FROM personal_tls WHERE workspace_id=$1 AND user_id=$2),'{}'::json) AS overrides
+      FROM users WHERE id=$2`,
+      [w, user],
+    );
+    if (!rows[0]) unavailable();
+    return rows[0];
+  }
+  app.get<{
+    Params: Params;
+    Querystring: { since?: string; settings?: string };
+  }>(path, async (req) =>
+    scoped(req, "read", async ({ db, w, user, rights }) => {
+      const data =
+        String(rights.version) === req.query.since
+          ? { version: rights.version }
+          : await library(db, w, user, rights.version);
+      return req.query.settings === "1"
+        ? { ...data, tls: await tls(db, w, user) }
+        : data;
+    }),
+  );
+  app.post<{ Params: Params; Body: { verify: boolean | null } | null }>(
+    path + "/tls/:id",
+    async (req, reply) => {
+      await scoped(req, "personal", async ({ db, w, user }) => {
+        const id = req.params.id,
+          verify = req.body?.verify;
+        if (
+          !uuid.test(id) ||
+          !(
+            await db.query(
+              "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind IN ('folder','collection')",
+              [w, id],
+            )
+          ).rowCount
+        )
+          unavailable();
+        if (verify === null)
+          await db.query(
+            "DELETE FROM personal_tls WHERE workspace_id=$1 AND user_id=$2 AND item_id=$3",
+            [w, user, id],
+          );
+        else if (typeof verify === "boolean")
+          await db.query(
+            "INSERT INTO personal_tls VALUES ($1,$2,$3,$4) ON CONFLICT(workspace_id,user_id,item_id) DO UPDATE SET verify=excluded.verify",
+            [w, user, id, verify],
+          );
+        else throw new Problem("Invalid TLS setting.");
+      });
+      return reply.code(204).send();
+    },
+  );
+  app.get<{ Params: Params }>(path + "/items/:id", async (req) =>
+    scoped(req, "read", ({ db, w }) => detail(db, w, req.params.id)),
+  );
+  app.post<{ Params: Params; Body: Item }>(
+    path + "/items",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (req) =>
+      scoped(req, "write", ({ db, w, user }) => save(db, w, user, req.body)),
+  );
+  app.post<{ Params: Params; Body: Move | null }>(
+    path + "/items/:id/move",
+    async (req, reply) => {
+      await scoped(req, "write", ({ db, w, rights }) =>
+        move(db, w, req.params.id, req.body, rights),
+      );
+      return reply.code(204).send();
+    },
+  );
+  app.delete<{ Params: Params; Body: { version: number } | null }>(
+    path + "/items/:id",
+    async (req, reply) => {
+      await scoped(req, "write", ({ db, w, rights }) =>
+        remove(db, w, req.params.id, req.body?.version ?? -1, rights),
+      );
+      return reply.code(204).send();
+    },
+  );
+  app.post<{ Params: Params; Body: Parameters<typeof storeValue>[4] }>(
+    path + "/personal",
+    large,
+    async (req, reply) => {
+      await scoped(req, "personal", ({ db, w, user }) =>
+        storeValue(db, master, w, user, req.body),
+      );
+      return reply.code(204).send();
+    },
+  );
+  app.delete<{ Params: Params; Body: { revision: number } | null }>(
+    path + "/personal/:id",
+    async (req, reply) => {
+      await scoped(req, "personal", async ({ db, w, user }) => {
+        if (
+          !req.body ||
+          !uuid.test(req.params.id) ||
+          !Number.isInteger(req.body.revision) ||
+          req.body.revision < 1 ||
+          req.body.revision > 2147483647
+        )
+          unavailable();
+        const result = await db.query(
+          "DELETE FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND id=$3 AND revision=$4",
+          [w, user, req.params.id, req.body.revision],
+        );
+        if (!result.rowCount) conflict();
+      });
+      return reply.code(204).send();
+    },
+  );
+  for (const native of [false, true])
+    app.post<{ Params: Params; Body: Execution | null }>(
+      path + (native ? "/prepare" : "/execute"),
+      large,
+      async (req, reply) => {
+        if (native !== desktop(req))
+          throw new Problem("Wrong execution client.", 403);
+        const abort = new AbortController();
+        reply.raw.once("close", () => {
+          if (!reply.raw.writableEnded) abort.abort();
+        });
+        const sensitive = new Set<string>();
+        const prepared = await scoped(
+          req,
+          "read",
+          async ({ db, w, user, rights }) => {
+            if (
+              !req.body ||
+              !Number.isInteger(req.body.timeout) ||
+              req.body.timeout < 1 ||
+              req.body.timeout > 3600
+            )
+              throw new Problem("Set the timeout to 1–3600 seconds.");
+            const { item, environment, verify, script } = req.body;
+            if (script) {
+              if (
+                !uuid.test(script.id) ||
+                !validRows(script.temporary) ||
+                !Array.isArray(script.shared) ||
+                script.shared.length > 18000 ||
+                typeof script.hooks !== "boolean" ||
+                typeof script.literal !== "boolean"
+              )
+                throw new Problem("Invalid script values.");
+              for (let i = 0; i < script.shared.length; i += 500)
+                if (!validRows(script.shared.slice(i, i + 500)))
+                  throw new Problem("Invalid shared variables.");
+              if (script.version !== rights.version)
+                throw new Problem(
+                  "Workspace changed during preparation. Review and send again.",
+                  409,
+                );
+            }
+            const expected = (
+              req.body as Execution & { expectedVersion?: number }
+            ).expectedVersion;
+            if (native && expected !== undefined && expected !== rights.version)
+              throw new Problem(
+                "Workspace changed. Review and send again.",
+                409,
+              );
+            if (verify !== undefined && typeof verify !== "boolean")
+              throw new Problem("Invalid TLS setting.");
+            validate(item, true);
+            const tree = await entries(db, w);
+            if (
+              item.kind !== "request" ||
+              (item.id &&
+                !tree.some((e) => e.id === item.id && e.kind === "request"))
+            )
+              unavailable();
+            const env = tree.find(
+              (e) => e.kind === "environment" && e.id === environment,
+            );
+            const workspace = tree.find((e) => e.kind === "workspace");
+            if (
+              !workspace ||
+              (!env && environment !== null) ||
+              (item.parent &&
+                !tree.some(
+                  (e) =>
+                    e.id === item.parent &&
+                    ["folder", "collection"].includes(e.kind),
+                ))
+            )
+              unavailable();
+            const personal =
+              native &&
+              req.headers["x-tgam-automation"] === "mcp" &&
+              (req.body as Execution & { withoutPersonal?: boolean })
+                .withoutPersonal
+                ? []
+                : await readValues(db, master, w, user, environment);
+            try {
+              const parents = [workspace, ...lineage(tree, item.parent)];
+              return {
+                ...(effective([...parents, item]).auth?.config.mode ===
+                "OAuth 2.0"
+                  ? {
+                      oauth: await resolveOAuth(
+                        db,
+                        w,
+                        item,
+                        environment,
+                        native,
+                        origin,
+                        tree,
+                      ),
+                    }
+                  : {}),
+                ...tlsPolicy(await tls(db, w, user), parents, verify),
+                ...prepare(
+                  item,
+                  script?.hooks ? [] : parents,
+                  script?.shared ?? env?.settings.variables ?? [],
+                  script ? [...personal, ...script.temporary] : personal,
+                  script?.literal,
+                  (key, value) => {
+                    if (
+                      value &&
+                      personal.some((f) => f.key === key && f.value === value)
+                    )
+                      sensitive.add(value);
+                  },
+                  (v) => {
+                    sensitive.add(v);
+                  },
+                ),
+              };
+            } catch (err) {
+              if (err instanceof Problem) throw err;
+              throw new Problem(
+                err instanceof PreparationError
+                  ? err.message
+                  : "Could not prepare the request.",
+              );
+            }
+          },
+        );
+        if (req.body) {
+          const auth = req.body.item.settings.auth;
+          for (const [key, value] of prepared.headers)
+            if (
+              key.toLowerCase() === "authorization" ||
+              (auth.mode === "API key" &&
+                key.toLowerCase() === auth.key.toLowerCase())
+            )
+              sensitive.add(value);
+          for (const value of [...sensitive])
+            if (value) {
+              const encoded = encodeURIComponent(value.toWellFormed());
+              sensitive.add(encoded);
+              sensitive.add(encoded.replaceAll("%20", "+"));
+            }
+        }
+        if (native) {
+          if (prepared.oauth && req.headers["x-tgam-oauth"] !== "1")
+            throw new Problem("Upgrade the desktop client for OAuth.");
+          return req.headers["x-tgam-automation"] === "mcp" ||
+            req.body?.script ||
+            req.body?.transfer ||
+            (req.body && "nativeFiles" in req.body)
+            ? { ...prepared, redact: [...sensitive] }
+            : prepared;
+        }
+        let values: string[] = [];
+        if (prepared.oauth) {
+          const auth = await oauth.send(
+            await context(req, prepared.oauth.plan, abort.signal),
+            prepared,
+            prepared.oauth.familiar,
+            prepared.verify,
+            req.body?.confirmed,
+          );
+          if ("confirm" in auth) return auth;
+          values = auth.values;
+        }
+        const transfer = req.body?.transfer;
+        if (
+          transfer &&
+          (Object.is(transfer.files, null) ||
+            typeof transfer.files !== "object" ||
+            Array.isArray(transfer.files))
+        )
+          throw new Problem("Invalid transfer metadata.");
+        const files = prepared.payload?.segments.some((s) => "file" in s);
+        if (files) {
+          const target = URL.parse(prepared.address)?.origin;
+          if (!target || target === "null")
+            throw new Problem("Invalid file destination.");
+          if (!transfer || transfer.origin !== target)
+            return { destination: target };
+        }
+        const job = transfer
+          ? jobs.job(
+              (await binding(req)) ?? "",
+              req.params.workspace,
+              transfer.id,
+              true,
+            )
+          : undefined;
+        const script = req.body?.script;
+        const capture = script?.hooks
+          ? workers.reserve(
+              (await binding(req)) ?? "",
+              req.params.workspace.toLowerCase(),
+              script.id,
+            )
+          : undefined;
+        const start = performance.now();
+        try {
+          const original = await execute(
+            prepared,
+            req.body?.timeout ?? 30,
+            abort.signal,
+            undefined,
+            prepared.verify,
+            true,
+            job,
+            transfer,
+          );
+          const { trace, ...originalResponse } = original;
+          capture?.(originalResponse);
+          // mask replaces headers and strings on the presentation copy.
+          const secrets = [...values, ...sensitive];
+          const response = mask(
+            { ...originalResponse },
+            script?.hooks ? secrets : values,
+          );
+          if (response.body !== original.body) delete response.raw;
+          if (job && transfer) {
+            job.progress.phase = original.incomplete ? "Incomplete" : "Done";
+            if (!original.incomplete) response.download = transfer.id;
+          }
+          if (trace)
+            response.trace = trace.map((row) => {
+              const safe = mask(
+                {
+                  ...originalResponse,
+                  headers: row.headers,
+                  url: row.url,
+                  body: row.preview,
+                },
+                secrets,
+              );
+              return {
+                ...row,
+                url: safe.url ?? "",
+                preview: safe.body,
+                headers: safe.headers.map(([k, v]) => [
+                  k,
+                  /^(cookie|authorization|proxy-authorization)$/i.test(k)
+                    ? "[redacted]"
+                    : v,
+                ]),
+              };
+            });
+          if (!req.body?.script?.hooks) delete response.url;
+          return response;
+        } catch (e) {
+          if (
+            req.body?.script?.hooks &&
+            e instanceof Problem &&
+            e.status !== 400 &&
+            e.status !== 499
+          )
+            return {
+              transport: e.message,
+              elapsed: Math.round(performance.now() - start),
+            };
+          throw e;
+        }
+      },
+    );
+  return (session: string) => {
+    jobs.remove(session + ":");
+    workers.clear(session);
+    oauth.logout(session);
+  };
+}

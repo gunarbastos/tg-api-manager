@@ -1,0 +1,793 @@
+@surface: #1b1d21;
+@line: #34373e;
+@muted: #a2a7b2;
+@accent: #497df9;
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #131518;
+  color: #f1f3f7;
+  font:
+    14px/1.45 Inter,
+    system-ui,
+    sans-serif;
+}
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h1,
+h2 {
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+h1 {
+  font-size: 24px;
+}
+h2 {
+  font-size: 19px;
+}
+svg {
+  flex: none;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+a,
+.brand,
+.title,
+.line,
+header,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button {
+  cursor: pointer;
+  justify-content: center;
+  border: 1px solid @line;
+  background: #272a30;
+  min-height: 35px;
+  padding: 0 13px;
+  border-radius: 6px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+button:hover,
+.menu a:hover,
+.row:hover {
+  background: #282c34;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.primary {
+  background: #3469e6;
+  border-color: #4878ed;
+  color: white;
+}
+.primary:hover {
+  background: #447afa;
+}
+:focus-visible {
+  outline: 2px solid #87b1ff;
+  outline-offset: 2px;
+}
+.brand {
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+}
+.line {
+  justify-content: space-between;
+}
+.center {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 18px;
+}
+.auth {
+  width: min(390px, 100%);
+}
+.auth .brand {
+  justify-content: center;
+  margin: 0 0 24px;
+  font-size: 18px;
+}
+.card,
+dialog,
+.menu {
+  background: @surface;
+  color: inherit;
+  border: 1px solid @line;
+  border-radius: 12px;
+  box-shadow: 0 14px 44px #0003;
+  padding: 26px;
+}
+.card h1 {
+  font-size: 21px;
+  margin-bottom: 22px;
+}
+.card button {
+  width: 100%;
+  min-height: 38px;
+}
+.card h2 {
+  margin-bottom: 18px;
+}
+label {
+  display: block;
+  margin-top: 15px;
+  font-size: 13px;
+  font-weight: 500;
+}
+small {
+  color: @muted;
+  font-size: 12px;
+  font-weight: 400;
+}
+label small {
+  float: right;
+}
+input,
+textarea {
+  display: block;
+  background: #121417;
+  border: 1px solid #424650;
+  border-radius: 6px;
+  margin-top: 6px;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 400;
+  padding: 8px 10px;
+  resize: vertical;
+}
+input:focus,
+textarea:focus {
+  border-color: @accent;
+  outline: 2px solid fade(@accent, 22%);
+}
+[role="alert"] {
+  color: #ff9399;
+  font-size: 13px;
+}
+.form-error {
+  display: grid;
+  align-content: safe center;
+  height: 48px;
+  overflow: auto;
+  line-height: 16px;
+}
+dialog {
+  padding: 22px 24px;
+  width: min(440px, 94vw);
+}
+dialog::backdrop {
+  background: #050608ad;
+}
+footer {
+  justify-content: flex-end;
+}
+.icon,
+.account,
+.switch,
+.menu button {
+  border: none;
+  background: none;
+}
+.icon {
+  min-height: 28px;
+  padding: 5px;
+  color: @muted;
+}
+header {
+  border-bottom: 1px solid @line;
+  padding: 0 20px;
+  height: 54px;
+  background: @surface;
+}
+.divider {
+  height: 22px;
+  width: 1px;
+  background: @line;
+  margin: 0 6px 0 12px;
+}
+.switch {
+  padding: 0 8px;
+  min-width: 0;
+  gap: 9px;
+}
+.switch span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.switch svg,
+.account svg {
+  color: @muted;
+  width: 16px;
+}
+.account {
+  margin-left: auto;
+  padding: 3px 5px;
+  gap: 5px;
+}
+.avatar,
+.badge {
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  flex: none;
+}
+.avatar {
+  background: #294061;
+  border: 1px solid #40567a;
+  color: #bcd7ff;
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  font-size: 13px;
+}
+.menu {
+  position: fixed;
+  inset: 48px auto auto 198px;
+  padding: 5px;
+  margin: 0;
+  width: min(310px, 94vw);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 34px #0007;
+}
+.menu a,
+.menu button,
+.identity {
+  padding: 9px 10px;
+  width: 100%;
+  text-align: left;
+  border-radius: 5px;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.menu small {
+  display: block;
+}
+.menu svg {
+  color: @muted;
+}
+.choices a > svg:last-child {
+  margin-left: auto;
+  color: #82aaff;
+}
+.menu button {
+  color: #9bbaff;
+}
+#account {
+  left: auto;
+  right: 16px;
+  width: min(290px, 94vw);
+}
+#account button {
+  white-space: normal;
+  color: inherit;
+}
+.identity,
+.choices {
+  border-bottom: 1px solid @line;
+  margin-bottom: 4px;
+}
+.choices {
+  border-top: 1px solid @line;
+  max-height: 55dvh;
+  overflow: auto;
+  margin-top: 4px;
+  padding-block: 4px;
+}
+.content {
+  width: min(940px, 92%);
+  margin: clamp(28px, 7vh, 72px) auto;
+  overflow-wrap: anywhere;
+}
+.list,
+.empty,
+.detail {
+  border: 1px solid @line;
+  border-radius: 10px;
+  overflow: hidden;
+  background: @surface;
+}
+.list,
+.empty {
+  margin-top: 22px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(80px, 0.65fr) 18px;
+  padding: 14px 21px;
+  align-items: center;
+  gap: 14px;
+}
+.labels {
+  background: #202328;
+  font-size: 12px;
+  color: @muted;
+  font-weight: 500;
+  padding-block: 11px;
+}
+.row {
+  border-top: 1px solid @line;
+  min-height: 67px;
+}
+.row > svg {
+  color: #898f9d;
+}
+.title {
+  gap: 12px;
+  font-weight: 550;
+  min-width: 0;
+}
+.badge {
+  width: 34px;
+  height: 34px;
+}
+.badge svg {
+  color: inherit;
+}
+.owner,
+dt,
+.back {
+  color: @muted;
+  font-size: 13px;
+}
+.role {
+  display: inline-block;
+  justify-self: start;
+  text-transform: capitalize;
+  font-size: 12px;
+  border: 1px solid #41454e;
+  color: #d4d7df;
+  background: #25282e;
+  padding: 2px 9px;
+  border-radius: 20px;
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  padding: 70px 16px;
+  text-align: center;
+}
+.empty > svg {
+  width: 40px;
+  height: 40px;
+  color: #8aabff;
+}
+.back {
+  width: fit-content;
+  margin-bottom: 20px;
+}
+.back:hover {
+  color: white;
+}
+.detail {
+  padding: 26px;
+}
+.detail p {
+  white-space: pre-wrap;
+  color: #c2c6d0;
+  margin: 18px 0 0;
+}
+dl {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 16px;
+  align-items: center;
+  border-top: 1px solid @line;
+  margin-top: 24px;
+  padding-top: 22px;
+}
+@media (max-width: 680px) {
+  header {
+    padding: 0 10px;
+    gap: 3px;
+  }
+  header .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .menu {
+    left: 3vw;
+  }
+  .labels {
+    display: none;
+  }
+  .columns {
+    grid-template-columns: 1fr auto 14px;
+    gap: 3px 8px;
+    padding: 12px;
+  }
+  .row:first-of-type {
+    border: 0;
+  }
+  .row .title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .row .badge {
+    width: 28px;
+    height: 28px;
+  }
+  .row .title {
+    gap: 8px;
+  }
+  .row .owner {
+    padding-left: 36px;
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .row .role,
+  .row > svg {
+    grid-row: 1/3;
+  }
+  .row .role {
+    grid-column: 2;
+  }
+  .row > svg {
+    grid-column: 3;
+  }
+  .content > .line {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  h1 {
+    font-size: 20px;
+  }
+  .card,
+  dialog {
+    padding: 18px;
+  }
+}
+
+.detail .line {
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.name-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.name-line label {
+  flex: 1;
+  min-width: 0;
+}
+.appearance {
+  height: 38px;
+  gap: 4px;
+  padding: 0 6px 0 3px;
+}
+.appearance .badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+}
+.appearance > svg {
+  width: 14px;
+  color: @muted;
+}
+.appearance[aria-expanded="true"] {
+  border-color: @accent;
+}
+#picker {
+  margin-top: 12px;
+  background: #15171a;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid @line;
+}
+.picker-label {
+  font-size: 13px;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.symbols,
+.swatches {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.symbols {
+  margin-bottom: 12px;
+}
+.symbols button {
+  min-height: 32px;
+  padding: 0;
+  color: #c2c9d6;
+  background: transparent;
+}
+.symbols button:hover {
+  background: #282c34;
+}
+.symbols [aria-pressed="true"] {
+  border-color: #729bff;
+  color: #a8c4ff;
+  background: #253451;
+}
+.swatches {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  justify-items: center;
+}
+.swatches button {
+  border-radius: 50%;
+  padding: 0;
+  min-height: 0;
+  width: min(26px, 100%);
+  aspect-ratio: 1;
+  color: #17191b;
+  border: none;
+}
+.swatches button:hover,
+.swatches [aria-pressed="true"] {
+  outline: 1px solid #fff;
+  outline-offset: 2px;
+}
+.custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid @line;
+  padding-top: 12px;
+  margin-top: 14px;
+}
+.custom label {
+  margin: 0 auto 0 0;
+}
+.custom input {
+  margin: 0;
+  padding: 4px 8px;
+  width: 96px;
+  height: 32px;
+  font: 13px monospace;
+}
+.custom input[type="color"] {
+  padding: 2px 4px;
+  width: 38px;
+  cursor: pointer;
+}
+.custom [aria-invalid="true"] {
+  border-color: #ff9399;
+}
+@media (max-width: 420px) {
+  #picker {
+    padding: 10px;
+  }
+  .swatches {
+    gap: 5px;
+  }
+  .custom {
+    gap: 5px;
+  }
+  .custom #hex {
+    width: 82px;
+  }
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  input {
+    width: auto;
+    margin: 0;
+    accent-color: @accent;
+  }
+}
+.profile {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 8px 0;
+  button {
+    width: auto;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+  .destination {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 2px;
+    > * {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
+.desktop-tabs {
+  display: flex;
+  gap: 2px;
+  background: @surface;
+  height: 37px;
+  overflow: auto;
+  border-bottom: 1px solid @line;
+  button {
+    border: none;
+    min-height: 32px;
+    border-radius: 0;
+    padding: 0 9px;
+    background: transparent;
+  }
+  div {
+    display: flex;
+    border-right: 1px solid @line;
+  }
+  div.active {
+    background: #282d39;
+    box-shadow: inset 0 -2px @accent;
+  }
+  span {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+html body .desktop .studio .workspace-layout {
+  height: calc(100dvh - 91px);
+}
+dialog fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+dialog footer,
+.card footer {
+  margin-top: 16px;
+}
+dialog .line input {
+  width: 100%;
+}
+dialog select,
+.card select {
+  background: #121417;
+  color: inherit;
+  padding: 6px;
+}
+.history-detail {
+  padding: 14px;
+  overflow: auto;
+  min-height: 0;
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 35vh;
+    overflow: auto;
+  }
+  .response {
+    height: 40vh;
+  }
+}
+.studio .execution .tls-off,
+.tls-off {
+  color: #efbb66;
+}
+.studio .execution {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.studio .execution [role="alert"] {
+  min-width: 170px;
+}
+.warning {
+  color: #efbb66;
+  max-width: 350px;
+  overflow: auto;
+  max-height: 48px;
+}
+.locked {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #131518;
+  overflow: auto;
+}
+.switch-server {
+  position: fixed;
+  right: 20px;
+  top: 16px;
+}
+.studio .execution label select {
+  width: auto;
+  margin: 0;
+  min-height: 30px;
+}
+dialog .line {
+  gap: 9px;
+}
+.desktop [hidden] {
+  display: none !important;
+}
+
+dialog:has(.access) {
+  width: min(690px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+dialog:has(.reference) {
+  width: min(1120px, 96vw);
+}
+.reference {
+  width: 100%;
+  height: 76vh;
+  border: 0;
+  margin-top: 12px;
+}
+.access {
+  fieldset,
+  section {
+    padding: 16px 0;
+    border: none;
+    border-top: 1px solid @line;
+    margin-top: 15px;
+    min-width: 0;
+  }
+  fieldset > * + *,
+  form > * + * {
+    margin-top: 12px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+  }
+  .actions label {
+    flex: 1;
+    margin-top: 0;
+  }
+  button[aria-pressed="true"] {
+    background: #264889;
+  }
+  code,
+  pre {
+    display: block;
+    background: #101216;
+    padding: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  pre,
+  [role="alert"] {
+    position: sticky;
+    top: 0;
+    background: #232a38;
+    padding: 12px;
+    z-index: 1;
+  }
+  input[type="color"] {
+    padding: 2px;
+    height: 36px;
+  }
+}
+.auth .card button + button {
+  margin-top: 9px;
+}

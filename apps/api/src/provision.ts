@@ -1,0 +1,70 @@
+import { loadMaster } from "./personal.js";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Pool, PoolClient } from "pg";
+import type { LoginRequest, User } from "../../../common/api/index.js";
+import { transaction } from "./database/transaction.js";
+import { hashPassword } from "./password.js";
+
+export async function needsSetup(db: Pool | PoolClient) {
+  const result = await db.query("SELECT 1 FROM users LIMIT 1");
+  return result.rowCount === 0;
+}
+
+export async function addUser(
+  db: PoolClient,
+  input: LoginRequest & { displayName: string },
+) {
+  const {
+    rows: [user],
+  } = await db.query<User>(
+    `
+    INSERT INTO users (username,display_name,password_hash) VALUES ($1,$2,$3)
+    RETURNING id, username, display_name AS "displayName"`,
+    [
+      input.username.trim(),
+      input.displayName.trim(),
+      await hashPassword(input.password),
+    ],
+  );
+  if (!user) throw new Error("User insert failed");
+  return user;
+}
+
+async function loadKey(file: string) {
+  try {
+    return (await readFile(file, "utf8")).trim();
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+      throw error;
+    const key = randomBytes(24).toString("base64url");
+    await writeFile(file, key + "\n", { mode: 0o600, flag: "wx" });
+    return key;
+  }
+}
+
+export async function provision(
+  pool: Pool,
+  directory: string,
+  fixture: string,
+  development: boolean,
+) {
+  if (fixture !== "empty" && !(fixture === "multi-user" && development)) {
+    throw new Error("Invalid fixture. multi-user requires development mode.");
+  }
+  const file = join(directory, "setup-key");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const clear = () => rm(file, { force: true });
+  const key = await transaction(pool, async (db) => {
+    await db.query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE");
+    if (await needsSetup(db)) {
+      if (fixture === "empty") return loadKey(file);
+      await (await import("./seed.js")).seed(db, directory);
+    }
+    await clear();
+    return undefined;
+  });
+  const master = await transaction(pool, (db) => loadMaster(directory, db));
+  return { key, clear, master };
+}

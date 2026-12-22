@@ -1,0 +1,12 @@
+# Example for an HTTPS reverse proxy on this host. Use ./tgam init to create
+# the private .env with generated project name and database passwords.
+TGAM_MODE=proxy
+TGAM_BIND_ADDRESS=127.0.0.1
+TGAM_PORT=8080
+TGAM_PUBLIC_URL=https://api.example.org/tgam
+TGAM_ALLOW_PUBLIC=true
+TGAM_PRIVATE_TARGETS=
+TGAM_OIDC_PRIVATE_TARGETS=
+TGAM_REQUEST_MIB=2048
+TGAM_RESPONSE_MIB=2048
+TGAM_TEMP_MIB=8192

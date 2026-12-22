@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:19.0-bookworm
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      TGAM_API_HOST: 0.0.0.0
+      TGAM_API_PORT: 3000
+      TGAM_REQUEST_MIB: ${TGAM_REQUEST_MIB:-2048}
+      TGAM_RESPONSE_MIB: ${TGAM_RESPONSE_MIB:-2048}
+      TGAM_TEMP_MIB: ${TGAM_TEMP_MIB:-8192}
+      TGAM_WEB_ORIGIN: ${TGAM_WEB_ORIGIN:-http://127.0.0.1:${WEB_PORT}}
+      TGAM_ENV: ${TGAM_ENV:-production}
+      TGAM_CONSENT_PORT: ${TGAM_CONSENT_PORT:-9082}
+      TGAM_OAUTH_PASSWORD: ${TGAM_OAUTH_PASSWORD:-}
+      TGAM_ECHO_PORT: ${TGAM_ECHO_PORT:-9081}
+      TGAM_FIXTURE: ${TGAM_FIXTURE:-empty}
+      TGAM_PRIVATE_DIR: /var/lib/tgam
+      TGAM_ALLOW_PUBLIC: ${TGAM_ALLOW_PUBLIC:-true}
+      TGAM_PRIVATE_TARGETS: ${TGAM_PRIVATE_TARGETS:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - api-private:/var/lib/tgam
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-3000}:3000"
+      - "127.0.0.1:${TGAM_CONSENT_PORT:-9082}:9082"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      TGAM_API_INTERNAL_URL: http://api:3000
+      TGAM_WEB_INTERNAL_PORT: 5173
+      TGAM_WEB_PREFIX: ${TGAM_WEB_PREFIX:-/}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-5173}:5173"
+
+volumes:
+  postgres-data:
+  api-private:

@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Bundled TGAM windows only",
+  "windows": ["main", "server-*"],
+  "permissions": [
+    "allow-profiles",
+    "allow-call",
+    "allow-cancel",
+    "allow-local",
+    "allow-agent",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy",
+    "core:window:allow-is-maximized"
+  ]
+}

@@ -1,0 +1,114 @@
+html {
+  color-scheme: light dark;
+  scroll-padding: 24px;
+}
+body {
+  margin: 0;
+  display: flex;
+  font:
+    16px/1.65 system-ui,
+    sans-serif;
+  color: light-dark(#19212f, #e5e7eb);
+  background: light-dark(#fff, #16181c);
+}
+aside {
+  box-sizing: border-box;
+  position: sticky;
+  top: 0;
+  width: 260px;
+  flex: none;
+  height: 100vh;
+  overflow: auto;
+  background: light-dark(#edf2fa, #20232a);
+  padding: 22px;
+}
+aside a,
+output button {
+  display: block;
+  margin: 0.5em 0;
+}
+a {
+  color: light-dark(#1654ab, #92bcff);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+main {
+  min-width: 0;
+  margin: 0 auto;
+  max-width: 880px;
+  padding: 3vw;
+  overflow-wrap: anywhere;
+}
+h2 {
+  margin-top: 2em;
+  border-bottom: 1px solid #8886;
+}
+pre,
+code {
+  background: light-dark(#edf2fa, #232831);
+  border-radius: 5px;
+}
+pre {
+  overflow: auto;
+  padding: 16px;
+  font-size: 14px;
+}
+pre button {
+  float: right;
+}
+button,
+input {
+  font: inherit;
+  border: 1px solid #8888;
+  padding: 6px;
+  border-radius: 5px;
+}
+button {
+  color: light-dark(#182e51, #f1f5ff);
+  background: light-dark(#ffffff, #303c52);
+  cursor: pointer;
+}
+button:hover,
+button:focus-visible {
+  background: light-dark(#dbe9ff, #3a5279);
+}
+input,
+output button {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+td,
+th {
+  padding: 9px;
+  border: 1px solid #8886;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.hljs-keyword,
+.hljs-title {
+  color: light-dark(#5536a9, #caa4ff);
+}
+.hljs-string,
+.hljs-number {
+  color: light-dark(#037655, #57dcad);
+}
+@media (max-width: 760px) {
+  body {
+    display: block;
+  }
+  aside {
+    position: static;
+    height: auto;
+    width: auto;
+  }
+  nav {
+    max-height: 120px;
+    overflow: auto;
+  }
+}

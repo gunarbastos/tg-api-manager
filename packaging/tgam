@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+root=$PWD
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+die(){ echo "$*" >&2; exit 1; }
+random(){ od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+get(){ sed -n "s/^$1=//p" .env; }
+dc()(
+ while IFS='=' read -r name _; do
+   if [[ $name =~ ^(TGAM_[A-Z_]+|PG_ADMIN_PASSWORD|COMPOSE_PROJECT_NAME)$ ]];then unset "$name";fi
+ done < .env
+ unset TGAM_ALLOW_PUBLIC TGAM_PRIVATE_TARGETS TGAM_OIDC_PRIVATE_TARGETS TGAM_REQUEST_MIB TGAM_RESPONSE_MIB TGAM_TEMP_MIB
+ docker compose --env-file .env -f compose.yaml "$@"
+)
+load_images(){
+ sha256sum -c images/SHA256SUMS
+ docker image load -i images/images.tar
+}
+configure(){
+ local mode url port bind
+ mode=${TGAM_MODE:-}; url=${TGAM_PUBLIC_URL:-}; port=${TGAM_PORT:-}; bind=${TGAM_BIND_ADDRESS:-}
+ if [[ -z $mode ]]; then read -rp "Mode (local, proxy, direct) [local] " mode; mode=${mode:-local}; fi
+ if [[ -z $port ]]; then read -rp "Host port [8080] " port; port=${port:-8080}; fi
+ if [[ -z $url ]]; then read -rp "Public URL [http://127.0.0.1:$port] " url; url=${url:-http://127.0.0.1:$port}; fi
+ if [[ -z $bind && $mode != local ]]; then read -rp "Bind IP [127.0.0.1] " bind; fi
+ bind=${bind:-127.0.0.1}
+ [[ $bind =~ ^[0-9.]+$ && $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || die "Invalid IPv4 address or port"
+ [[ $url =~ ^https?://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9_/-]*)?$ ]] || die "Invalid URL"
+ case $mode in
+ local) [[ $bind == 127.0.0.1 && $url =~ ^http://(localhost|127\.0\.0\.1):$port(/|$) ]] || die "Local HTTP requires loopback and matching port";;
+ proxy|direct) [[ $url == https://* ]] || die "HTTPS URL required";;
+ *) die "Invalid mode";;
+ esac
+ printf 'TGAM_MODE=%s\nTGAM_PORT=%s\nTGAM_BIND_ADDRESS=%s\nTGAM_PUBLIC_URL=%s\n' "$mode" "$port" "$bind" "$url" >> "$scratch/config"
+ mv "$scratch/config" .env
+}
+confirm(){ local reply; read -rp "$1 Type YES to proceed. " reply; [[ $reply == YES ]] || die "Cancelled"; }
+key(){
+ local pass
+ IFS= read -rs -p "Backup password (15+ characters) " pass
+ echo >&2
+ [[ ${#pass} -ge 15 ]] || die "Password too short"
+ printf '%s\n' "$pass" > "$scratch/password"
+}
+crypt(){ docker run --rm --network none --read-only --cap-drop ALL -i "$(cat IMAGE)" node dist/api/apps/api/src/archive.js "$1"; }
+db(){ dc exec -T postgres "$@" ; }
+private(){ dc run --no-deps --rm -T api "$@"; }
+start(){
+ if [[ $(get TGAM_MODE) == local ]];then [[ $(get TGAM_BIND_ADDRESS) == 127.0.0.1 && $(get TGAM_PUBLIC_URL) =~ ^http://(localhost|127\.0\.0\.1):$(get TGAM_PORT)(/|$) ]] || die "Local mode needs a matching loopback URL and port";fi
+ dc up -d --wait --wait-timeout 100 --pull never || die "Start failed. Check ./tgam logs and ./tgam doctor."
+ echo "TGAM $(cat VERSION) • $(get TGAM_PUBLIC_URL)"
+}
+backup(){
+ local dest=$1
+ mkdir "$scratch/data"
+ dc up -d --wait postgres
+ dc stop api
+ restart=1
+ db pg_dump -U tgam --no-owner --no-privileges -d tgam > "$scratch/data/database.sql"
+ private cat /var/lib/tgam/personal.key > "$scratch/data/personal.key"
+ [[ $(wc -c < "$scratch/data/personal.key") == 32 ]] || die "Missing private key"
+ cp .env "$scratch/data/config"
+ cp VERSION "$scratch/data/"
+ (cd "$scratch/data" && sha256sum database.sql config personal.key VERSION > SHA256SUMS)
+ if [[ $dest == *.enc ]]; then
+ { cat "$scratch/password"; tar czf - -C "$scratch/data" .; } | crypt encrypt > "$scratch/out"
+ else tar czf "$scratch/out" -C "$scratch/data" .; fi
+ ln "$scratch/out" "$dest" || die "Cannot create backup. Choose a new name."
+ echo "Backup saved to $dest"
+}
+restore(){
+ local file=$1
+ [[ -f $file ]] || die "Backup not found"
+ if [[ $file == *.enc ]]; then
+ key
+ cat "$scratch/password" "$file" | crypt decrypt > "$scratch/in"
+ file=$scratch/in
+ fi
+ mkdir "$scratch/restore"
+ for name in SHA256SUMS VERSION database.sql personal.key config; do tar -xOzf "$file" "./$name" > "$scratch/restore/$name"; done
+ (cd "$scratch/restore"; sha256sum database.sql config personal.key VERSION | cmp - SHA256SUMS)
+ cmp "$scratch/restore/VERSION" VERSION || die "Restore with the same release, then upgrade."
+ [[ $(wc -c < "$scratch/restore/personal.key") == 32 ]] || die "Invalid key"
+ confirm "Replace installation database and encryption key? Keep only trusted backups."
+ dc up -d --wait postgres
+ dc stop api
+ private sh -ec 'umask 077; cat > /var/lib/tgam/new.key' < "$scratch/restore/personal.key"
+ { printf 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;\n'; cat "$scratch/restore/database.sql"; printf '\nDELETE FROM public.sessions; DELETE FROM public.account_codes WHERE purpose IN (\x27activate\x27,\x27reset\x27);\n'; } | db psql -X -1 -v ON_ERROR_STOP=1 -q -U tgam -d tgam > /dev/null
+ private sh -ec 'cd /var/lib/tgam; mv new.key personal.key; rm -f setup-key'
+ cp "$scratch/restore/config" restored-config.private
+ echo "Original configuration saved privately in restored-config.private. Review URLs and network rules. Destination credentials and ports retained."
+ start
+}
+action=${1:-help}
+mkdir .operator-lock 2>/dev/null || die "Another operation is active. Check before removing stale .operator-lock."
+scratch=$(mktemp -d "$root/.maintenance-XXXXXXXX")
+restart=0
+cleanup(){ rm -rf -- "$scratch";rmdir .operator-lock; if [[ $restart == 1 ]];then dc start api;fi; }
+trap cleanup EXIT
+if [[ $action == init ]];then
+ [[ ! -e .env ]] || die "Already initialized"
+ chmod 755 database.sh
+ chmod 700 .
+ mkdir -p tls backups
+ touch tls/ca.pem
+ load_images
+ printf 'COMPOSE_PROJECT_NAME=tgam-%s\nPG_ADMIN_PASSWORD=%s\nTGAM_DB_PASSWORD=%s\n' "$(random | cut -c1-16)" "$(random)" "$(random)" > "$scratch/config"
+ configure
+ echo "Configuration saved. Run ./tgam start then ./tgam setup-key."
+ exit
+fi
+[[ -f .env ]] || die "Run ./tgam init first"
+case "$action" in
+ configure) grep -vE '^TGAM_(MODE|PUBLIC_URL|PORT|BIND_ADDRESS)=' .env > "$scratch/config";configure;start;;
+ start) start;;
+ stop) dc stop;;
+ restart) dc stop;start;;
+ status) dc ps;;
+ doctor) docker compose version;dc config -q;docker image inspect "$(cat IMAGE)" --format '{{.Id}}';df -h .;dc ps;dc exec -T api node dist/api/apps/api/src/healthcheck.js;;
+ logs) dc logs --tail 150;;
+ setup-key) dc exec -T api cat /var/lib/tgam/setup-key;;
+ recover-admin)
+ read -rp "Administrator username " username
+ confirm "Clear second factor and revoke sessions for $username?"
+ private node dist/api/apps/api/src/production.js recover-admin "$username";;
+ backup)
+ dest="backups/tgam-$(cat VERSION)-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+ if [[ ${2:-} != --plain ]];then key;dest+=.enc;fi
+ backup "$dest";;
+ restore) restore "${2:?Supply backup file}";;
+ upgrade)
+ archive=$(realpath "${2:?Supply server archive}")
+ name=$(basename "$archive")
+ [[ $name =~ ^tgam-server-[a-zA-Z0-9.+-]+-linux-x86_64.tar.gz$ ]] || die "Unexpected filename"
+ expected=$(grep -F "  $name" "$(dirname "$archive")/SHA256SUMS")
+ [[ $expected == "$(sha256sum "$archive" | cut -c1-64)  $name" ]] || die "Archive checksum mismatch"
+ mkdir "$scratch/new"
+ tar -xzf "$archive" -C "$scratch/new" --strip-components=1
+ docker run --rm --network none --read-only --cap-drop ALL "$(cat IMAGE)" node -e '
+ function parse(v){const [core,pre]=v.split("-");const [label,n]=pre?.split(".")??["stable","0"];return [...core.split(".").map(Number),["dev","alpha","beta","rc","stable"].indexOf(label),Number(n)]}
+ const a=parse(process.argv[1]),b=parse(process.argv[2]);
+ const i=a.findIndex((value,j)=>value!==b[j]);if(i===-1||!(a[i]<b[i]))process.exit(1)
+ ' "$(cat VERSION)" "$(cat "$scratch/new/VERSION")" || die "Expected a newer version"
+ (cd "$scratch/new";load_images)
+ [[ ! -e previous ]] || die "Archive the previous rollback directory first"
+ key
+ mkdir "$scratch/previous"
+ backup "$scratch/previous/pre-upgrade.enc"
+ cp -a compose.yaml database.sh VERSION IMAGE tgam images docs licenses SBOM "$scratch/previous/"
+ mv "$scratch/previous" previous
+ restart=0
+ for item in images docs licenses SBOM compose.yaml database.sh VERSION IMAGE tgam; do
+  mv "$item" "$scratch/old-$item"
+  mv "$scratch/new/$item" .
+ done
+ chmod 755 database.sh
+ chmod 700 tgam
+ start;;
+ rollback)
+ [[ -f previous/pre-upgrade.enc ]] || die "No previous release"
+ confirm "Roll back to $(cat previous/VERSION)? Changes since upgrade will be lost."
+ dc stop api
+ (cd previous;load_images)
+ for item in images docs licenses SBOM compose.yaml database.sh VERSION IMAGE tgam; do
+  if [[ -e $item ]];then mv "$item" "$scratch/bad-$item";fi
+  cp -a "previous/$item" .
+ done
+ restore previous/pre-upgrade.enc;;
+ *) echo "Usage: ./tgam init|configure|start|stop|restart|status|logs|setup-key|doctor|recover-admin|backup [--plain]|restore FILE|upgrade ARCHIVE|rollback";;
+esac

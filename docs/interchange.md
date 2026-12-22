@@ -1,0 +1,182 @@
+# Interchange and API documentation
+
+Use **Import** beside Collections or Library. Drop files, select a directory
+with local references or paste a document. **Analyze** rebuilds the preview
+after changes to the import options. Use an item's actions menu to import
+into it, export a branch or preview a collection. The menu beside Import
+contains workspace export and import history. Export always reads saved
+versions. Save the editor explicitly to include a draft.
+
+## Format choices
+
+| Files                   | Read                  | Write                               | What to expect                                                                                                                                                                       |
+| ----------------------- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TGAM Native JSON        | 1.0, 1.1, 1.2         | 1.2 default, compatible 1.0 and 1.1 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| Postman Collection JSON | 2.0, 2.1              | 2.1                                 | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                               | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Environment JSON        | Postman and Requestly | Postman and Requestly               | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default         | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
+| Swagger JSON or YAML    | 2.0                   | —                                   | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
+| Swagger UI              | —                     | Static ZIP                          | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
+
+The [OpenAPI specification](https://spec.openapis.org/oas/v3.2.0.html)
+defines an API description, including the query operation. A collection can
+have several executable examples for one method and path. Publishing both
+as separate operations would collide. Publish one operation and attach
+examples. Documentation omits execution details such as disabled headers,
+script retries, variable precedence and exact duplicate query row ordering.
+The [Postman 2.1 schema](https://schema.postman.com/collection/json/v2.1.0/draft-07/collection.json)
+describes collection files. [Requestly documents](https://docs.requestly.com/api-client/import-export)
+JSON collection and environment import and export, plus import of Postman
+and API descriptions. Requestly 1.1.0 bulk and environment imports use `meta.version` and
+`parentId`. HTTP examples are attached to their request as unpublished
+inputs. Review reported losses, name conflicts and query differences.
+Long descriptions move to internal Markdown. File selections remain unbound.
+Configure secrets as personal overrides and review converted scripts before
+enabling them. The default conversion writes tokens to session variables.
+Requestly export continues to use the 1.0.0 records shape.
+Use Native to resume work in TGAM. IDs, revisions, generated defaults and
+formatting can differ after import.
+
+## Before applying an import
+
+- Select only files you trust as input. Analysis runs in a disposable local
+  worker. Limits are 1,000 UTF-8 files, 32 MiB per file, 128 MiB total,
+  10,000 definitions, bounded YAML aliases and a 30 second worker deadline.
+  Expanded data, request bodies, individual fields, reference graphs and
+  folder depth have additional limits. A valid file can exceed these limits.
+- A relative reference uses only selected files. Supply the containing
+  directory when file layout matters. JSON Pointer references and recursive
+  models are supported. A missing file produces a diagnostic. Review each
+  requested HTTP(S) URL separately. Fetch once uses the web server or the
+  desktop machine as indicated, without installation credentials or redirects.
+  An approved URL can disclose its query string to the target. No automatic
+  loading of files, remote examples or scripts takes place.
+- OpenAPI uses the first server for the collection variable and the first
+  request media type for execution. Check server variables, absent or relative
+  URLs, alternative security requirements, media, parameter serialization and
+  inherited settings. The adapter handles common REST shapes. It is not a
+  full validator, code generator or lossless schema editor. Check warnings
+  for unsupported operations. Callbacks, webhooks, advanced parameter
+  encodings and vendor extensions require manual review.
+- Single braces denote path parameters. Empty and unset differ. Encoding is
+  on by default. Double braces are ordinary TGAM variables. Check unresolved
+  names in the preview and provide personal overrides after import where
+  appropriate. The normal variable lookup order still applies. For a raw
+  URL and a conflicting query list, choose which representation to keep.
+  Turn off Content-Type inference to test a missing header.
+- Review recognized file slots and form fields before applying. A preserved
+  unsupported body can still be sent as raw text, replaced temporarily or
+  explicitly sent without a body. This can disclose the source text. Use
+  **Review conversion** on compatible older bodies to compare the proposed
+  rows before converting and saving. Original imported body retains the
+  source for inspection. No source grants access to a local file.
+- Imported scripts stay disabled by default. A syntax walker translates a
+  subset of Postman and Requestly calls, keeps original lines as comments,
+  and stores source separately. Read both phases and check inherited scripts,
+  variable writes, test assertions and unsupported calls. Shared writes map
+  to session by default. Translation does not emulate either vendor runtime.
+  Only opt into retaining enabled native scripts for a trusted file. Existing
+  enabled ancestor scripts can still run on a later Send. Export of original
+  vendor code is opt-in and can activate code in another client.
+- Possible secrets are heuristics. Review all raw rows, bodies, examples,
+  Markdown and source text. Clear or replace an entire flagged value only
+  when that is what you intend. For a partial edit use the incoming JSON
+  editor or change the saved definition before exporting. Verify the final
+  output, including repeated copies. Only explicit actions replace content.
+  Personal overrides, OAuth grants, private client secrets, installation
+  credentials, sessions, TLS preferences, drafts and history are excluded.
+  A literal pasted into shared text or a captured example is shared data.
+
+## Repeat imports and collaboration
+
+TGAM matches portable IDs through workspace associations. A renamed or
+moved request keeps its identity. A name alone never associates items.
+Postman IDs, Requestly record IDs and an explicit stable OpenAPI identity
+with operation IDs allow some repeat matches. Without stable IDs expect new
+items. Associate explicitly or skip them. Review name collisions and target
+parent choices. Requests may share a display name.
+
+Select a row to examine local and proposed versions. A tracked item uses
+its preceding imported version as a common base. Independent edits merge.
+Choose local or incoming for conflicts. Ordered row arrays may require a
+whole-field choice. Edit incoming JSON to prepare a combined version.
+Keep retains local content while recording the incoming base. Skip leaves
+the association alone. Replace overwrites the item. Copy assigns a fresh
+identity. Review descendants separately. Missing items from a complete
+native import are candidates for explicit deletion only.
+
+Cancel leaves the workspace unchanged before apply. Applying a reviewed
+plan uses one transaction. If a collaborator saves first, the preview
+refreshes and clears affected choices. Recheck the result. Resolve affected
+drafts first. Import history offers undo of the last import while the
+workspace revision still matches. A later save, import or private setting
+that would be lost can prevent undo. Undo cannot reverse a network request.
+
+## Examples and publication
+
+Create a request example or capture a response. Review it before saving.
+Examples are children in the tree and editable from the request's Examples
+tab. An example tab saves against its parent request revision. Saving another
+tab can cause the normal edit conflict. A captured request is the editor
+definition, not a recording of injected credentials or the final wire bytes.
+
+Use Docs for internal Markdown. Use Swagger UI on the collection, folders
+and request to configure public text and inherited defaults. Include every
+level explicitly. Set public paths, servers, parameters, media and responses.
+Only referenced models are emitted. Review server URLs, tag definitions,
+security schemes and hand-authored JSON fragments as public content.
+Choose None, Full, Request Only or Response Only in the request list or on
+the example. Public copies allow separate editing. Published examples
+supply media body values. They do not reproduce a complete HTTP exchange.
+
+Preview uses a sandbox with direct networking disabled. Enable Try it out
+only for intended operations. Review the proposed destination before
+sending. The [Swagger UI settings](https://swagger.io/docs/open-source-tools/swagger-ui/usage/configuration/)
+disable online validation and persistent authorization. In the ZIP the
+recipient's browser contacts the configured target directly. Browser
+restrictions, CORS and target authorization still apply. A static site
+may work where a file origin is rejected. Publication controls curate the
+document. API access control belongs on the target.
+
+## Payload portability
+
+Use Native 1.1 or later for repeated names, explicit framing, disabled parts,
+inline hex, per-part headers, original source and examples. The 1.0 option
+refuses definitions requiring 1.1. Slot IDs survive a Native round trip.
+Imports still use workspace identity, version checks and conflict review.
+Do not infer attachment identity from a matching name, ID or file path.
+A saved revision changed by another client requires fresh file selection.
+
+TGAM tests cover importing its own Postman 2.1 and Requestly 1.0.0 output
+for simple repeated text and file fields. These are adapter tests. Actual
+vendor execution has not been verified. Postman can also represent a file
+body with an unbound source. Requestly export refuses QUERY and raw binary.
+Advanced headers and custom filenames can require Native. Vendor source
+paths in supported file references are reduced to basenames or cleared.
+Legacy raw text can still contain paths or private data. Review it and
+any retained originals before sharing.
+
+OpenAPI describes shapes. TGAM emits an ordered array with prefixEncoding
+for repeated multipart keys in 3.2. In 3.1 repeated properties become
+arrays, losing interleaving. Review 3.1 encodings, especially for mixed
+types under one name. File sources are placeholders. A captured binary
+or truncated response starts with its size and no body. Enter reviewed
+hex explicitly to share a sample (up to 8192 characters). Published binary
+metadata uses the x-tgam-sample extension.
+
+For simple POST, PUT and PATCH file operations, Try it out requires fresh
+selections. The embedded bridge allows 1 MiB including multipart framing.
+It uses the selected client's transport after confirmation. The static ZIP
+uses the recipient's browser. Complex encodings, duplicate keys, explicit
+body fragments and binary QUERY remain documentation-only in this view.
+Use the TGAM editor to send those requests. Never use Try it out to
+validate exact multipart framing.
+
+## Advanced editing and publication
+
+Native 1.2 carries the original Markdown, assets and per-request JSON comment preference, including examples. Previous versions still import. Legacy export rejects managed images and enabled comment stripping. For external formats review **Source** or **Effective**. Effective removes enabled JSON comments from the outgoing copy before conversion. A literal body can contain disabled values or secrets. OpenAPI JSON examples must parse and retain their token spelling. Duplicate keys or a lossy number conversion require a reviewed alternative. No export changes a saved request.
+
+Keep the internal and public fields independent. Use **More → Copy from** for an explicit, reviewed replacement. Images attached to an item are available to workspace members. Internal denotes audience, not an access control boundary. A full Native backup can contain unused or internal attachments. Public output follows the selected publication fields. Review each referenced managed image before preview or export. Data images embedded in public Markdown also require review. SVG is unsupported. Remote images are never fetched for an export.
+
+Standalone OpenAPI retains relative image links. Select **ZIP with managed images** to package the JSON or YAML and referenced files. The Swagger UI ZIP additionally includes the renderer, licenses and an offline copy for rendering. Third-party renderers may filter images or have different relative URL rules. Extract the ZIP before use. Try it out still requires a reachable target and its original authorization and browser permissions.

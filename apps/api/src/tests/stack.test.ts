@@ -1,0 +1,1786 @@
+import { provider } from "../oauth-fixture.js";
+import type {
+  OAuthStatus,
+  Confirmation,
+} from "../../../../common/api/oauth.js";
+
+import { once } from "node:events";
+import { echoService } from "../fixture.js";
+import {
+  field,
+  newItem,
+  type Library,
+  type Item,
+  type Result,
+} from "../../../../common/api/rest.js";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import pg from "pg";
+import type {
+  WorkspaceList,
+  WorkspaceResponse,
+} from "../../../../common/api/index.js";
+import { buildApp } from "../app.js";
+import { runMigrations } from "../database/migrate.js";
+import { provision } from "../provision.js";
+
+async function instance(t: TestContext, fixture = "empty") {
+  assert.equal(process.env.TGAM_ENV, "development");
+  const schema = "test_" + randomBytes(8).toString("hex");
+  const db = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    options: "-c search_path=" + schema,
+  });
+  const dir = await mkdtemp(join(tmpdir(), "tgam-"));
+  t.after(async () => {
+    await db.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    await db.end();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await db.query("CREATE SCHEMA " + schema);
+  await runMigrations(db);
+  await runMigrations(db);
+  await assert.rejects(provision(db, dir, "multi-user", false));
+  await provision(db, dir, fixture, true);
+  const setup = await provision(db, dir, fixture, true);
+  const origin = "http://127.0.0.1:5173";
+  const app = buildApp(db, new URL(origin), setup);
+  t.after(async () => {
+    await app.close();
+  });
+  function get(url: string, cookie = "") {
+    return app.inject({ method: "GET", url, headers: { cookie } });
+  }
+  function post(url: string, payload: object, cookie = "", source = origin) {
+    return app.inject({
+      method: "POST",
+      url,
+      payload,
+      headers: { cookie, origin: source },
+    });
+  }
+  function patch(url: string, payload: object, cookie = "", source = origin) {
+    return app.inject({
+      method: "PATCH",
+      url,
+      payload,
+      headers: { cookie, origin: source },
+    });
+  }
+  return { db, dir, get, post, patch, app, origin };
+}
+
+function cookieOf(response: { headers: Record<string, unknown> }) {
+  const header = response.headers["set-cookie"];
+  assert.ok(typeof header === "string");
+  assert.match(header, /HttpOnly/);
+  assert.match(header, /SameSite=Strict/);
+  return header.split(";")[0] ?? "";
+}
+
+void test("one-time setup, origin, authentication, revocation and expiry", async (t) => {
+  const { dir, get, post, db } = await instance(t);
+  const setupKey = (await readFile(join(dir, "setup-key"), "utf8")).trim();
+  const password = randomBytes(24).toString("hex");
+  const login = { username: "test-user", password };
+  const input = {
+    ...login,
+    setupKey,
+    displayName: "Test",
+    confirmPassword: password,
+  };
+  assert.deepEqual((await get("/setup")).json(), { required: true });
+  assert.equal(
+    (await post("/setup", { ...input, setupKey: "wrong" })).statusCode,
+    403,
+  );
+  assert.equal(
+    (await post("/setup", { ...input, confirmPassword: "wrong" })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await post("/setup", input, "", "https://other.invalid")).statusCode,
+    403,
+  );
+  const results = await Promise.all([
+    post("/setup", input),
+    post("/setup", { ...input, username: "racing" }),
+  ]);
+  assert.deepEqual(results.map((r) => r.statusCode).sort(), [201, 409]);
+  const winner = results.find((r) => r.statusCode === 201);
+  assert.ok(winner);
+  const cookie = cookieOf(winner);
+  login.username = winner.json<{ user: { username: string } }>().user.username;
+  assert.deepEqual((await get("/setup")).json(), { required: false });
+  await assert.rejects(readFile(join(dir, "setup-key")));
+  assert.equal((await post("/setup", input)).statusCode, 409);
+  assert.equal((await get("/auth/me", cookie)).statusCode, 200);
+  assert.equal(
+    (await get("/auth/me", cookie.replace("5173", "5174"))).statusCode,
+    401,
+  );
+  assert.equal((await post("/auth/logout", {}, cookie)).statusCode, 204);
+  assert.equal((await get("/auth/me", cookie)).statusCode, 401);
+  assert.equal(
+    (await post("/auth/login", { ...login, password: "bad" })).statusCode,
+    401,
+  );
+  const second = cookieOf(await post("/auth/login", login));
+  assert.equal((await get("/auth/me", second)).statusCode, 200);
+  assert.equal(
+    (await post("/auth/logout", {}, second, "https://other.invalid"))
+      .statusCode,
+    403,
+  );
+  assert.equal((await get("/auth/me", second)).statusCode, 200);
+  assert.notEqual(second, cookie);
+  await db.query(
+    "UPDATE sessions SET expires_at = now() - interval '1 minute'",
+  );
+  assert.equal((await get("/workspaces", second)).statusCode, 401);
+  for (let i = 0; i < 8; i++) {
+    assert.equal(
+      (await post("/auth/login", { ...login, password: "invalid" })).statusCode,
+      401,
+    );
+  }
+  assert.equal((await post("/auth/login", login)).statusCode, 429);
+});
+
+async function members(t: TestContext) {
+  const stack = await instance(t, "multi-user");
+  const { dir, get, post } = stack;
+  const contents = await readFile(join(dir, "fixture-users"), "utf8");
+  const accounts = new Map(
+    contents
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [name, password] = line.split(" ");
+        return [name, password];
+      }),
+  );
+  async function login(username: string) {
+    return cookieOf(
+      await post("/auth/login", { username, password: accounts.get(username) }),
+    );
+  }
+  const [alice, bob, charlie] = await Promise.all(
+    ["alice", "bob", "charlie"].map(login),
+  );
+  const list = async (cookie?: string) =>
+    (await get("/workspaces", cookie)).json<WorkspaceList>().workspaces;
+  assert.ok(alice && bob && charlie);
+  return { ...stack, alice, bob, charlie, login, list };
+}
+
+void test("fixture access, direct links, concurrent duplicate names and owner scope", async (t) => {
+  const { alice, bob, charlie, get, post, patch, login, list, db } =
+    await members(t);
+  assert.equal((await get("/workspaces")).statusCode, 401);
+  assert.equal((await post("/workspaces", { name: "test" })).statusCode, 401);
+  const a = await list(alice);
+  const b = await list(bob);
+  assert.equal(a.length, 3);
+  assert.equal(b.length, 2);
+  assert.deepEqual(await list(charlie), []);
+  const shared = b.find((w) => w.role === "member");
+  assert.ok(shared && a.some((w) => w.id === shared.id && w.role === "owner"));
+  assert.equal((await get("/workspaces/" + shared.id, bob)).statusCode, 200);
+  assert.equal(
+    (await get("/workspaces/" + shared.id, charlie)).statusCode,
+    404,
+  );
+  const personal = a.find((w) => w.id !== shared.id);
+  assert.ok(personal);
+  assert.equal((await get("/workspaces/" + personal.id, bob)).statusCode, 404);
+  assert.equal(
+    (
+      await post(
+        "/workspaces",
+        { name: "Blocked" },
+        alice,
+        "http://127.0.0.1:5174",
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (await post("/workspaces", { name: "  " }, alice)).statusCode,
+    400,
+  );
+  const path = "/workspaces/" + shared.id;
+  const changes = {
+    name: "Service",
+    description: "Modified",
+    icon: "server",
+    color: "#00AdF0",
+  };
+  assert.equal((await patch(path, changes)).statusCode, 401);
+  assert.equal((await patch(path, changes, bob)).statusCode, 404);
+  assert.equal((await patch(path, changes, charlie)).statusCode, 404);
+  assert.equal(
+    (await patch(path, changes, alice, "http://127.0.0.1:5174")).statusCode,
+    403,
+  );
+  for (const invalid of [
+    { color: "#000" },
+    { color: "red" },
+    { icon: "constructor" },
+    { name: "   " },
+    { description: null },
+    { ownerId: shared.owner.id },
+    {},
+  ]) {
+    assert.equal((await patch(path, invalid, alice)).statusCode, 400);
+  }
+  assert.equal(
+    (
+      await patch(
+        path,
+        { ...changes, name: personal.name.toUpperCase() },
+        alice,
+      )
+    ).statusCode,
+    409,
+  );
+  assert.deepEqual(
+    (await get(path, bob)).json<WorkspaceResponse>().workspace,
+    shared,
+  );
+  const result = await patch(path, changes, alice);
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json<WorkspaceResponse>().workspace.role, "owner");
+  assert.equal((await patch(path, { name: "Renamed" }, alice)).statusCode, 200);
+  assert.deepEqual((await get(path, bob)).json<WorkspaceResponse>().workspace, {
+    ...shared,
+    ...changes,
+    name: "Renamed",
+    color: "#00adf0",
+  });
+  assert.equal(
+    (await post("/workspaces", { name: "Test", icon: "unknown" }, bob))
+      .statusCode,
+    400,
+  );
+  assert.equal(
+    (await post("/workspaces", { name: "Test", color: "invalid" }, bob))
+      .statusCode,
+    400,
+  );
+  const results = await Promise.all(
+    [" Team ", "team"].map((name) => post("/workspaces", { name }, alice)),
+  );
+  assert.deepEqual(results.map((r) => r.statusCode).sort(), [201, 409]);
+  const created = await post(
+    "/workspaces",
+    { name: "TEAM", ownerId: shared.owner.id, icon: "globe", color: "#123456" },
+    charlie,
+  );
+  assert.equal(created.statusCode, 201);
+  const { workspace } = created.json<WorkspaceResponse>();
+  assert.equal(workspace.icon, "globe");
+  assert.equal(workspace.color, "#123456");
+  assert.equal(workspace.owner.username, "charlie");
+  assert.equal(workspace.role, "owner");
+  assert.equal(
+    (await get("/workspaces/" + workspace.id, alice)).statusCode,
+    404,
+  );
+  await assert.rejects(
+    db.query(
+      "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2",
+      [workspace.id, workspace.owner.id],
+    ),
+    { code: "23503" },
+  );
+  assert.deepEqual(await list(await login("charlie")), [workspace]);
+});
+
+void test("appearance migration preserves original colors including supplementary Unicode", async () => {
+  assert.equal(process.env.TGAM_ENV, "development");
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    const schema = "upgrade_" + randomBytes(8).toString("hex");
+    await client.query("CREATE SCHEMA " + schema);
+    await client.query("SET LOCAL search_path TO " + schema);
+    const migrate = async (name: string) =>
+      client.query(
+        await readFile(
+          new URL("../../migrations/" + name, import.meta.url),
+          "utf8",
+        ),
+      );
+    await migrate("002_local_workspaces.sql");
+    await client.query(
+      "INSERT INTO users(username, display_name, password_hash) VALUES ('owner', 'Owner', 'unused')",
+    );
+    const names = [
+      "Team A",
+      "Team B",
+      "Team C",
+      "Team D",
+      "Team E",
+      "São Paulo 🐈",
+    ];
+    await client.query(
+      "INSERT INTO workspaces(name,owner_id) SELECT name,id FROM unnest($1::text[]) AS names(name) CROSS JOIN users",
+      [names],
+    );
+    await client.query(
+      "INSERT INTO workspace_members SELECT id,owner_id FROM workspaces",
+    );
+    await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await migrate("003_workspace_appearance.sql");
+    await migrate("004_rest.sql");
+    await client.query(
+      "INSERT INTO sessions SELECT decode('deadbeef','hex'),id,now()+interval '1 hour' FROM users",
+    );
+    await migrate("005_desktop.sql");
+    await migrate("006_oauth.sql");
+    await migrate("007_scripts.sql");
+    await migrate("008_interchange.sql");
+    await migrate("009_payloads.sql");
+    await migrate("010_mcp.sql");
+    await migrate("011_advanced_editing.sql");
+    await migrate("012_accounts.sql");
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM users WHERE enabled AND activated AND NOT administrator",
+        )
+      ).rowCount,
+      1,
+    );
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM sessions JOIN users ON user_id=users.id WHERE NOT desktop AND NOT remembered AND verify_tls",
+        )
+      ).rowCount,
+      1,
+    );
+    assert.equal(
+      (
+        await client.query(
+          "SELECT 1 FROM workspaces w JOIN rest_items r ON r.id=w.id AND r.creator=w.owner_id AND r.kind='workspace' JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=w.owner_id",
+        )
+      ).rowCount,
+      names.length,
+    );
+    const { rows } = await client.query<{
+      name: string;
+      color: string;
+      icon: string;
+    }>("SELECT name,color,icon FROM workspaces");
+    assert.equal(rows.length, names.length);
+    for (const row of rows) {
+      const formerIndex =
+        Array.from(row.name).reduce((sum, c) => sum + c.charCodeAt(0), 0) % 5;
+      assert.equal(
+        row.color,
+        ["#84adff", "#60d4c3", "#ffba7c", "#baa2ff", "#ff99bb"][formerIndex],
+      );
+      assert.equal(row.icon, "box");
+    }
+  } finally {
+    await client.query("ROLLBACK");
+    await client.end();
+  }
+});
+
+async function sharedFixture(t: TestContext) {
+  const stack = await members(t);
+  const { app, origin, list, alice, bob, get, post } = stack;
+  const workspace = (await list(bob)).find((w) => w.role === "member");
+  assert.ok(workspace);
+  const path = "/workspaces/" + workspace.id + "/rest";
+  const library = async (cookie = alice) =>
+    (await get(path, cookie)).json<Library>();
+  const version = async () => (await library()).version;
+  const save = async (item: Item, cookie = bob) => {
+    const res = await post(path + "/items", item, cookie);
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json<Item>();
+  };
+  const remove = (
+    url: string,
+    payload: object,
+    cookie: string,
+    source = origin,
+  ) =>
+    app.inject({
+      method: "DELETE",
+      url: path + url,
+      headers: { cookie, origin: source },
+      payload,
+    });
+  return { ...stack, library, version, path, remove, save };
+}
+
+void test("workspace scoping, concurrent saves, movement, ordering, cycles and owner-only cascades", async (t) => {
+  const {
+    alice,
+    bob,
+    charlie,
+    get,
+    post,
+    list,
+    library,
+    path,
+    save,
+    remove,
+    version,
+    db,
+  } = await sharedFixture(t);
+  const empty = (await list(alice)).find((w) => w.name === "Empty Workspace");
+  assert.ok(empty);
+  const other = "/workspaces/" + empty.id + "/rest";
+  assert.deepEqual(
+    (await get(other, alice)).json<Library>().entries.map((e) => e.kind),
+    ["workspace"],
+  );
+  assert.equal((await get(path)).statusCode, 401);
+  assert.equal((await get(path + "?since=0", charlie)).statusCode, 404);
+  const root = await save(newItem("collection", null, "  Team  "));
+  assert.equal(root.name, "Team");
+  assert.equal(
+    (await post(path + "/items", newItem("collection", null, "team"), alice))
+      .statusCode,
+    409,
+  );
+  const folder = await save(newItem("folder", root.id, "Nested"));
+  assert.equal(
+    (await post(path + "/items", newItem("folder", root.id, "NESTED"), alice))
+      .statusCode,
+    409,
+  );
+  const child = await save(newItem("folder", folder.id, "child"));
+  const request = await save(newItem("request", root.id, "one"));
+  const second = await save(newItem("request", root.id, "one"));
+  const url = "/items/" + request.id;
+  assert.equal((await get(other + url, alice)).statusCode, 404);
+  assert.equal(
+    (await post(other + "/items", newItem("request", root.id, "bad"), alice))
+      .statusCode,
+    404,
+  );
+  assert.equal((await get(path + url, charlie)).statusCode, 404);
+  assert.equal((await post(path + "/items", request, charlie)).statusCode, 404);
+  const writes = await Promise.all([
+    post(path + "/items", { ...request, name: "Alice" }, alice),
+    post(path + "/items", { ...request, name: "Bob" }, bob),
+  ]);
+  assert.deepEqual(writes.map((r) => r.statusCode).sort(), [200, 409]);
+  const v = await version();
+  assert.deepEqual((await get(path + "?since=" + String(v), bob)).json(), {
+    version: v,
+  });
+  const move = (
+    id: string,
+    parent: string,
+    before: string | null,
+    version: number,
+  ) => post(path + "/items/" + id + "/move", { parent, before, version }, bob);
+  assert.equal((await move(folder.id, child.id, null, v)).statusCode, 400);
+  assert.equal((await move(second.id, root.id, folder.id, v)).statusCode, 204);
+  assert.deepEqual(
+    (await library()).entries
+      .filter((e) => e.parent === root.id)
+      .map((e) => e.id),
+    [second.id, folder.id, request.id],
+  );
+  assert.equal((await move(request.id, folder.id, null, v)).statusCode, 409);
+  const target = await save(newItem("collection", null, "Another"));
+  assert.equal(
+    (await move(request.id, target.id, null, await version())).statusCode,
+    204,
+  );
+  assert.equal((await get(path + url, alice)).json<Item>().parent, target.id);
+  assert.equal(
+    (
+      await remove(
+        url,
+        { version: await version() },
+        bob,
+        "https://other.invalid",
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (await remove(url, { version: await version() }, bob)).statusCode,
+    204,
+  );
+  assert.equal(
+    (await remove("/items/" + target.id, { version: await version() }, bob))
+      .statusCode,
+    403,
+  );
+  const nested = "/items/" + folder.id;
+  assert.equal(
+    (await remove(nested, { version: await version() }, bob)).statusCode,
+    403,
+  );
+  assert.equal((await remove(nested, { version: v }, alice)).statusCode, 409);
+  assert.equal(
+    (await remove(nested, { version: await version() }, alice)).statusCode,
+    204,
+  );
+  assert.equal((await get(path + "/items/" + child.id, bob)).statusCode, 404);
+  const vacant = await save(newItem("folder", root.id, "vacant"));
+  assert.equal(
+    (await remove("/items/" + vacant.id, { version: await version() }, bob))
+      .statusCode,
+    204,
+  );
+  let parent = root.id;
+  for (let i = 0; i < 32; i++)
+    parent = (await save(newItem("folder", parent, "level"))).id;
+  assert.equal(
+    (await post(path + "/items", newItem("folder", parent, "too deep"), bob))
+      .statusCode,
+    400,
+  );
+  await save(newItem("request", parent, "allowed"));
+  await db.query(
+    "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=(SELECT id FROM users WHERE username='bob')",
+    [path.split("/")[2]],
+  );
+  assert.equal(
+    (await get(path + "?since=" + String(await version()), bob)).statusCode,
+    404,
+  );
+});
+
+void test("encrypted personal overrides survive a restart, isolate users and resolve only at execution", async (t) => {
+  const {
+    alice,
+    bob,
+    charlie,
+    library,
+    path,
+    get,
+    post,
+    db,
+    dir,
+    origin,
+    remove,
+  } = await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const original = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    if (original === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = original;
+    server.close();
+  });
+  const tree = await library();
+  const id = tree.entries.find((e) => e.name === "Find products")?.id;
+  const environment = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(id && environment);
+  const item = (await get(path + "/items/" + id, alice)).json<Item>();
+  item.request.base = "http://" + authority + "/echo";
+  const draft = { item, environment, timeout: 3 };
+  const personal = {
+    environment: environment.toUpperCase(),
+    key: "token",
+    value: "fictional-alice-value",
+    revision: 0,
+  };
+  assert.equal(
+    (await post(path + "/personal", personal, alice)).statusCode,
+    204,
+  );
+  assert.equal(
+    (await post(path + "/personal", personal, alice)).statusCode,
+    409,
+  );
+  assert.equal(
+    (await post(path + "/personal", personal, charlie)).statusCode,
+    404,
+  );
+  const mine = (await library()).personal[0];
+  assert.ok(mine);
+  assert.equal((await library(bob)).personal.length, 0);
+  assert.equal((await get(path, alice)).body.includes(personal.value), false);
+  assert.equal(
+    (await remove("/personal/" + mine.id, { revision: mine.revision }, bob))
+      .statusCode,
+    409,
+  );
+  const values = await db.query<{ sealed: Buffer }>(
+    "SELECT sealed FROM personal_values",
+  );
+  assert.equal(values.rows[0]?.sealed.includes(personal.value), false);
+  const restart = buildApp(
+    db,
+    new URL(origin),
+    await provision(db, dir, "multi-user", true),
+  );
+  t.after(async () => {
+    await restart.close();
+  });
+  const send = async (cookie: string, env: string | null) => {
+    const response = await restart.inject({
+      method: "POST",
+      url: path + "/execute",
+      payload: { ...draft, environment: env },
+      headers: { cookie, origin },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const result = response.json<Result>();
+    assert.equal(result.status, 200);
+    const echoed = JSON.parse(result.body) as {
+      method: string;
+      headers: Record<string, string>;
+      body: string;
+    };
+    assert.equal(echoed.method, "QUERY");
+    assert.equal(echoed.body, item.request.body);
+    assert.equal(echoed.headers["content-type"], "application/json");
+    assert.equal(echoed.headers["x-client"], "tgam-web");
+    assert.equal(echoed.headers["x-region"], "south");
+    assert.equal(echoed.headers["x-debug"], undefined);
+    assert.equal(echoed.headers.cookie, undefined);
+    return echoed.headers.authorization;
+  };
+  assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  const scripted = structuredClone(item);
+  scripted.request.params.push(field("private", "{{token}}"));
+  scripted.settings.auth = {
+    mode: "Bearer token",
+    value: "{{token}}",
+    query: false,
+    key: "",
+  };
+  const execution = randomUUID();
+  scripted.settings.scripts = {
+    post: {
+      enabled: true,
+      inheritance: {},
+      code: `
+    const data=tgam.response.json();
+    tgam.assert(data.headers.authorization==="Bearer "+data.url.split("=")[1]);
+    tgam.assert(tgam.variables.get("token")===undefined);
+    tgam.session.set("extracted",data.headers.authorization);
+  `,
+    },
+  };
+  const begin = await post(
+    path + "/scripts",
+    {
+      id: execution,
+      seconds: 5,
+      start: {
+        id: execution,
+        parents: [],
+        item: scripted,
+        environment: null,
+        session: [],
+        oauth: [],
+        personal: ["token"],
+        verify: true,
+        timeout: 3,
+      },
+    },
+    alice,
+  );
+  assert.equal(begin.statusCode, 200);
+  const masked = await post(
+    path + "/execute",
+    {
+      ...draft,
+      item: scripted,
+      script: {
+        id: execution,
+        hooks: true,
+        shared: [],
+        temporary: [],
+        literal: false,
+        version: (await library()).version,
+      },
+    },
+    alice,
+  );
+  assert.equal(masked.statusCode, 200);
+  assert.ok(!masked.body.includes(personal.value));
+  assert.match(masked.json<Result>().url ?? "", /redacted/);
+  const finish = {
+    id: execution,
+    seconds: 5,
+    end: { error: null, response: masked.json<Result>() },
+  };
+  assert.equal((await post(path + "/scripts", finish, bob)).statusCode, 409);
+  const done = await post(path + "/scripts", finish, alice);
+  assert.deepEqual(done.json<{ session: unknown }>().session, [
+    ["extracted", "Bearer " + personal.value],
+  ]);
+  assert.equal((await post(path + "/scripts", finish, alice)).statusCode, 409);
+  assert.equal(await send(bob, environment), "Bearer example-token");
+  assert.equal(await send(alice, null), "Bearer demo-only");
+  assert.equal((await post(path + "/execute", draft, charlie)).statusCode, 404);
+  assert.equal(
+    (await post(path + "/execute", draft, alice, "https://other.invalid"))
+      .statusCode,
+    403,
+  );
+  assert.equal(
+    (await remove("/personal/" + mine.id, { revision: mine.revision }, alice))
+      .statusCode,
+    204,
+  );
+  assert.equal(await send(alice, environment), "Bearer example-token");
+  item.request.base = "{{unknown}}/echo";
+  assert.match(
+    (await post(path + "/execute", draft, alice)).body,
+    /Missing variable: unknown/,
+  );
+  item.request.base = "http://169.254.169.254/";
+  assert.equal((await post(path + "/execute", draft, alice)).statusCode, 403);
+});
+
+void test("desktop preparation, private TLS policy, session rotation and browser isolation", async (t) => {
+  const { app, db, origin, dir, path, alice, bob, library, post, get } =
+    await sharedFixture(t);
+  const password = (await readFile(join(dir, "fixture-users"), "utf8"))
+    .split("\n")
+    .find((line) => line.startsWith("alice "))
+    ?.split(" ")[1];
+  assert.ok(password);
+  const native = { "x-tgam-desktop": "1" };
+  const payload = { username: "alice", password, remember: true };
+  const login = await app.inject({
+    url: "/auth/login",
+    method: "POST",
+    payload,
+    headers: native,
+  });
+  const token = login.headers["x-tgam-session"];
+  assert.equal(login.statusCode, 200);
+  assert.ok(typeof token === "string");
+  assert.equal(login.headers["set-cookie"], undefined);
+  const auth = { ...native, authorization: "Bearer " + token };
+  const tree = await library();
+  const id = tree.entries.find((e) => e.name === "Find products")?.id;
+  assert.ok(id);
+  const item = (await get(path + "/items/" + id, alice)).json<Item>();
+  const draft = { item, environment: null, timeout: 2 };
+  const send = (url: string, body: object, headers = auth) =>
+    app.inject({ url, method: "POST", payload: body, headers });
+  assert.equal((await post(path + "/prepare", draft, alice)).statusCode, 403);
+  assert.equal((await send(path + "/execute", draft)).statusCode, 403);
+  assert.equal(
+    (await send(path + "/prepare", draft, { ...auth, ...{ origin } }))
+      .statusCode,
+    403,
+  );
+  const env = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(env);
+  const secret = "fictional-desktop-value";
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { environment: env, key: "token", value: secret, revision: 0 },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  const resolved = await send(path + "/prepare", {
+    ...draft,
+    environment: env,
+  });
+  assert.ok(
+    resolved
+      .json<{ headers: [string, string][] }>()
+      .headers.some(
+        ([k, v]) =>
+          k.toLowerCase() === "authorization" && v === "Bearer " + secret,
+      ),
+  );
+  assert.ok(!resolved.body.includes(token));
+  const automation = { ...auth, "x-tgam-automation": "mcp" };
+  const isolated = await send(
+    path + "/prepare",
+    {
+      ...draft,
+      environment: env,
+      withoutPersonal: true,
+      expectedVersion: tree.version,
+    },
+    automation,
+  );
+  assert.equal(isolated.statusCode, 200);
+  assert.ok(!isolated.body.includes(secret));
+  assert.equal(
+    (
+      await send(
+        path + "/prepare",
+        { ...draft, expectedVersion: tree.version + 1 },
+        automation,
+      )
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (await send(path + "/validate", item, automation)).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await send(
+        path + "/items",
+        { ...item, description: "Reviewed MCP change" },
+        automation,
+      )
+    ).statusCode,
+    200,
+  );
+  const audit = (await get(path + "/changes", bob)).json<
+    { actor: string; operation: string; version: number }[]
+  >();
+  assert.equal(audit[0]?.actor, "alice");
+  assert.equal(audit[0].operation, "items");
+  assert.equal(audit[0].version, tree.version + 1);
+  assert.equal(
+    (
+      await app.inject({
+        url: "/settings",
+        headers: { cookie: alice, "x-tgam-user": "stale-user" },
+      })
+    ).statusCode,
+    401,
+  );
+  const folder = path + "/tls/" + String(item.parent);
+  await post("/settings", { verify: false }, alice);
+  const prepare = async () =>
+    (await send(path + "/prepare", draft)).json<{
+      verify: boolean;
+      method: string;
+      body: string;
+    }>();
+  assert.equal((await prepare()).verify, false);
+  assert.equal((await post(folder, { verify: true }, alice)).statusCode, 204);
+  const result = await prepare();
+  assert.equal(result.verify, true);
+  assert.equal(result.method, "QUERY");
+  assert.equal(result.body, item.request.body);
+  assert.deepEqual(
+    (await get(path + "?settings=1", bob)).json<{ tls: object }>().tls,
+    { verify: true, overrides: {}, scriptTimeout: 5 },
+  );
+  assert.equal(
+    (await send(path + "/prepare", { ...draft, verify: false })).json<{
+      verify: boolean;
+    }>().verify,
+    false,
+  );
+  await db.query(
+    "UPDATE sessions SET rotated_at=now()-interval '2 days' WHERE desktop",
+  );
+  const renewed = await send("/auth/renew", {});
+  const next = renewed.headers["x-tgam-session"];
+  assert.ok(typeof next === "string" && next !== token);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM sessions WHERE desktop AND expires_at>now()+interval '29 days'",
+      )
+    ).rowCount,
+    1,
+  );
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 200);
+  await db.query(
+    "UPDATE sessions SET rotated_at=now()-interval '2 minutes' WHERE desktop",
+  );
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 401);
+  const rotated = { ...native, authorization: "Bearer " + next };
+  assert.equal((await send("/auth/logout", {}, rotated)).statusCode, 204);
+  assert.equal((await send(path + "/prepare", draft, rotated)).statusCode, 401);
+  assert.equal((await send(path + "/prepare", draft)).statusCode, 401);
+  assert.equal((await get("/auth/me", alice)).statusCode, 200);
+});
+
+void test("remembered cookies, desktop expiry and crossed credentials", async (t) => {
+  const { db, dir, post, app, get } = await sharedFixture(t);
+  const username = "alice";
+  const password = (await readFile(join(dir, "fixture-users"), "utf8")).match(
+    /^alice (\S+)/m,
+  )?.[1];
+  const payload = { username, password };
+  const remembered = await post("/auth/login", { ...payload, remember: true });
+  const cookie = cookieOf(remembered);
+  assert.match(String(remembered.headers["set-cookie"]), /Max-Age=2592000/);
+  const client = { "x-tgam-desktop": "1" };
+  const login = await app.inject({
+    url: "/auth/login",
+    method: "POST",
+    payload,
+    headers: client,
+  });
+  const token = login.headers["x-tgam-session"];
+  assert.ok(typeof token === "string");
+  assert.equal(
+    (await get("/auth/me", cookie.slice(0, cookie.indexOf("=") + 1) + token))
+      .statusCode,
+    401,
+  );
+  const who = (key: string) =>
+    app.inject({
+      url: "/auth/me",
+      headers: { ...client, authorization: "Bearer " + key },
+    });
+  assert.equal((await who(cookie.split("=")[1] ?? "")).statusCode, 401);
+  assert.equal((await who(token)).statusCode, 200);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM sessions WHERE desktop AND NOT remembered AND expires_at BETWEEN now()+interval '23 hours' AND now()+interval '24 hours'",
+      )
+    ).rowCount,
+    1,
+  );
+  await db.query(
+    "UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE desktop",
+  );
+  assert.equal((await who(token)).statusCode, 401);
+  assert.equal((await get("/auth/me", cookie)).statusCode, 200);
+});
+
+void test("OAuth code, device, service grants, personal storage and concurrent rotation on actual QUERY", async (t) => {
+  const {
+    db,
+    path,
+    app,
+    get,
+    post,
+    alice,
+    bob,
+    charlie,
+    login,
+    library,
+    save,
+    origin,
+  } = await sharedFixture(t);
+  const original = process.env.TGAM_PRIVATE_TARGETS;
+  const previous = process.env.TGAM_OAUTH_PASSWORD;
+  const secret = randomBytes(12).toString("hex");
+  process.env.TGAM_OAUTH_PASSWORD = secret;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TGAM_OAUTH_PASSWORD;
+    else process.env.TGAM_OAUTH_PASSWORD = previous;
+  });
+  const fixture = echoService("server", provider("server", origin, 0)).listen(
+    0,
+    "127.0.0.1",
+  );
+  await once(fixture, "listening");
+  const addr = fixture.address();
+  assert.ok(addr && typeof addr !== "string");
+  const authority = "127.0.0.1:" + String(addr.port);
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    fixture.close();
+    if (original === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = original;
+  });
+  const tree = await library();
+  const itemFor = async (name: string) => {
+    const id = tree.entries.find((e) => e.name === name)?.id;
+    assert.ok(id);
+    return (await get(path + "/items/" + id, alice)).json<Item>();
+  };
+  const root = await itemFor("OAuth Playground");
+  const base = "http://" + authority;
+  root.settings.variables[0] = {
+    key: "provider",
+    value: base,
+    enabled: true,
+    description: "",
+  };
+  root.settings.familiar = ["https://example.org"];
+  await save(root);
+  let item = await itemFor("QUERY · Short lifetime");
+  const env = tree.entries.find((e) => e.kind === "environment")?.id;
+  assert.ok(env);
+  const op = (op: string, params: object = {}, who = alice) =>
+    post(path + "/oauth", { item, environment: null, op, ...params }, who);
+  const status = async () => {
+    const res = await op("status");
+    assert.equal(res.statusCode, 200, res.body);
+    return res.json<OAuthStatus>();
+  };
+  const settings = async (extra: object = {}) => {
+    const { stamp } = await status();
+    const res = await op("settings", { stamp, allowHttp: true, ...extra });
+    assert.equal(res.statusCode, 200, res.body);
+    return stamp;
+  };
+  const send = async (confirmed?: string) =>
+    post(
+      path + "/execute",
+      { item, environment: null, confirmed, timeout: 3 },
+      alice,
+    );
+  assert.equal((await op("status", {}, charlie)).statusCode, 404);
+  assert.equal(
+    (await op("get", { stamp: (await status()).stamp })).statusCode,
+    400,
+  );
+  const stamp = await settings();
+  const start = async () => {
+    const res = await op("get", { stamp });
+    assert.equal(res.statusCode, 200, res.body);
+    const { url, attempt } = res.json<OAuthStatus>();
+    assert.ok(url && attempt);
+    const cookie = res.headers["set-cookie"];
+    assert.equal(typeof cookie, "string");
+    assert.ok(typeof cookie === "string");
+    const flow = cookie.split(";")[0];
+    assert.ok(flow);
+    const urlObj = new URL(url);
+    assert.equal(urlObj.searchParams.get("code_challenge_method"), "S256");
+    const page = await fetch(base + urlObj.pathname + urlObj.search);
+    const ticket = (await page.text()).match(
+      /name="ticket" value="([^"]+)"/,
+    )?.[1];
+    assert.ok(ticket);
+    const consent = async (decision: string) => {
+      const result = await fetch(base + urlObj.pathname, {
+        method: "POST",
+        redirect: "manual",
+        body: new URLSearchParams({
+          decision,
+          ticket,
+          username: "olivia",
+          password: secret,
+        }),
+      });
+      const location = result.headers.get("location");
+      assert.ok(location);
+      return location.slice(origin.length + 4);
+    };
+    return { flow, attempt, consent };
+  };
+  const cancelled = await start();
+  assert.equal(
+    (await op("cancel", { attempt: cancelled.attempt })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await get(await cancelled.consent("allow"), cancelled.flow)).statusCode,
+    400,
+  );
+  const denied = await start();
+  const denial = await denied.consent("deny");
+  assert.equal((await get(denial, denied.flow)).statusCode, 200);
+  assert.match(
+    (await op("poll", { stamp, attempt: denied.attempt })).body,
+    /access_denied/,
+  );
+  const { flow, attempt, consent } = await start();
+  const cb = await consent("allow");
+  assert.equal((await get(cb)).statusCode, 400);
+  assert.equal(
+    (await get(cb.replace("state=", "state=x"), flow)).statusCode,
+    400,
+  );
+  assert.equal((await get(cb, flow)).statusCode, 200);
+  assert.equal((await get(cb, flow)).statusCode, 400);
+  assert.equal(
+    (await op("poll", { stamp, attempt }, await login("alice"))).statusCode,
+    400,
+  );
+  const done = await op("poll", { stamp, attempt });
+  assert.equal(done.statusCode, 200, done.body);
+  assert.ok(done.json<OAuthStatus>().acquired);
+  assert.equal((await op("poll", { stamp, attempt })).statusCode, 400);
+  assert.ok(!(await op("status", {}, bob)).json<OAuthStatus>().acquired);
+  assert.ok(
+    !(await op("status", { environment: env })).json<OAuthStatus>().acquired,
+  );
+  const token = (await op("reveal", { stamp })).json<OAuthStatus>().access;
+  assert.ok(token);
+  const rows = await db.query<{ sealed: Buffer }>(
+    "SELECT sealed FROM oauth_private",
+  );
+  assert.equal(rows.rows.length, 1);
+  assert.equal(rows.rows[0]?.sealed.includes(token), false);
+  assert.ok(!JSON.stringify(await library()).includes(token));
+  const first = (await send()).json<Confirmation>();
+  assert.match(first.confirm, /Unfamiliar/);
+  const child = await itemFor("Short lifetime");
+  child.settings.familiar = [];
+  await save(child);
+  const warning = (await send()).json<Confirmation>();
+  assert.doesNotMatch(warning.confirm, /Unfamiliar/);
+  const sent = await send(warning.stamp);
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.ok(!sent.body.includes(token));
+  const wire = JSON.parse(sent.json<Result>().body) as {
+    count: number;
+    body: string;
+    method: string;
+    headers: Record<string, string>;
+    identity: string;
+  };
+  assert.equal(wire.method, "QUERY");
+  assert.equal(wire.identity, "olivia");
+  assert.equal(wire.count, 1);
+  assert.equal(wire.body, item.request.body);
+  assert.equal(wire.headers["content-type"], "application/json");
+  assert.equal(wire.headers["x-region"], "south");
+  assert.equal(wire.headers.authorization, "Bearer [redacted]");
+  await new Promise((resolve) => setTimeout(resolve, 6100));
+  const expired = (await send()).json<Confirmation>();
+  assert.match(expired.confirm, /Expired/);
+  assert.equal((await send(expired.stamp)).json<Result>().status, 401);
+  await settings({ auto: true });
+  const before = (await send()).json<Confirmation>();
+  const replies = await Promise.all([send(before.stamp), send(before.stamp)]);
+  for (const r of replies) {
+    assert.equal(r.statusCode, 200, r.body);
+    const result = r.json<Result | Confirmation>();
+    const response =
+      "stamp" in result ? (await send(result.stamp)).json<Result>() : result;
+    assert.equal(response.status, 200);
+    assert.match(response.body, /"generation":2/);
+  }
+  item.request.method = "POST";
+  item.request.base = "{{provider}}/protected/401";
+  for (const count of [1, 2]) {
+    const confirmation = (await send()).json<Confirmation>();
+    const rejected = (await send(confirmation.stamp)).json<Result>();
+    assert.equal(rejected.status, 401);
+    assert.equal((JSON.parse(rejected.body) as { count: number }).count, count);
+  }
+  assert.equal((await op("refresh", { stamp })).statusCode, 200);
+  assert.equal((await op("revoke", { stamp })).statusCode, 200);
+  assert.ok(!(await status()).acquired);
+  item = await itemFor("QUERY · Inventory service");
+  const clientStamp = await settings({ secret: "wrong" });
+  assert.match(
+    (await op("get", { stamp: clientStamp })).body,
+    /invalid_client/,
+  );
+  await settings({ secret });
+  assert.ok(
+    (await op("get", { stamp: clientStamp })).json<OAuthStatus>().acquired,
+  );
+  assert.equal((await op("remove", { stamp: clientStamp })).statusCode, 200);
+  item = await itemFor("QUERY · Device code");
+  const device = await settings();
+  const d = (await op("get", { stamp: device })).json<OAuthStatus>();
+  assert.ok(d.code);
+  const poll = () => op("poll", { stamp: device, attempt: d.attempt });
+  assert.ok((await poll()).json<OAuthStatus>().attempt);
+  await fetch(base + "/activate", {
+    method: "POST",
+    body: new URLSearchParams({
+      username: "daniel",
+      password: secret,
+      decision: "allow",
+      code: d.code,
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.ok((await poll()).json<OAuthStatus>().acquired);
+  const cfg = tree.oauth?.find((c) => c.name === "Device code");
+  assert.ok(cfg);
+  assert.equal(
+    (await post(path + "/oauth-config", { ...cfg, secret }, alice)).statusCode,
+    400,
+  );
+  assert.equal(
+    (await post(path + "/oauth-config", { ...cfg, scope: "changed" }, alice))
+      .statusCode,
+    200,
+  );
+  assert.equal(
+    (await post(path + "/oauth-config", cfg, alice)).statusCode,
+    409,
+  );
+  assert.equal((await status()).changed, true);
+  assert.equal((await send()).statusCode, 400);
+  assert.equal(
+    (
+      await app.inject({
+        method: "DELETE",
+        url: path + "/oauth-config",
+        headers: { origin, cookie: alice },
+        payload: { ...cfg, revision: 2 },
+      })
+    ).statusCode,
+    400,
+  );
+});
+
+void test("script workers stay bound to web session, workspace and phase deadline", async (t) => {
+  const { alice, bob, charlie, path, post } = await sharedFixture(t);
+  const item = newItem("request", null, "worker");
+  const start = (code: string) => {
+    const id = randomUUID();
+    item.settings.scripts = {
+      pre: { code, enabled: true, inheritance: {} },
+      post: { code: "console.log(tgam.run.x)", enabled: true, inheritance: {} },
+    };
+    return {
+      id,
+      seconds: 1,
+      start: {
+        id,
+        parents: [],
+        item,
+        session: [],
+        oauth: [],
+        environment: null,
+        personal: [],
+        verify: true,
+        timeout: 30,
+        location: "desktop",
+      },
+    };
+  };
+  const url = path + "/scripts";
+  assert.equal(
+    (await post("/settings", { verify: true, scriptTimeout: 61 }, alice))
+      .statusCode,
+    400,
+  );
+  assert.equal(
+    (await post("/settings", { verify: true, scriptTimeout: 2 }, alice))
+      .statusCode,
+    204,
+  );
+  const first = start(
+    'console.log(tgam.execution.location);tgam.run.x="first"',
+  );
+  assert.equal((await post(url, first, charlie)).statusCode, 404);
+  const pre = await post(url, first, alice);
+  assert.equal(pre.statusCode, 200, pre.body);
+  assert.match(pre.body, /"message":"server"/);
+  const end = {
+    id: first.id,
+    seconds: 1,
+    end: {
+      error: {
+        type: "timeout",
+        code: "TIMEOUT",
+        message: "Timed out",
+        elapsed: 1000,
+      },
+    },
+  };
+  assert.equal((await post(url, end, bob)).statusCode, 409);
+  assert.match((await post(url, end, alice)).body, /"message":"first"/);
+  assert.equal((await post(url, end, alice)).statusCode, 409);
+  const stuck = await post(url, start("while(true){}"), alice);
+  assert.match(stuck.body, /timed out/);
+  const next = start('console.log("alive")');
+  assert.match((await post(url, next, alice)).body, /alive/);
+  await post(url, { id: next.id }, alice);
+  assert.equal(
+    (await post(url, { ...end, id: next.id }, alice)).statusCode,
+    409,
+  );
+});
+
+void test("shared script writes merge independent keys and roll back conflicting sets", async (t) => {
+  const { alice, bob, charlie, library, save, path, post } =
+    await sharedFixture(t);
+  const a = await save(newItem("collection", null, "State"));
+  const b = await save(newItem("environment", null, "Scope"));
+  const write = (id: string, key: string, value: string) => ({
+    id,
+    key,
+    before: null,
+    after: field(key, value),
+  });
+  const url = path + "/variables";
+  const left = write(a.id, "a", "one"),
+    right = write(a.id, "a", "two");
+  assert.equal((await post(url, [left], charlie)).statusCode, 404);
+  const race = await Promise.all([
+    post(url, [left], alice),
+    post(url, [right], bob),
+  ]);
+  assert.deepEqual(race.map((r) => r.statusCode).sort(), [204, 409]);
+  const losing = race[0].statusCode === 204 ? right : left;
+  assert.equal(
+    (await post(url, [write(b.id, "rollback", "x"), losing], bob)).statusCode,
+    409,
+  );
+  assert.equal(
+    (await post(url, [write(a.id, "b", "three")], alice)).statusCode,
+    204,
+  );
+  const tree = await library(bob);
+  assert.deepEqual(
+    tree.entries.find((e) => e.id === b.id)?.settings.variables,
+    [],
+  );
+  assert.deepEqual(
+    tree.entries
+      .find((e) => e.id === a.id)
+      ?.settings.variables.map((f) => f.key),
+    ["a", "b"],
+  );
+});
+
+void test("target JWT survives masking collisions, shared extraction and later QUERY authentication", async (t) => {
+  const { alice, library, path, post } = await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const previous = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    server.close();
+    if (previous === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = previous;
+  });
+  const tree = await library();
+  const env = tree.entries.find((e) => e.kind === "environment");
+  assert.ok(env);
+  const item = newItem("request", null, "Login");
+  item.request.base = "http://" + authority + "/auth-check";
+  // A one-character credential deliberately collides with the ID and token.
+  item.settings.auth = {
+    mode: "API key",
+    key: "X-Demo",
+    value: "1",
+    query: false,
+  };
+  item.settings.scripts = {
+    post: {
+      enabled: true,
+      inheritance: {},
+      code: `
+    const data=tgam.response.json();
+    tgam.assert(data.id===123);
+    tgam.assert(tgam.response.headers.get("Authorization")==="Bearer "+data.token);
+    tgam.assert(tgam.response.headers.getAll("Set-Cookie").length===2);
+    tgam.environment.set("labJwt",data.token);
+    tgam.request.pass("token received");
+  `,
+    },
+  };
+  const id = randomUUID();
+  const begin = await post(
+    path + "/scripts",
+    {
+      id,
+      seconds: 5,
+      start: {
+        id,
+        item,
+        parents: [],
+        environment: env,
+        personal: [],
+        session: [],
+        oauth: [],
+        timeout: 3,
+        verify: true,
+      },
+    },
+    alice,
+  );
+  assert.equal(begin.statusCode, 200);
+  const draft = { item, environment: env.id, timeout: 3 };
+  const result = await post(
+    path + "/execute",
+    {
+      ...draft,
+      script: {
+        id,
+        hooks: true,
+        version: tree.version,
+        shared: [],
+        temporary: [],
+        literal: false,
+      },
+    },
+    alice,
+  );
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json<Result>().status, 401);
+  assert.match(result.json<Result>().body, /\*23/);
+  const finished = await post(
+    path + "/scripts",
+    { id, seconds: 5, end: { error: null } },
+    alice,
+  );
+  const output = finished.json<{
+    changes: object[];
+    verdict: { status: string };
+  }>();
+  assert.equal(output.verdict.status, "success");
+  assert.equal(
+    (await post(path + "/variables", output.changes, alice)).statusCode,
+    204,
+  );
+  item.request.method = "QUERY";
+  item.settings.auth = {
+    mode: "Bearer token",
+    value: "{{labJwt}}",
+    key: "",
+    query: false,
+  };
+  delete item.settings.scripts;
+  const authenticated = await post(path + "/execute", draft, alice);
+  assert.equal(authenticated.json<Result>().status, 200);
+});
+
+void test("interchange is scoped, atomic, revision checked and reversible", async (t) => {
+  const { alice, bob, charlie, path, get, post, save } = await sharedFixture(t);
+  const endpoint = path + "/exchange";
+  type Snapshot = import("../../../../common/api/interchange.js").Snapshot;
+  const snapshot = async () => (await get(endpoint, alice)).json<Snapshot>();
+  const start = await snapshot();
+  assert.equal((await get(endpoint, charlie)).statusCode, 404);
+  assert.ok(!JSON.stringify(start).includes("personal_values"));
+  const root = {
+    ...newItem("collection", null, "Import test"),
+    position: 1,
+    id: randomUUID(),
+  };
+  const q = {
+    ...newItem("request", root.id, "Find"),
+    position: 2,
+    id: randomUUID(),
+  };
+  q.request.method = "QUERY";
+  q.request.mode = "JSON";
+  q.request.body = '{"ok":true}';
+  q.request.paths = [field("id", "a/b")];
+  q.settings.book = { docs: "notes", examples: [] };
+  const batch = {
+    version: start.version,
+    label: "Native",
+    changes: [q, root],
+    links: [{ id: q.id, uid: "remote", source: "test", base: q }],
+    remove: [],
+  };
+  const bad = {
+    ...root,
+    settings: { ...root.settings, book: { examples: "bad" } },
+  };
+  assert.equal(
+    (await post(endpoint, { ...batch, changes: [q, bad] }, alice)).statusCode,
+    400,
+  );
+  assert.deepEqual(await snapshot(), start);
+  const accepted = await post(endpoint, batch, alice);
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  const saved = await snapshot();
+  assert.equal(saved.version, start.version + 1);
+  assert.deepEqual(saved.items.find((x) => x.id === q.id)?.request, q.request);
+  assert.equal((await post(endpoint, batch, bob)).statusCode, 409);
+  const history = async () =>
+    (await get(path + "/imports", alice)).json<{ id: string }[]>()[0]?.id ?? "";
+  const undo = path + "/imports/" + (await history()) + "/undo";
+  assert.equal((await post(undo, {}, bob)).statusCode, 403);
+  const restored = await post(undo, {}, alice);
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.deepEqual((await snapshot()).items, start.items);
+  assert.deepEqual((await snapshot()).links, start.links);
+  batch.version = (await snapshot()).version;
+  assert.equal((await post(endpoint, batch, alice)).statusCode, 200);
+  await save(newItem("collection", null, "Concurrent edit"), bob);
+  assert.equal(
+    (await post(path + "/imports/" + (await history()) + "/undo", {}, alice))
+      .statusCode,
+    409,
+  );
+});
+
+void test("payload uploads and downloads are session-private and preserve QUERY wire bytes", async (t) => {
+  const { app, alice, bob, path, library, get, post, origin, remove } =
+    await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port),
+    target = "http://" + authority;
+  const before = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    server.close();
+    if (before) process.env.TGAM_PRIVATE_TARGETS = before;
+    else delete process.env.TGAM_PRIVATE_TARGETS;
+  });
+  const itemId = (await library()).entries.find(
+    (e) => e.name === "Mixed parts",
+  )?.id;
+  assert.ok(itemId);
+  const item = (await get(path + "/items/" + itemId, alice)).json<Item>();
+  const parts = item.request.payload?.parts;
+  assert.ok(parts);
+  const id = randomUUID(),
+    endpoint = "/payload/" + id;
+  const files: Record<string, { name: string; size: number }> = {};
+  const draft = {
+    item,
+    environment: null,
+    timeout: 4,
+    transfer: { id, files, origin: target },
+  };
+  const pdf = Buffer.from("2550444600ff", "hex");
+  const preview = await post(
+    path + "/transfer",
+    {
+      method: "POST",
+      address: target + "/payload/inspect",
+      headers: [],
+      body: "",
+      binary: pdf.toString("base64"),
+    },
+    alice,
+  );
+  assert.equal(preview.statusCode, 200);
+  assert.equal(
+    (JSON.parse(preview.json<Result>().body) as { hex: string }).hex,
+    pdf.toString("hex"),
+  );
+  item.request.base = target + "/payload/307";
+  assert.equal((await post(path + "/execute", draft, alice)).statusCode, 400);
+  for (const p of parts.filter((p) => p.enabled && p.kind === "File")) {
+    const data = p.key === "document" ? pdf : Buffer.alloc(0);
+    files[p.id] = { name: "private.bin", size: data.length };
+    const response = await app.inject({
+      method: "POST",
+      url: path + endpoint + "?slot=" + p.id,
+      payload: data,
+      headers: {
+        origin,
+        cookie: alice,
+        "content-type": "application/octet-stream",
+      },
+    });
+    assert.equal(response.statusCode, 204, response.body);
+  }
+  const result = await post(path + "/execute", draft, alice);
+  assert.equal(result.statusCode, 200, result.body.slice(0, 256));
+  const body = result.json<Result>();
+  const wire = JSON.parse(body.body) as {
+    method: string;
+    parts: { hex: string; headers: string[] }[];
+  };
+  assert.equal(wire.method, "QUERY");
+  assert.deepEqual(
+    wire.parts.map((p) => p.hex),
+    [
+      Buffer.from("invoice").toString("hex"),
+      pdf.toString("hex"),
+      Buffer.from("urgent").toString("hex"),
+      "",
+    ],
+  );
+  assert.match(wire.parts[1]?.headers[0] ?? "", /invoice.pdf/);
+  assert.deepEqual(
+    body.trace?.map((x) => x.status),
+    [307, 200],
+  );
+  assert.equal(
+    (await get(path + endpoint + "?download=1", bob)).statusCode,
+    404,
+  );
+  assert.equal(
+    (await get(path + endpoint + "?download=1", alice)).body,
+    body.body,
+  );
+  assert.doesNotMatch(
+    (await get(path + "/exchange", alice)).body,
+    /private.bin/,
+  );
+  await remove(endpoint, {}, alice);
+  assert.equal((await get(path + endpoint, alice)).statusCode, 404);
+  item.request.mode = "None";
+  item.request.base = target + "/payload/error.zip";
+  const error = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(error.status, 422);
+  assert.equal(
+    (await get(path + endpoint + "?download=1", alice)).rawPayload.toString(
+      "base64",
+    ),
+    error.raw,
+  );
+  await remove(endpoint, {}, alice);
+  item.request.base = target + "/payload/large";
+  const large = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(large.bytes, 8388608);
+  assert.ok(large.truncated && !large.incomplete);
+  assert.equal(Buffer.from(large.raw ?? "", "base64").length, 2097152);
+  assert.ok(
+    (await get(path + endpoint + "?download=1", alice)).rawPayload.equals(
+      Buffer.alloc(8388608, 171),
+    ),
+  );
+  await remove(endpoint, {}, alice);
+  item.request.base = target + "/payload/303";
+  const redirect = (await post(path + "/execute", draft, alice)).json<Result>();
+  assert.equal(redirect.status, 303);
+  assert.equal(redirect.trace?.length, 1);
+  await remove(endpoint, {}, alice);
+});
+
+void test("editor settings are personal and Markdown, images and comments follow request revisions", async (t) => {
+  const { alice, bob, path, post, get, library, save } = await sharedFixture(t);
+  const editor = { account: { size: 15 }, desktop: { numbers: false } };
+  assert.equal(
+    (await post("/settings", { verify: true, editor }, alice)).statusCode,
+    204,
+  );
+  assert.deepEqual(
+    (await get("/settings", alice)).json<{ editor: unknown }>().editor,
+    editor,
+  );
+  assert.deepEqual(
+    (await get("/settings", bob)).json<{ editor: unknown }>().editor,
+    {},
+  );
+  const id = (await library()).entries.find(
+    (e) => e.name === "Commented QUERY",
+  )?.id;
+  assert.ok(id);
+  const read = async () =>
+    (await get(path + "/items/" + id, alice)).json<Item>();
+  const original = await read(),
+    draft = structuredClone(original);
+  assert.equal(original.request.stripComments, true);
+  assert.equal(original.request.method, "QUERY");
+  assert.ok(draft.settings.book?.docs?.includes("\r\n"));
+  assert.ok(draft.settings.book);
+  draft.settings.book.docs =
+    (draft.settings.book.docs ?? "") + "\r\n<private>\r\n";
+  draft.request.body = "/* unfinished";
+  await save(draft, bob);
+  assert.equal((await post(path + "/items", original, alice)).statusCode, 409);
+  const current = await read();
+  assert.deepEqual(current.settings.book, draft.settings.book);
+  assert.equal(current.request.body, draft.request.body);
+  assert.equal(current.request.stripComments, true);
+  current.settings.book = {
+    assets: { "../escape.png": { type: "image/png", data: "AAAA" } },
+  };
+  assert.equal((await post(path + "/items", current, alice)).statusCode, 400);
+});
+
+import { TOTP } from "otpauth";
+import { writeFile } from "node:fs/promises";
+
+void test("activation, least privilege, recovery, TOTP replay and session revocation", async (t) => {
+  const { dir, post, get, db } = await instance(t);
+  const password = randomBytes(24).toString("hex");
+  const admin = cookieOf(
+    await post("/setup", {
+      username: "owner",
+      displayName: "Owner",
+      password,
+      confirmPassword: password,
+      setupKey: (await readFile(join(dir, "setup-key"), "utf8")).trim(),
+    }),
+  );
+  const manage = (body: object) => post("/admin", body, admin);
+  const login = { username: "member", password };
+  const activate = (
+    await manage({
+      action: "create",
+      username: login.username,
+      displayName: "Member",
+    })
+  ).json<{ code: string }>();
+  assert.ok(activate.code);
+  assert.equal((await post("/auth/login", login)).statusCode, 401);
+  const reset = (code: string) => post("/auth/recover", { code, password });
+  assert.equal((await reset(activate.code)).statusCode, 200);
+  assert.equal((await reset(activate.code)).statusCode, 403);
+  const member = cookieOf(await post("/auth/login", login));
+  assert.equal((await post("/admin", {}, member)).statusCode, 403);
+  const account = (action: string, code?: string) =>
+    post("/account", { action, password, code }, member);
+  const recovery = (await account("recovery")).json<{ code: string }>();
+  const secret = (await account("begin")).json<{ secret: string }>().secret;
+  assert.ok(secret);
+  const totp = new TOTP({ secret });
+  const codes = (
+    await account("enable", totp.generate({ timestamp: Date.now() - 30000 }))
+  ).json<{ codes: string[] }>().codes;
+  assert.equal(codes.length, 10);
+  async function challenge() {
+    const r = await post("/auth/login", login);
+    assert.equal(r.statusCode, 202);
+    assert.equal(r.headers["set-cookie"], undefined);
+    return r.json<{ challenge: string }>().challenge;
+  }
+  const factor = (challenge: string, code: string | undefined) =>
+    post("/auth/factor", { challenge, code });
+  const pending = await challenge();
+  assert.equal((await reset(recovery.code)).statusCode, 200);
+  assert.equal((await get("/auth/me", member)).statusCode, 401);
+  assert.equal((await factor(pending, codes[0])).statusCode, 403);
+  const a = await challenge(),
+    b = await challenge(),
+    code = totp.generate();
+  const results = await Promise.all([factor(a, code), factor(b, code)]);
+  assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 403]);
+  const fresh = cookieOf(await factor(await challenge(), codes[0]));
+  assert.equal((await factor(await challenge(), codes[0])).statusCode, 403);
+  const id = (await get("/auth/me", fresh)).json<{ user: { id: string } }>()
+    .user.id;
+  assert.equal((await manage({ action: "disable", id })).statusCode, 200);
+  assert.equal((await get("/auth/me", fresh)).statusCode, 401);
+  assert.equal((await post("/auth/login", login)).statusCode, 401);
+  const provider = {
+    action: "provider",
+    label: "QA",
+    key: "test",
+    issuer: "https://identity.invalid",
+    client: "test",
+    secret: password,
+    enabled: true,
+  };
+  assert.equal((await manage(provider)).statusCode, 200);
+  for (const r of [await manage({}), await get("/auth/providers")])
+    assert.ok(!r.body.includes(password));
+  const raw = await db.query<{ secret: Buffer }>(
+    "SELECT secret FROM providers",
+  );
+  assert.equal(raw.rows[0]?.secret.includes(password), false);
+  await writeFile(join(dir, "personal.key"), randomBytes(32));
+  await assert.rejects(provision(db, dir, "empty", false), /key mismatch/);
+});
+void test("migration history fails closed on modified, newer and failed SQL", async (t) => {
+  const { db } = await instance(t);
+  await db.query(
+    "INSERT INTO tgam_schema_migrations(name,checksum) VALUES('999_future.sql','x')",
+  );
+  await assert.rejects(runMigrations(db), /Unsupported/);
+  await db.query(
+    "DELETE FROM tgam_schema_migrations WHERE name='999_future.sql'; UPDATE tgam_schema_migrations SET checksum='changed' WHERE name='012_accounts.sql'",
+  );
+  await assert.rejects(runMigrations(db), /modified/);
+  await db.query(
+    "DELETE FROM tgam_schema_migrations WHERE name='012_accounts.sql'; ALTER TABLE users DROP COLUMN administrator",
+  );
+  await assert.rejects(runMigrations(db), /already exists/);
+  await assert.rejects(
+    db.query("SELECT administrator FROM users"),
+    /does not exist/,
+  );
+});
