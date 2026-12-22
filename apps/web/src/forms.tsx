@@ -1,4 +1,4 @@
-import { desktop, platform } from "./platform";
+import { choosePassword, desktop, platform, profiles } from "./platform";
 import { startProvider, ProviderButton } from "./accounts";
 import type { Provider, SignIn, OidcStart } from "../../../common/api/accounts";
 import { useEffect, useState, type SubmitEvent } from "react";
@@ -26,6 +26,23 @@ export function Authentication({
   const [recovery, recover] = useState(location.hash.startsWith("#reset=")),
     [remember, keep] = useState(desktop);
   const initial = location.hash.slice(7);
+  const picker = desktop && !setup && platform.applePasswords;
+  const [offered, offer] = useState(false);
+  const [picked, select] = useState("");
+  async function pick() {
+    if (!picker || busy) return;
+    offer(true);
+    setBusy(true);
+    setError("");
+    try {
+      const username = await choosePassword();
+      if (username) select(username);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     if (!setup)
       void api<Provider[]>("/auth/providers")
@@ -79,7 +96,7 @@ export function Authentication({
       return;
     }
     const login: LoginRequest = {
-      username: field(data, "username").trim(),
+      username: picked || field(data, "username").trim(),
       password: field(data, "password"),
       remember: data.has("remember"),
       ...(reauth ? { resumeUser: platform.user } : {}),
@@ -92,7 +109,7 @@ export function Authentication({
     };
     if (
       !login.username ||
-      !login.password ||
+      (!picked && !login.password) ||
       (setup && (!input.setupKey.trim() || !input.displayName))
     ) {
       setError("Complete all fields.");
@@ -115,10 +132,12 @@ export function Authentication({
     try {
       const reply = await api<SignIn>(
         setup ? "/setup" : "/auth/login",
-        setup ? input : login,
+        setup ? input : picked ? { ...login, applePassword: true } : login,
       );
+      select("");
       await finish(reply);
     } catch (err) {
+      select("");
       if (err instanceof RequestError && err.status === 409)
         window.location.reload();
       setError(errorMessage(err));
@@ -220,17 +239,61 @@ export function Authentication({
                   />
                 </label>
               )}
-              <label>
-                Username
-                <input
-                  name="username"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  maxLength={64}
-                  required
-                />
-              </label>
+              {picked ? (
+                <>
+                  <p>
+                    Use the saved password for <strong>{picked}</strong>?
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      void profiles("discardPassword", {
+                        server: platform.server,
+                      })
+                        .catch((err: unknown) => {
+                          setError(errorMessage(err));
+                        })
+                        .finally(() => {
+                          select("");
+                          setBusy(false);
+                        });
+                    }}
+                  >
+                    Enter manually
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label>
+                    Username
+                    <input
+                      name="username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={64}
+                      required
+                      onClick={(event) => {
+                        if (picker && !offered && !event.currentTarget.value)
+                          void pick();
+                      }}
+                    />
+                  </label>
+                  {picker && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void pick();
+                      }}
+                    >
+                      Passwords…
+                    </button>
+                  )}
+                </>
+              )}
               {setup && (
                 <label>
                   Display name
@@ -242,15 +305,17 @@ export function Authentication({
                   />
                 </label>
               )}
-              <label>
-                Password{setup && <small>15–128 characters</small>}
-                <input
-                  name="password"
-                  type="password"
-                  autoComplete={setup ? "new-password" : "current-password"}
-                  required
-                />
-              </label>
+              {!picked && (
+                <label>
+                  Password{setup && <small>15–128 characters</small>}
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete={setup ? "new-password" : "current-password"}
+                    required
+                  />
+                </label>
+              )}
               {setup && (
                 <label>
                   Confirm password
@@ -279,7 +344,7 @@ export function Authentication({
               <button className="primary" disabled={busy}>
                 {setup ? "Create account" : "Sign in"}
               </button>
-              {!setup && (
+              {!setup && !picked && (
                 <>
                   {providers.map((p) => (
                     <ProviderButton

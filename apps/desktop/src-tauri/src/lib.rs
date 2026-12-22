@@ -1,4 +1,6 @@
 mod agents;
+#[cfg(target_os = "macos")]
+mod apple;
 mod backup;
 mod bridge;
 mod oauth;
@@ -18,6 +20,8 @@ type Result<T> = std::result::Result<T, String>;
 const EXPIRED: &str = "Installation or user changed. Sign in again.";
 #[derive(Default)]
 struct Session {
+    #[cfg(target_os = "macos")]
+    password: Option<apple::Pending>,
     bridge: Option<bridge::Bridge>,
     budget: bridge::Budget,
     server: String,
@@ -174,6 +178,10 @@ fn manage_profiles(
     action: String,
     data: Value,
 ) -> Result<Value> {
+    #[cfg(target_os = "macos")]
+    if action == "choosePassword" {
+        return apple::choose(&window, &state, text(&data, "server"));
+    }
     let mut d = state.lock().unwrap();
     let Desktop { store, windows } = &mut *d;
     let label = window.label();
@@ -181,6 +189,10 @@ fn manage_profiles(
     let mut server = text(&data, "id").to_owned();
     match action.as_str() {
         "list" => {}
+        #[cfg(target_os = "macos")]
+        "discardPassword" if selected == text(&data, "server") => {
+            windows.get_mut(label).ok_or(EXPIRED)?.password = None;
+        }
         "choice" => store.set_pref("choice", text(&data, "choice"))?,
         "geometry" => store.set_pref(&format!("geometry-{selected}"), &data.to_string())?,
         "save" => {
@@ -250,8 +262,12 @@ fn manage_profiles(
         _ => return Err("Invalid server action.".into()),
     }
     let s = &windows[label];
+    #[cfg(target_os = "macos")]
+    let picker = store.url(&s.server).is_ok_and(|url| apple::enabled(&url));
+    #[cfg(not(target_os = "macos"))]
+    let picker = false;
     Ok(
-        json!({"servers":store.servers()?,"selected":s.server,"choice":store.pref("choice"),"secure":store.secure,"warning":s.warning,"saved":server}),
+        json!({"applePasswords":picker, "servers":store.servers()?,"selected":s.server,"choice":store.pref("choice"),"secure":store.secure,"warning":s.warning,"saved":server}),
     )
 }
 #[tauri::command]
@@ -354,6 +370,15 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
         (lock.store.url(server)?, s.token.clone(), s.user.clone())
     };
+    #[cfg(target_os = "macos")]
+    let login;
+    #[cfg(target_os = "macos")]
+    let body = if path == "/auth/login" && method == "POST" && data["automation"] != true {
+        login = apple::login(d, label, server, body)?;
+        &login
+    } else {
+        body
+    };
     if path.ends_with("/transfer") {
         if user.is_empty()
             || !d
@@ -423,6 +448,10 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             .as_ref()
             .is_ok_and(|r| r.status == 401 && s.token == token && path != "/auth/login")
     {
+        #[cfg(target_os = "macos")]
+        {
+            s.password = None;
+        }
         s.bridge = None;
         s.oauth.clear();
         s.files = Default::default();

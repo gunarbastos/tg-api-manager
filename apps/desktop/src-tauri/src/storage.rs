@@ -1,11 +1,17 @@
+#[cfg(target_os = "macos")]
+use crate::apple::Entry;
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, Generate, Key, Payload},
 };
-use keyring_core::{Entry, Error};
+#[cfg(not(target_os = "macos"))]
+use keyring_core::Entry;
+use keyring_core::Error;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path};
+#[cfg(not(target_os = "macos"))]
+use std::collections::HashMap;
+use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
 const STORAGE: &str = "Local data unavailable. Check disk space and permissions.";
@@ -34,14 +40,20 @@ impl Store {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| STORAGE)?;
         }
-        #[cfg(target_os = "linux")]
-        let provider = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(target_os = "windows")]
-        let provider = windows_native_keyring_store::Store::new();
-        let secure = provider.is_ok();
-        if let Ok(store) = provider {
-            keyring_core::set_default_store(store);
-        }
+        #[cfg(target_os = "macos")]
+        let secure = true; // Keychain access is checked on each operation.
+        #[cfg(not(target_os = "macos"))]
+        let secure = {
+            #[cfg(target_os = "linux")]
+            let provider = dbus_secret_service_keyring_store::Store::new();
+            #[cfg(target_os = "windows")]
+            let provider = windows_native_keyring_store::Store::new();
+            let secure = provider.is_ok();
+            if let Ok(store) = provider {
+                keyring_core::set_default_store(store);
+            }
+            secure
+        };
         Self::init(
             Connection::open(dir.join("desktop.sqlite")).map_err(sql)?,
             service,
@@ -106,6 +118,11 @@ impl Store {
             .query_row("SELECT url FROM servers WHERE id=?", [server], |r| r.get(0))
             .map_err(|_| "Unknown installation.".into())
     }
+    #[cfg(target_os = "macos")]
+    fn entry(&self, slot: &str) -> Result<Entry> {
+        Entry::new(&self.service, slot).map_err(|_| LOCKED.into())
+    }
+    #[cfg(not(target_os = "macos"))]
     fn entry(&self, slot: &str) -> Result<Entry> {
         if !self.secure {
             return Err(LOCKED.into());

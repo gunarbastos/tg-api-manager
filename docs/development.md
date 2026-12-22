@@ -206,8 +206,10 @@ a compatible system library is unavailable.
    Keep the matching `tgam-mcp` or `tgam-mcp.exe` beside it. The build wrapper
    compiles both from the locked Rust tree. Both Windows executables use the
    GUI subsystem in release. The sidecar uses inherited pipes for stdio.
-   Builds are unsigned. System runtime libraries still apply. No installers,
-   signing, publishing or automatic updates are configured.
+   Linux and Windows builds are unsigned. The [release build](../CONTRIBUTING.md)
+   also creates the ad hoc signed macOS universal ZIP with both executables.
+   System runtime libraries still apply. No installers, publishing or
+   automatic updates are configured.
 
 Task tooling allocates web, API, PostgreSQL, desktop Vite, echo and consent ports.
 The development application identifier and OS secret namespace include

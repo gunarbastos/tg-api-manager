@@ -1,7 +1,7 @@
 import { parseDocument } from "yaml";
 import { validTree, type Unit } from "../../../../common/api/interchange";
 import { definition, obj, str, type Batch, type Options } from "./data";
-import { collection } from "./collections";
+import { collection, requestly11 } from "./collections";
 import { openapi } from "./spec";
 
 export interface Source {
@@ -70,7 +70,7 @@ export function read(sources: Source[], options: Options) {
       } else if (d.openapi || d.swagger) {
         bundle(name, d, docs, b, used);
         openapi(d, b, options);
-      } else if (d.info || d.schema_version || d.values)
+      } else if (d.info || d.schema_version || d.values || requestly11(d))
         collection(d, b, options);
       else continue;
       used.add(name);

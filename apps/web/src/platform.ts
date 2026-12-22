@@ -16,6 +16,7 @@ export interface Profile {
   url: string;
 }
 export interface Profiles {
+  applePasswords: boolean;
   selected: string;
   servers: Profile[];
   saved: string;
@@ -25,6 +26,7 @@ export interface Profiles {
   opened?: boolean;
 }
 export const platform = {
+  applePasswords: false,
   version: "",
   server: "",
   name: "",
@@ -68,6 +70,12 @@ export function errorMessage(error: unknown) {
 }
 export function profiles(action = "list", data: object = {}) {
   return invoke<Profiles>("profiles", { action, data });
+}
+export function choosePassword() {
+  return invoke<string | null>("profiles", {
+    action: "choosePassword",
+    data: { server: platform.server },
+  });
 }
 export async function local<T = void>(
   action: string,

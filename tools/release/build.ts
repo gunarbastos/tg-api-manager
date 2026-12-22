@@ -138,7 +138,9 @@ run("npm", ["ci", "--no-audit", "--no-fund"], src);
 stamp("server");
 run("npm", ["run", "scripts:bundle"], src);
 run("npm", ["run", "build:api"], src);
-run("npm", ["run", "build:web"], src, { TGAM_WEB_PREFIX: "/" });
+// The installation chooses its prefix at runtime. Workers resolve against
+// the entry module, independently of the document's <base> element.
+run("npm", ["run", "build:web"], src, { TGAM_WEB_PREFIX: "./" });
 const licenses = work + "/licenses";
 mkdir(licenses);
 mkdir(out + "/SBOM");
@@ -390,6 +392,25 @@ for (const variant of [
   );
   archive(folder, "tgam-desktop-" + v + "-" + variant, windows);
 }
+// Use the system zip utility to preserve executable modes inside the .app.
+stamp("macos-universal");
+run("bash", ["tools/release/macos.sh", work, v], src, {
+  CARGO_TARGET_DIR: root + "/mac-target",
+});
+const mac = work + "/macos-universal/tgam";
+cp(src + "/dist/web/docs", mac + "/docs");
+cp(licenses, mac + "/licenses");
+write(
+  mac + "/README.txt",
+  "TG API Manager " +
+    v +
+    " • macOS 13+ (Apple Silicon and Intel)\nAd hoc signed, not notarized. See docs/desktop.html. Keep the .app intact.\n",
+);
+run(
+  "zip",
+  ["-qr", out + "/tgam-desktop-" + v + "-macos-universal.zip", "tgam"],
+  dirname(mac),
+);
 if (source().digest !== snapshot.digest)
   throw Error("Source changed during assembly. Rebuild.");
 cp("CHANGELOG.md", out + "/RELEASE-NOTES.md");

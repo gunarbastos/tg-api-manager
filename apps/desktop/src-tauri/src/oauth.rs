@@ -46,16 +46,20 @@ fn provider_error(code: &str) -> String {
     };
     format!("OAuth provider: {safe}")
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn launch(url: &Url) -> Result<()> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("xdg-open")
-        .arg(url.as_str())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Cannot open system browser.")?;
+    let mut child = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    })
+    .arg(url.as_str())
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .map_err(|_| "Cannot open system browser.")?;
     thread::spawn(move || {
         let _ = child.wait();
     });

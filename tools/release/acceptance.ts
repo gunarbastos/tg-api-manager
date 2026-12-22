@@ -42,6 +42,26 @@ function authorize(url: string, ca: Buffer) {
     }).on("error", fail),
   );
 }
+async function checkImportWorker(base: string) {
+  const html = await (await fetch(base)).text();
+  assert.ok(html.includes('<base href="/tgam/">'));
+  const entry = html.match(/<script[^>]*src="([^"]+\.js)"/)?.[1];
+  assert.ok(entry, "Missing web entry module");
+  const moduleUrl = new URL(entry, base);
+  const bundle = await (await fetch(moduleUrl)).text();
+  const worker = bundle.match(
+    /["'`]([^"'`\s]*reader\.worker-[\w-]+\.js)["'`]/,
+  )?.[1];
+  assert.ok(worker, "Missing import worker URL in web entry module");
+  const workerUrl = new URL(worker, moduleUrl);
+  assert.ok(
+    workerUrl.href.startsWith(base),
+    "Import worker escaped the configured prefix",
+  );
+  const response = await fetch(workerUrl, { method: "HEAD" });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /javascript/);
+}
 export async function install(v: string, previous?: string, keep = false) {
   const archive = (n: string) =>
     resolve("release", version(n), "tgam-server-" + n + "-linux-x86_64.tar.gz");
@@ -211,10 +231,7 @@ export async function install(v: string, previous?: string, keep = false) {
     );
     started = true;
     assert.equal((await fetch(origin + "/api/health")).status, 404);
-    assert.match(
-      await (await fetch(url + "/")).text(),
-      /<base href="\/tgam\/">/,
-    );
+    await checkImportWorker(url + "/");
     assert.equal((await call<{ required: boolean }>("/setup")).required, true);
     await call(
       "/setup",

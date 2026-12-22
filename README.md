@@ -7,14 +7,14 @@ TGAM is a self-hosted API development and debugging tool for an individual or a 
 1. Get the Linux x86-64 server archive and the matching checksums from the operator or release owner. Verify the archive, extract it to a private directory and enter `tgam-server`.
 2. Run `./tgam init`, then `./tgam start`. Use loopback HTTP locally, direct HTTPS or an existing HTTPS reverse proxy. The archive includes both Docker images. See [installation and administration](docs/installation.md).
 3. Run `./tgam setup-key`. Open the configured URL and create the first administrator. Create local accounts, pass activation links privately and add active users to workspaces. Configure a trusted OpenID Connect provider or an authenticator app if desired.
-4. For desktop, extract the matching [Linux or Windows archive](docs/desktop.md). Start `tgam` or `tgam.exe` and enter the installation URL, including its path. Keep the matching `tgam-mcp` alongside it.
+4. For desktop, extract the matching [Linux, Windows or macOS archive](docs/desktop.md). Start `tgam`, `tgam.exe` or `TG API Manager.app` and enter the installation URL, including its path. Keep the matching `tgam-mcp` alongside it. The Mac app already contains the companion.
 
 For updates or a move to another machine see [maintenance and recovery](docs/maintenance.md).
 
 ## System requirements
 
 - Server on Linux x86-64 with Docker Engine and Compose. Estimated starting minimum for one person is two cores, 2 GiB RAM and 20 GiB free. For five people start with two to four cores, 4 GiB and 40 GiB. Budget separately for backups, concurrent uploads, large downloads and database growth.
-- Web needs a current browser. Desktop targets Linux x86-64 with WebKitGTK 4.1 and Secret Service or Windows 10+ x64 with WebView2 and Credential Manager. Start with 4 GiB RAM and allow additional disk space for local history. The generic build targets Debian 12. The separate Nobara 44 build uses the build host's CPU features.
+- Web needs a current browser. Desktop targets Linux x86-64 with WebKitGTK 4.1 and Secret Service, Windows 10+ x64 with WebView2 and Credential Manager, and macOS 13+ on Apple Silicon and Intel. The universal Mac app is ad hoc signed. Native Mac QA remains pending. Start with 4 GiB RAM and allow additional disk space for local history. The generic build targets Debian 12. The separate Nobara 44 build uses the build host's CPU features.
 
 ## Use TGAM
 

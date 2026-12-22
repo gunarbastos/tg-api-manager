@@ -17,6 +17,7 @@ import {
   version,
   type Result,
 } from "./policy.ts";
+import { macExecutables } from "./macos.ts";
 import { install } from "./acceptance.ts";
 
 const read = (f: string) => readFileSync(f, "utf8");
@@ -68,20 +69,26 @@ function artifacts() {
   assert.equal(manifest.source, snap.digest);
   const challenge = Buffer.from(v);
   for (const variant of [
+    "macos-universal",
     "windows-x86_64",
     "linux-x86_64",
     "linux-nobara44-x86_64",
     "server",
   ]) {
     const win = variant.startsWith("windows"),
+      mac = variant === "macos-universal",
       server = variant === "server";
     const file =
       dir +
       "/" +
       (server
         ? archive(v)
-        : "tgam-desktop-" + v + "-" + variant + (win ? ".zip" : ".tar.gz"));
-    const zip = win ? unzipSync(readFileSync(file)) : null;
+        : "tgam-desktop-" +
+          v +
+          "-" +
+          variant +
+          (win || mac ? ".zip" : ".tar.gz"));
+    const zip = win || mac ? unzipSync(readFileSync(file)) : null;
     const root = server ? "tgam-server/" : "tgam/";
     const names = zip
       ? Object.keys(zip)
@@ -125,14 +132,27 @@ function artifacts() {
       ])
         assert.ok(names.includes(root + p));
     } else {
+      const app = "TG API Manager.app/Contents/";
       const ext = win ? ".exe" : "",
-        bin = get("tgam" + ext),
-        mcp = get("tgam-mcp" + ext);
-      assert.ok(
-        bin.includes(createHash("sha256").update(mcp).digest("hex")),
-        "Unbound companion",
-      );
-      assert.ok(bin.includes(challenge) && mcp.includes(challenge));
+        prefix = mac ? app + "MacOS/" : "",
+        bin = get(prefix + "tgam" + ext),
+        mcp = get(prefix + "tgam-mcp" + ext);
+      if (mac) {
+        assert.ok(
+          get(app + "Info.plist").includes("TG API Manager " + v + "</string>"),
+        );
+        assert.ok(get(app + "Resources/icon.icns").length);
+        assert.ok(
+          get(app + "_CodeSignature/CodeResources").includes("MacOS/tgam-mcp"),
+        );
+      }
+      const digest = createHash("sha256").update(mcp).digest("hex");
+      for (const executable of mac ? macExecutables(bin) : [bin]) {
+        assert.ok(executable.includes(digest), "Unbound companion");
+        assert.ok(executable.includes(challenge));
+      }
+      for (const companion of mac ? macExecutables(mcp) : [mcp])
+        assert.ok(companion.includes(challenge));
       if (win)
         for (const bytes of [bin, mcp])
           assert.ok(bytes.includes(Buffer.from(v, "utf16le")));

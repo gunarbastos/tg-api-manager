@@ -36,3 +36,28 @@ test("one version format works across artifacts and metadata", () => {
   ])
     assert.throws(() => version(n));
 });
+
+import { macExecutables } from "./release/macos.ts";
+test("macOS package requires both matching executable slices", () => {
+  const fat = Buffer.alloc(112);
+  fat.writeUInt32BE(0xcafebabe);
+  fat.writeUInt32BE(2, 4);
+  for (const [index, cpu, offset] of [
+    [8, 0x01000007, 48],
+    [28, 0x0100000c, 80],
+  ]) {
+    fat.writeUInt32BE(cpu, index);
+    fat.writeUInt32BE(offset, index + 8);
+    fat.writeUInt32BE(32, index + 12);
+    fat.writeUInt32LE(0xfeedfacf, offset);
+    fat.writeUInt32LE(cpu, offset + 4);
+    fat.writeUInt32LE(2, offset + 12);
+  }
+  assert.equal(macExecutables(fat).length, 2);
+  assert.throws(() => macExecutables(fat.subarray(0, 111)));
+  fat.writeUInt32BE(0x01000007, 28);
+  assert.throws(() => macExecutables(fat));
+  fat.writeUInt32BE(0x0100000c, 28);
+  fat.writeUInt32LE(0x01000007, 84);
+  assert.throws(() => macExecutables(fat));
+});

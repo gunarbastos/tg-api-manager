@@ -13,7 +13,7 @@ versions. Save the editor explicitly to include a draft.
 | ----------------------- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | TGAM Native JSON        | 1.0, 1.1, 1.2         | 1.2 default, compatible 1.0 and 1.1 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
 | Postman Collection JSON | 2.0, 2.1              | 2.1                                 | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0                 | 1.0.0                               | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                               | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
 | Environment JSON        | Postman and Requestly | Postman and Requestly               | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
 | OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default         | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
 | Swagger JSON or YAML    | 2.0                   | —                                   | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
@@ -28,9 +28,13 @@ script retries, variable precedence and exact duplicate query row ordering.
 The [Postman 2.1 schema](https://schema.postman.com/collection/json/v2.1.0/draft-07/collection.json)
 describes collection files. [Requestly documents](https://docs.requestly.com/api-client/import-export)
 JSON collection and environment import and export, plus import of Postman
-and API descriptions. The Requestly adapter targets the versioned records
-shape used by the lab. That shape and the lab's round trips are compatibility
-evidence for TGAM. They do not certify a particular vendor application.
+and API descriptions. Requestly 1.1.0 bulk and environment imports use `meta.version` and
+`parentId`. HTTP examples are attached to their request as unpublished
+inputs. Review reported losses, name conflicts and query differences.
+Long descriptions move to internal Markdown. File selections remain unbound.
+Configure secrets as personal overrides and review converted scripts before
+enabling them. The default conversion writes tokens to session variables.
+Requestly export continues to use the 1.0.0 records shape.
 Use Native to resume work in TGAM. IDs, revisions, generated defaults and
 formatting can differ after import.
 

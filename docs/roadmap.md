@@ -53,8 +53,8 @@ Detailed designs and approval to implement later tasks remain separate.
    [MCP Lab](mcp-qa.md) exercises permissions, drafts, native execution
    and guarded edits. Markdown remains the documentation contract.
 3. **7 — Advanced Editing.** Complete (#10). [Advanced Editing Lab](editing-qa.md) covers visual and source Markdown, image publication, highlighted request and response inspection, scripting assistance, configurable shortcuts, JSON comments, byte editing, explicit saves and conflicts. Native 1.2 adds attachments and comment preferences. The earlier documentation scope was completed in Milestone 4.
-4. **Build, packaging and release engineering.** In progress (#11). Local assembly and manual owner publication. Generic Linux, CPU-specific Nobara 44 and Windows 10+ x64. Local accounts, explicit legacy administrator selection, activation, recovery, optional OIDC and TOTP. Versioned standalone Linux
-   and Windows executables, API and web distribution, production Compose,
+4. **Build, packaging and release engineering.** In progress (#11). Local assembly and manual owner publication. Generic Linux, CPU-specific Nobara 44, Windows 10+ x64 and universal macOS 13+ for Apple Silicon and Intel. Local accounts, explicit legacy administrator selection, activation, recovery, optional OIDC and TOTP. Versioned standalone Linux
+   and Windows executables, an ad hoc signed Mac app, API and web distribution, production Compose,
    installation, configuration, upgrades, backups and HTML scripting
    references in en-US and pt-BR. Include licenses, checksums and release
    notes. Aim for zero additional cost using GitHub Actions and Releases.
@@ -65,7 +65,7 @@ Detailed designs and approval to implement later tasks remain separate.
    inconclusive verification never authorizes automatic publication.
    No installers, paid signing or paid runners in the initial scope.
 5. **1.0 readiness review.** Engineering, security, deployment and
-   functional review, including Windows functional QA. Linux remains the
+   functional review, including Windows functional QA. Include macOS cross-compilation and package checks. Record native Mac testing separately when hardware is available. Linux remains the
    primary QA platform before this review.
 
 ## Planned work outside the mandatory 1.0 scope

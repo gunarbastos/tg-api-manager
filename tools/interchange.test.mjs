@@ -356,3 +356,145 @@ test("automation exports image-free OpenAPI ZIPs and defers embedded image revie
     /Review images in the TGAM export dialog/,
   );
 });
+
+test("Requestly 1.1 bulk import preserves parents, typed HTTP inputs and example ownership", () => {
+  const collection = {
+    id: "root",
+    name: "Collection",
+    type: "collection",
+    data: {},
+  };
+  const folder = {
+    ...collection,
+    id: "folder",
+    name: "Folder",
+    parentId: "root",
+  };
+  const api = (id, body, auth, extra = {}) => ({
+    id,
+    name: id,
+    parentId: "folder",
+    type: "api",
+    data: {
+      type: "http",
+      request: { url: "{{url}}", method: "POST", body, ...extra },
+      auth,
+    },
+  });
+  const login = api(
+    "login",
+    {
+      contentType: "form",
+      formUrlEncoded: [
+        { key: "grant_type", value: "client_credentials", isEnabled: true },
+      ],
+    },
+    { type: "basic_auth", username: "{{client}}", password: "{{secret}}" },
+  );
+  login.data.scripts = {
+    postResponse:
+      'rq.environment.set("token", rq.response.json().access_token)',
+  };
+  const info = api(
+    "info",
+    { contentType: "none" },
+    { type: "bearer_token", token: "{{token}}" },
+  );
+  const sample = {
+    ...api("ex", { contentType: "json", raw: "{}" }),
+    type: "example",
+    parentId: "info",
+  };
+  const upload = api(
+    "upload",
+    {
+      contentType: "multipart/form-data",
+      formData: [
+        { type: "file", key: "f", value: [{ path: "/private/file" }] },
+      ],
+    },
+    { type: "api_key", key: "X-Key", value: "{{key}}", placement: "header" },
+  );
+  const raw = api(
+    "raw",
+    { contentType: "raw", rawContentType: "application/xml", raw: "<x/>" },
+    null,
+    {
+      headers: [{ key: "", value: "unused" }],
+      queryParams: [{ key: "q", value: "abc", description: "b".repeat(1001) }],
+    },
+  );
+  raw.description = "a".repeat(4001);
+  const bulk = {
+    meta: { version: "1.1.0" },
+    records: [
+      sample,
+      login,
+      folder,
+      info,
+      collection,
+      upload,
+      raw,
+      { ...info, deleted: true },
+    ],
+  };
+  const b = read(
+    [{ name: "example.json", content: JSON.stringify(bulk) }],
+    defaults,
+  );
+  const item = (id) => b.items.find((i) => i.id === "rq:" + id);
+  assert.equal(b.items.length, 6);
+  assert.equal(item("folder").kind, "folder");
+  assert.equal(item("login").parent, item("folder").id);
+  assert.equal(item("login").request.mode, "Form");
+  assert.equal(item("login").request.form[0].value, "client_credentials");
+  assert.equal(item("login").settings.auth.mode, "Basic");
+  assert.equal(item("login").settings.auth.value, "{{secret}}");
+  assert.equal(item("login").settings.scripts.post.enabled, false);
+  assert.match(item("login").settings.scripts.post.code, /tgam\.session\.set/);
+  assert.equal(item("info").request.mode, "None");
+  assert.equal(item("info").settings.auth.value, "{{token}}");
+  assert.equal(item("info").settings.book.examples[0].publication, "None");
+  assert.equal(
+    item("info").settings.book.examples[0].input.request.mode,
+    "JSON",
+  );
+  assert.equal(item("upload").request.payload.parts[0].kind, "File");
+  assert.equal(item("upload").settings.auth.mode, "API key");
+  assert.ok(!JSON.stringify(b).includes("/private/file"));
+  assert.equal(item("raw").request.mode, "XML");
+  assert.ok(item("raw").settings.book.docs.includes(raw.description));
+  assert.ok(item("raw").settings.book.docs.includes("b".repeat(1001)));
+  assert.ok(b.issues.some((i) => i.includes("without a name")));
+  assert.ok(plan(blank, b, {}, new Map()).rows.every((x) => !x.blocked));
+});
+
+test("Requestly 1.1 environments exclude secret and machine-local values", () => {
+  const env = {
+    meta: { version: "1.1.0" },
+    environments: [
+      {
+        name: "Testing",
+        id: "env",
+        variables: {
+          key: { type: "secret", syncValue: "sensitive" },
+          url: { isEnabled: false, syncValue: "shared", localValue: "private" },
+        },
+      },
+    ],
+  };
+  const parse = () =>
+    read([{ name: "env.json", content: JSON.stringify(env) }], defaults);
+  const b = parse();
+  assert.equal(b.items[0].kind, "environment");
+  assert.deepEqual(
+    b.items[0].settings.variables.map((v) => [v.value, v.enabled]),
+    [
+      ["", false],
+      ["shared", false],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(b), /sensitive|private/);
+  env.meta.version = "9.0.0";
+  assert.equal(parse().items.length, 0);
+});

@@ -41,7 +41,12 @@ export function notices({
   }
   const cargo = process.env.CARGO_HOME ?? homedir() + "/.cargo";
   const crates = new Map<string, string>();
-  for (const target of ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]) {
+  for (const target of [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+  ]) {
     const list = execFileSync(
       "cargo",
       [
@@ -127,6 +132,20 @@ export function notices({
     "rust/dlopen2-0.8.2",
     "Copyright (c) 2017 Szymon Wieloch\nCopyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>\nCopyright (C) 2022 OpenByte <development.openbyte@gmail.com>",
   );
+  // madsmtm/objc2 LICENSE.md is in the repository root, outside these crates.
+  // All four pinned upstream revisions include the same MIT licensing notice.
+  for (const id of [
+    "block2-0.6.2",
+    "objc2-0.6.5",
+    "objc2-encode-4.1.0",
+    "objc2-foundation-0.3.2",
+  ]) {
+    if (!crates.has(id)) throw Error("Review macOS licenses for " + id);
+    includeMIT(
+      "rust/" + id,
+      "Mads Marquart and the objc2 contributors\nhttps://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+    );
+  }
   // wravery/webview2-rs edc2caf886175ccaebe86078c9cfe1ae2a187328
   for (const name of ["webview2-com", "webview2-com-sys"])
     includeMIT("rust/" + name + "-0.39.1", "Copyright (c) 2021 Bill Avery");

@@ -35,6 +35,7 @@ function variables(v: unknown, b: Batch) {
                 (typeof entry === "object" ? "" : entry),
             ),
           ),
+          enabled: e.isEnabled !== false,
           valueType: str(e.type, "string"),
           description: text(e.description),
         };
@@ -359,6 +360,91 @@ function scripts(
     );
   }
 }
+export function requestly11(input: Obj) {
+  return (
+    input.schema_version === undefined &&
+    obj(input.meta).version === "1.1.0" &&
+    (Array.isArray(input.records) || Array.isArray(input.environments))
+  );
+}
+
+// Adapt typed HTTP bodies before the shared Requestly converter. File selections
+// are local to the exporting machine and must never become TGAM bindings.
+function requestlyHttp(input: unknown, u: Unit, b: Batch): Obj {
+  const r = { ...obj(input) },
+    body = obj(r.body);
+  if (Array.isArray(r.headers)) {
+    const headers = r.headers.map(obj).filter((h) => str(h.key).trim());
+    if (headers.length !== r.headers.length)
+      b.issues.push(u.name + " · omitted header rows without a name.");
+    r.headers = headers;
+  }
+  if (Array.isArray(r.queryParams)) {
+    r.queryParams = r.queryParams.map(obj).map((p) => {
+      const description = text(p.description);
+      if (description.length <= 1000) return p;
+      const book = (u.settings.book ??= {});
+      book.docs = [book.docs, str(p.key) + " — " + description]
+        .filter(Boolean)
+        .join("\n\n");
+      b.issues.push(
+        u.name +
+          " · long query parameter description moved to internal Markdown.",
+      );
+      return { ...p, description: "" };
+    });
+  }
+  switch (body.contentType ?? r.contentType) {
+    case "none":
+      return { ...r, contentType: "", body: null };
+    case "form":
+      return {
+        ...r,
+        contentType: "application/x-www-form-urlencoded",
+        body: body.formUrlEncoded ?? r.body,
+      };
+    case "raw":
+    case "json":
+      return {
+        ...r,
+        contentType:
+          str(body.rawContentType) ||
+          (body.contentType === "json" ? "application/json" : "text/plain"),
+        body: body.raw ?? r.body,
+      };
+    case "multipart/form-data":
+      if (Array.isArray(body.formData))
+        return {
+          ...r,
+          contentType: "multipart/form-data",
+          body: body.formData.map((entry: unknown) => {
+            const part = obj(entry);
+            if (part.type !== "file") return part;
+            return {
+              ...part,
+              value: null,
+              src: list(part.value).map(() => ""),
+            };
+          }),
+        };
+  }
+  return r;
+}
+
+function requestlyAuth(input: unknown) {
+  const a = obj(input);
+  switch (a.type) {
+    case "basic_auth":
+      return { type: "basic", basic: a };
+    case "bearer_token":
+      return { type: "bearer", bearer: a };
+    case "api_key":
+      return { type: "apikey", apikey: { ...a, in: a.placement } };
+    default:
+      return a;
+  }
+}
+
 export function collection(input: Obj, b: Batch, o: Options) {
   const info = obj(input.info);
   if (
@@ -380,7 +466,8 @@ export function collection(input: Obj, b: Batch, o: Options) {
     u.settings.variables = variables(input.values, b);
     return;
   }
-  if (input.schema_version === "1.0.0") {
+  const modern = requestly11(input);
+  if (input.schema_version === "1.0.0" || modern) {
     for (const env of list(input.environments).map(obj)) {
       const u = append(
         b,
@@ -393,9 +480,27 @@ export function collection(input: Obj, b: Batch, o: Options) {
       );
       u.settings.variables = variables(env.variables, b);
     }
-    for (const r of list(input.records).map(obj)) {
-      if (r.deleted) continue;
-      const parent = r.collectionId ? "rq:" + str(r.collectionId) : null;
+    const records = list(input.records)
+      .map(obj)
+      .filter((r) => !r.deleted);
+    if (modern)
+      records.sort((a, b) =>
+        str(a.rank) < str(b.rank) ? -1 : str(a.rank) > str(b.rank) ? 1 : 0,
+      );
+    const requests = new Map<string, Unit>();
+    for (const r of records) {
+      const data = obj(r.data);
+      if (modern && r.type === "example") continue;
+      if (
+        modern &&
+        r.type !== "collection" &&
+        (r.type !== "api" || data.type !== "http")
+      ) {
+        b.issues.push(str(r.name) + " · skipped unsupported Requestly record.");
+        continue;
+      }
+      const parentId = modern ? r.parentId : r.collectionId;
+      const parent = parentId ? "rq:" + str(parentId) : null;
       const u = unit(
         r.type === "collection"
           ? parent
@@ -406,16 +511,75 @@ export function collection(input: Obj, b: Batch, o: Options) {
         parent,
         "rq:" + str(r.id, uid()),
       );
-      const data = obj(r.data);
       u.description = text(r.description);
+      if (modern && u.description.length > 4000) {
+        (u.settings.book ??= {}).docs = u.description;
+        u.description = "";
+        b.issues.push(
+          u.name + " · long description retained in internal Markdown.",
+        );
+      }
       u.settings.variables = variables(data.variables, b);
       u.settings.headers = rows(data.headers);
-      if (u.kind === "request" && !request(u, data.request, true, o, b))
-        continue;
-      auth(u, data.auth, b, o);
+      if (u.kind === "request") {
+        if (
+          !request(
+            u,
+            modern ? requestlyHttp(data.request, u, b) : data.request,
+            true,
+            o,
+            b,
+          )
+        )
+          continue;
+        requests.set(u.id, u);
+      }
+      auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o);
       scripts(u.settings, data.scripts, true, b, o);
       append(b, u);
     }
+    // Examples may precede their owning request in a bulk export.
+    if (modern)
+      for (const r of records) {
+        if (r.type !== "example") continue;
+        const owner = requests.get("rq:" + str(r.parentId)),
+          data = obj(r.data);
+        const sample = unit("request", str(r.name), null);
+        if (!owner || !data.request || data.type !== "http") {
+          b.issues.push(
+            sample.name + " · skipped unlinked or unsupported example.",
+          );
+          continue;
+        }
+        if (
+          !request(
+            sample,
+            requestlyHttp(data.request, sample, b),
+            true,
+            { ...o, url: "Raw" },
+            b,
+          )
+        )
+          continue;
+        ((owner.settings.book ??= {}).examples ??= []).push({
+          id: str(r.id, uid()),
+          name: sample.name,
+          description: [text(r.description), sample.settings.book?.docs]
+            .filter(Boolean)
+            .join("\n\n"),
+          publication: "None",
+          input: { request: sample.request, headers: sample.settings.headers },
+        });
+        if (
+          data.scripts ||
+          data.response ||
+          (obj(data.auth).type && obj(data.auth).type !== "inherit")
+        )
+          b.issues.push(
+            sample.name +
+              " · example retains request input only. Scripts, authorization and response omitted.",
+          );
+      }
     return;
   }
   if (!Array.isArray(input.item) || !/\/v2\.[01]\.0\//.test(str(info.schema)))

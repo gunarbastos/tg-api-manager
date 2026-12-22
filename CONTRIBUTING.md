@@ -12,6 +12,8 @@ Use `task/<description>` for one approved unit. Squash approved changes into dev
 
 The release commands only write local files and run local builds and tests. The release host for the complete set is x86-64 Nobara 44 with Tauri prerequisites, Rust, Node 26, npm, Bash, GNU tar, gzip, curl, sha256sum, OpenSSL, binutils, Docker and Compose. Use the existing cargo-xwin 0.25.0 with the x86_64-pc-windows-msvc Rust target, LLVM tools and a licensed SDK cache in XWIN_CACHE_DIR. A separate Windows cross-toolchain can be selected with TGAM_WINDOWS_PATH, TGAM_WINDOWS_RUSTUP_HOME, TGAM_WINDOWS_RUSTUP_TOOLCHAIN and TGAM_WINDOWS_XWIN_CACHE_DIR. These apply only to Windows.
 
+For macOS, supply a local SDK in `SDKROOT`, both Rust targets (`aarch64-apple-darwin` and `x86_64-apple-darwin`), Clang, LLVM ar, lipo and objdump, ld64.lld, rcodesign and zip. Alternatively set `TGAM_MACOS_TOOLS` to a private directory with `MacOSX.sdk`, `rustup` (stable Linux toolchain plus both targets) and `tools/bin` with optional `tools/lib64`. The packaging script uses macOS 13 as its deployment target. It signs the universal companion before embedding its SHA-256 digest into each client slice, then signs the bundle ad hoc and checks that the companion is unchanged. No SDK files or Apple identities are packaged. Check the Mac archive on a real Mac when possible as described in [Desktop](docs/desktop.md).
+
 Use an isolated multi-user development stack with its matching desktop echo process. Set CHROMIUM and XVFB if the programs are outside PATH. Never run against a personal installation. Prepare a baseline and rehearse the next version from the repository root.
 
 ```bash
@@ -28,7 +30,7 @@ Initial assembly needs npm, Cargo, GitHub build inputs, Docker image downloads a
 
 ## Owner release checklist
 
-Inspect release/VERSION, including the three desktop archives, offline server archive, companion source tar for third-party components, SBOM, notices, release notes, build manifest, SHA256SUMS and verification report. Check the reports against the exact source and artifacts again immediately before release. An integrity checksum requires an independently trusted copy. A local report is editable and provides no signature or remote attestation.
+Inspect release/VERSION, including the four desktop archives, offline server archive, companion source tar for third-party components, SBOM, notices, release notes, build manifest, SHA256SUMS and verification report. Check the reports against the exact source and artifacts again immediately before release. An integrity checksum requires an independently trusted copy. A local report is editable and provides no signature or remote attestation.
 
 CI remains read-only validation on develop and main pushes and pull requests. It has no release job or tag trigger. The owner decides integration into main and creates and pushes tags separately. For manual publication require a clean tagged source, successful complete verification, owner QA, redistribution review and a checked asset inventory. Never distribute development builds. Missing, skipped, cancelled, failed, inconclusive or stale checks block release. With no tests prepare only a draft for owner review. An interrupted rehearsal requires rerunning verification. No result grants automatic publication.
 

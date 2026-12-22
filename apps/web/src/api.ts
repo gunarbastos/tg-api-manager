@@ -27,6 +27,7 @@ export async function load() {
     if (!profile) return { view: "servers" } as const;
     platform.server = profile.id;
     platform.name = profile.name;
+    platform.applePasswords = config.applePasswords;
     platform.warning = config.warning;
   }
   {
