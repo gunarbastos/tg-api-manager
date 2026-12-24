@@ -2,6 +2,10 @@
 
 Use the task's web URL in a browser and as the Tauri server profile. Sign in as Alice, open **Shared Workspace → Advanced Editing Lab**, and leave the environment unselected. The lab points at the local echo service. No external account, API call or real credential is needed. Use Bob in a private browser window for the conflict check.
 
+## App skins
+
+Open the palette beside your profile with a request draft open. Preview Nord, switch to the dark filter and try Dracula. Check the request tree, active environment, controls and editor. Escape, Cancel and outside clicks should each restore your saved skin without changing the draft. Apply a skin, reload and check it in the other client under the same account. Verify Bob's skin is unchanged. Set a high contrast editor theme, change the app skin again and confirm the editor keeps its own colors. Return the editor to **Follow app**.
+
 ## Documentation
 
 1. Open **Commented QUERY → Docs**. Start in Visual. Check headings, emphasis, nested lists, a task, a two-column table, Rust highlighting and a preserved custom element. A managed one-pixel GIF is intentionally tiny. The remote image should remain a placeholder. Leave it unloaded.

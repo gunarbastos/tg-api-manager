@@ -41,6 +41,7 @@ export function read(sources: Source[], options: Options) {
   }
   b.issues.push(...bad);
   const used = new Set<string>();
+  const external: Unit[] = [];
   // An approved remote resource supplies references only. It is never a second import root.
   for (const [name, x] of docs) {
     if (/^https?:\/\//i.test(name)) continue;
@@ -49,7 +50,10 @@ export function read(sources: Source[], options: Options) {
     try {
       if (d.format === "TGAM") {
         if (
-          (d.version !== "1.0" && d.version !== "1.1" && d.version !== "1.2") ||
+          (d.version !== "1.0" &&
+            d.version !== "1.1" &&
+            d.version !== "1.2" &&
+            d.version !== "1.3") ||
           !Array.isArray(d.items) ||
           !str(d.source)
         )
@@ -60,6 +64,7 @@ export function read(sources: Source[], options: Options) {
           const u = v as Unit;
           if (
             !definition(v) ||
+            (u.kind === "environment" && u.parent && d.version !== "1.3") ||
             typeof u.name !== "string" ||
             typeof u.id !== "string" ||
             ["constructor", "__proto__", "prototype"].includes(u.id)
@@ -73,6 +78,11 @@ export function read(sources: Source[], options: Options) {
       } else if (d.info || d.schema_version || d.values || requestly11(d))
         collection(d, b, options);
       else continue;
+      if (d.format !== "TGAM") {
+        const added = b.items.slice(start);
+        placeEnvironments(added, added);
+        external.push(...added);
+      }
       used.add(name);
     } catch (e) {
       b.items.length = start;
@@ -82,6 +92,18 @@ export function read(sources: Source[], options: Options) {
       b.complete = false;
     }
   }
+  // Separate environment files can accompany a single collection.
+  placeEnvironments(
+    external,
+    external.filter((i) => !i.parent),
+  );
+  if (
+    external.some((i) => i.kind === "environment" && !i.parent) &&
+    external.filter((i) => i.kind === "collection").length > 1
+  )
+    b.issues.push(
+      "Multiple collections. Choose the destination for each unassigned environment.",
+    );
   for (const file of docs.keys())
     if (!used.has(file))
       b.issues.push("Skipped unrecognized document: " + file);
@@ -105,6 +127,21 @@ export function read(sources: Source[], options: Options) {
       );
   }
   return b;
+}
+function placeEnvironments(items: Unit[], candidates: Unit[]) {
+  const collections = items.filter((i) => i.kind === "collection");
+  const root = collections[0];
+  if (!root || collections.length !== 1) return;
+  const children = items.filter(
+    (i) =>
+      i.parent === root.id && (i.kind === "folder" || i.kind === "request"),
+  );
+  const only = children[0];
+  const scope =
+    children.length === 1 && only?.kind === "folder" ? only.id : root.id;
+  for (const i of candidates)
+    if (i.kind === "environment" && (!i.parent || i.parent === root.id))
+      i.parent = scope;
 }
 function readYaml(s: string): unknown {
   const doc = parseDocument(s, {

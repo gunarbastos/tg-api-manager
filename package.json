@@ -64,6 +64,7 @@
     "@lezer/markdown": "1.8.3",
     "@tauri-apps/api": "2.13.0",
     "acorn": "8.19.0",
+    "daisyui": "5.7.15",
     "fastify": "5.12.8",
     "fflate": "0.8.3",
     "highlight.js": "11.12.0",

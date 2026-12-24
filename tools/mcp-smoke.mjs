@@ -312,7 +312,7 @@ try {
       assert.match(blocked.error, /Review images in the TGAM export dialog/);
     }
     const native = await call("export_definitions", { ids });
-    assert.equal(JSON.parse(native.content).version, "1.2");
+    assert.equal(JSON.parse(native.content).version, "1.3");
     assert.match(native.content, /neverResolve/);
     const exported = await call("export_definitions", { ids: [id, parent] });
     assert.match(exported.content, /QUERY/);

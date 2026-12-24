@@ -76,6 +76,7 @@ export interface Definition {
   payload?: import("./payload.js").Payload;
 }
 export interface Item {
+  personal?: true;
   id: string;
   parent: string | null;
   kind: Kind;
@@ -90,6 +91,8 @@ export type Entry = Omit<Item, "request"> & {
   exampleNames?: { id: string; name: string; status?: number }[];
 };
 export interface Library {
+  personalStamp?: string;
+  unassigned?: import("./environments.js").UnassignedEnvironment[];
   workspaceName?: string;
   oauth?: import("./oauth.js").OAuth[];
   entries: Entry[];
@@ -126,6 +129,7 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  personalRevision?: number;
   transfer?: {
     id: string;
     origin?: string;

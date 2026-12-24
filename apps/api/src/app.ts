@@ -1,6 +1,7 @@
 import { accountRoutes, active } from "./accounts.js";
 import { build } from "../../../common/api/version.js";
 import { desktopProtocol } from "../../../common/api/accounts.js";
+import { validSkin, type SkinSelection } from "../../../common/api/skins.js";
 import { restRoutes } from "./rest-routes.js";
 import { Problem } from "./library.js";
 import { timingSafeEqual } from "node:crypto";
@@ -227,13 +228,33 @@ export function buildApp(
     const user = await authenticated(request, reply);
     if (user)
       return (
-        await pool.query<{ verify: boolean; scriptTimeout: number }>(
-          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor FROM users WHERE id=$1',
+        await pool.query<
+          SkinSelection & {
+            verify: boolean;
+            scriptTimeout: number;
+            editor: unknown;
+          }
+        >(
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor, skin FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
     return undefined;
   });
+  app.post<{ Body: SkinSelection | null }>(
+    "/settings/skin",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      if (!validSkin(request.body?.skin))
+        throw new Problem("Unknown app skin.");
+      await pool.query("UPDATE users SET skin=$1 WHERE id=$2", [
+        request.body.skin,
+        user.id,
+      ]);
+      return reply.code(204).send();
+    },
+  );
   app.post<{
     Body: { verify: boolean; scriptTimeout?: number; editor?: unknown } | null;
   }>("/settings", async (request, reply) => {

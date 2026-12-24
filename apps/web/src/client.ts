@@ -1,4 +1,11 @@
 import {
+  environmentContext,
+  scopeOf,
+  type Choices,
+  type EnvironmentSelection,
+  type UnassignedEnvironment,
+} from "../../../common/api/environments";
+import {
   desktop,
   prefix,
   platform,
@@ -74,7 +81,10 @@ export interface Tab {
 type Prompt =
   | { type: "unsaved"; tabs: Tab[]; proceed: () => void }
   | { type: "delete"; item: Entry; version: number; children: Entry[] }
-  | { type: "move"; item: Entry; version: number }
+  | { type: "move"; item: Entry; version: number; duplicate?: boolean }
+  | { type: "environments"; item: Entry }
+  | { type: "publish"; item: Entry }
+  | { type: "delete-unassigned"; items: UnassignedEnvironment[] }
   | { type: "personal" };
 export function children(tree: Entry[], id: string): Entry[] {
   return tree
@@ -114,7 +124,6 @@ export function makeTab(item: Item, modified: boolean): Tab {
 // A browser tab owns its drafts and responses. Only saved records enter the library.
 export interface SavedContext {
   workspace: string;
-  environment: string | null;
   active: number;
   collection: string;
   closed: string[];
@@ -204,7 +213,6 @@ export class Client {
     );
     return {
       workspace: this.workspace,
-      environment: this.environment,
       active: this.active ? tabs.indexOf(this.active) : -1,
       collection: this.collection,
       closed: this.closed,
@@ -267,7 +275,23 @@ export class Client {
   prompt: Prompt | null = null;
   message = "";
   offline = false;
-  environment: string | null = null;
+  unassignedOpen = false;
+  unassignedTab = false;
+  closeUnassigned() {
+    this.unassignedTab = false;
+    if (this.unassignedOpen) this.focus(this.tabs.at(-1));
+    else this.notify();
+  }
+  openUnassigned() {
+    this.focus();
+    this.unassignedTab = true;
+    this.unassignedOpen = true;
+    this.notify();
+  }
+  choices: Choices = {};
+  automationEnvironment: string | null | undefined;
+  private selectionRevision = 0;
+  savingSelection = false;
   private serial = 0;
   private generation = 0;
   private pending = Promise.resolve();
@@ -279,9 +303,6 @@ export class Client {
     this.path = "/workspaces/" + workspace;
     this.base = prefix + "/api" + this.path + "/rest";
     this.user = user;
-    this.environment = desktop
-      ? null
-      : sessionStorage.getItem(this.base + user);
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -299,19 +320,59 @@ export class Client {
     t.oauth?.controller.abort();
     t.confirm?.finish(false);
   }
-  setEnvironment(id: string | null) {
-    for (const t of this.tabs) {
-      this.cancelAuthorization(t);
-      if (this.environment !== id) t.generation = (t.generation ?? 0) + 1;
-    }
-    this.environment = id;
-    if (desktop) {
-      this.notify();
-      return;
-    }
-    if (id) sessionStorage.setItem(this.base + this.user, id);
-    else sessionStorage.removeItem(this.base + this.user);
+  context(
+    item: Pick<Item, "id" | "kind" | "parent"> | undefined = this.active?.item,
+    direct = false,
+  ) {
+    const parent = scopeOf(item);
+    const entries = this.library.entries;
+    return environmentContext(
+      entries,
+      this.workspace,
+      this.choices,
+      entries.some((e) => e.id === parent) ? parent : null,
+      direct,
+    );
+  }
+  environmentFor(item: Item) {
+    return this.automationEnvironment === undefined
+      ? this.context(item).environment
+      : this.automationEnvironment;
+  }
+  get environment() {
+    return this.context().environment;
+  }
+  private updateContext(library: Library, choices: Choices) {
+    const before = this.tabs.map((t) => this.environmentFor(t.item));
+    this.library = library;
+    this.choices = choices;
+    this.tabs.forEach((t, i) => {
+      if (before[i] !== this.environmentFor(t.item)) {
+        this.cancelAuthorization(t);
+        t.generation = (t.generation ?? 0) + 1;
+      }
+    });
     this.notify();
+  }
+  async setEnvironment(input: EnvironmentSelection) {
+    if (this.savingSelection) return;
+    const prior = this.choices;
+    const next = { ...prior };
+    if (input.inherit) Reflect.deleteProperty(next, input.scope);
+    else next[input.scope] = input.environment;
+    this.savingSelection = true;
+    this.selectionRevision++;
+    this.updateContext(this.library, next);
+    try {
+      await this.call("/environment", input);
+    } catch (error) {
+      this.updateContext(this.library, prior);
+      throw error;
+    } finally {
+      this.savingSelection = false;
+      this.selectionRevision++;
+      this.notify();
+    }
   }
   show(prompt: Prompt | null) {
     this.prompt = prompt;
@@ -360,6 +421,8 @@ export class Client {
     }
     this.tabs = [];
     this.active = undefined;
+    this.choices = {};
+    this.unassignedOpen = this.unassignedTab = false;
     this.library = { version: -1, entries: [], personal: [] };
     this.prompt = null;
     this.notify();
@@ -373,12 +436,17 @@ export class Client {
   }
   private async syncLibrary(force: boolean, generation: number) {
     if (generation !== this.generation) return;
+    const selectionRevision = this.selectionRevision;
     const next = await this.call<
-      (Library | { version: number }) & { tls: TlsSettings }
+      (Library | { version: number }) & { tls: TlsSettings; choices?: Choices }
     >(
       force
         ? "?settings=1"
-        : "?settings=1&since=" + String(this.library.version),
+        : "?settings=1&since=" +
+            String(this.library.version) +
+            (this.library.personalStamp
+              ? "&personalStamp=" + this.library.personalStamp
+              : ""),
     );
     if (generation !== this.generation) return;
     if (JSON.stringify(this.tls) !== JSON.stringify(next.tls)) {
@@ -389,10 +457,13 @@ export class Client {
       this.offline = false;
       this.notify();
     }
-    if ("entries" in next) this.library = next;
+    const choices =
+      !this.savingSelection && selectionRevision === this.selectionRevision
+        ? (next.choices ?? {})
+        : this.choices;
+    if ("entries" in next || !equal(choices, this.choices))
+      this.updateContext("entries" in next ? next : this.library, choices);
     const entries = this.library.entries;
-    if (this.environment && !entries.some((e) => e.id === this.environment))
-      this.setEnvironment(null);
     for (const t of [...this.tabs]) {
       const id = t.item.id;
       if (!id || t.saving || t.historical) continue;
@@ -404,7 +475,11 @@ export class Client {
       }
       if (!fresh) {
         this.drop(t);
-        this.report("An open item was deleted.");
+        this.report(
+          "entries" in next && next.unassigned?.some((e) => e.id === id)
+            ? "Personal environment moved to Unassigned Environments."
+            : "An open item was deleted.",
+        );
         continue;
       }
       try {
@@ -569,6 +644,7 @@ export class Client {
     };
   }
   focus(t?: Tab) {
+    this.unassignedOpen = false;
     this.active = t;
     const id = t?.item.kind === "request" ? t.item.id : "";
     if (!desktop)
@@ -580,6 +656,12 @@ export class Client {
     this.report("");
   }
   patch(t: Tab, changes: Partial<Tab>) {
+    if (
+      changes.item &&
+      scopeOf(t.item) !== scopeOf(changes.item) &&
+      this.environmentFor(t.item) !== this.environmentFor(changes.item)
+    )
+      this.cancelAuthorization(t);
     if (
       ["item", "alternative", "authChoice", "timeout", "verify"].some((key) =>
         Object.hasOwn(changes, key),
@@ -675,7 +757,10 @@ export class Client {
     if (!t.modified) return true;
     this.patch(t, { saving: true });
     try {
-      const saved = await this.call<Item>("/items", t.item);
+      const saved = await this.call<Item>(
+        t.item.personal ? "/personal-environments" : "/items",
+        t.item,
+      );
       this.replace(t, saved);
       for (const [slot, b] of t.files) await remember(this, t, slot, b);
       if (this.active === t) this.focus(t);
@@ -733,14 +818,25 @@ export class Client {
     });
     this.focus(t);
   }
-  duplicate(e: Entry) {
+  duplicate(e: Entry, parent = e.parent, asPersonal = false) {
+    this.show(null);
     this.guard(
       this.tabs.filter((t) => t.item.id === e.id),
       () => {
         this.run(async () => {
           const item = await this.call<Item>("/items/" + e.id);
           const copy = makeTab(
-            { ...item, id: "", revision: 0, name: item.name + " (copy)" },
+            {
+              ...item,
+              ...(asPersonal ? { personal: true as const } : {}),
+              parent,
+              id: "",
+              revision: 0,
+              name:
+                !asPersonal && parent === item.parent
+                  ? item.name + " (copy)"
+                  : item.name,
+            },
             true,
           );
           this.tabs.push(copy);
@@ -766,7 +862,9 @@ export class Client {
         this.show({
           type: "delete",
           item: current,
-          children: children(this.library.entries, item.id),
+          children: children(this.library.entries, item.id).filter(
+            (e) => !e.personal,
+          ),
           version: this.library.version,
         });
       },
@@ -775,7 +873,14 @@ export class Client {
   async remove() {
     const p = this.prompt;
     if (p?.type !== "delete") return;
-    await this.call("/items/" + p.item.id, { version: p.version }, "DELETE");
+    if (p.item.personal)
+      await this.call(
+        "/personal-environments/" + p.item.id,
+        { revision: p.item.revision },
+        "DELETE",
+      );
+    else
+      await this.call("/items/" + p.item.id, { version: p.version }, "DELETE");
     const ids = [p.item, ...p.children].map((e) => e.id);
     for (const t of [...this.tabs]) if (ids.includes(t.item.id)) this.drop(t);
     this.show(null);
@@ -792,10 +897,19 @@ export class Client {
           tab?.item.id === item.id &&
           revision !== undefined &&
           tab.item.revision === revision + 1;
-        await this.call("/items/" + item.id + "/move", {
-          ...m,
-          version: m.version + (saved ? 1 : 0),
-        });
+        if (item.personal) {
+          const source = await this.call<Item>("/items/" + item.id);
+          if (source.revision !== item.revision + (saved ? 1 : 0))
+            throw new Error("Environment changed. Try the move again.");
+          await this.call("/personal-environments", {
+            ...source,
+            parent: m.parent,
+          });
+        } else
+          await this.call("/items/" + item.id + "/move", {
+            ...m,
+            version: m.version + (saved ? 1 : 0),
+          });
         await this.refresh();
       });
     });
@@ -806,8 +920,14 @@ export class Client {
   async send(t: Tab, skip = false) {
     if (t.running) return;
     if (this.locked() || t.historical || t.example) return;
+    if (this.savingSelection) {
+      this.report(
+        "Wait for the environment selection to finish saving, then send again.",
+      );
+      return;
+    }
     const item = t.item,
-      environment = this.environment,
+      environment = this.environmentFor(item),
       time = Date.now();
     release(this, t.result?.download);
     const running = new AbortController();

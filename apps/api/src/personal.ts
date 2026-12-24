@@ -42,7 +42,7 @@ async function loadKey(directory: string, db: PoolClient) {
     if (
       (
         await db.query(
-          "SELECT 1 FROM tgam_metadata WHERE key='master_digest' UNION ALL SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM oauth_private UNION ALL SELECT 1 FROM users WHERE factor IS NOT NULL UNION ALL SELECT 1 FROM providers LIMIT 1",
+          "SELECT 1 FROM tgam_metadata WHERE key='master_digest' UNION ALL SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM personal_environments UNION ALL SELECT 1 FROM oauth_private UNION ALL SELECT 1 FROM users WHERE factor IS NOT NULL UNION ALL SELECT 1 FROM providers LIMIT 1",
         )
       ).rowCount
     )
@@ -88,21 +88,13 @@ export async function storeValue(
       !uuid.test(env) ||
       !(
         await db.query(
-          "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind='environment'",
-          [w, env],
+          "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind='environment' UNION ALL SELECT 1 FROM personal_environments WHERE workspace_id=$1 AND id=$2 AND user_id=$3 AND scope IS NOT NULL",
+          [w, env, user],
         )
       ).rowCount)
   )
     unavailable();
-  const nonce = randomBytes(12),
-    cipher = createCipheriv("aes-256-gcm", master, nonce);
-  cipher.setAAD(associated(w, user, env, key));
-  const sealed = Buffer.concat([
-    nonce,
-    cipher.update(value, "utf8"),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]);
+  const sealed = sealPersonal(master, associated(w, user, env, key), value);
   const params = [w, user, env, key, sealed];
   const result =
     revision === 0
@@ -132,19 +124,34 @@ export async function readValues(
     [w, user, environment],
   );
   return rows.map(({ sealed, environment: env, key }) => {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      master,
-      sealed.subarray(0, 12),
-    );
-    decipher.setAAD(associated(w, user, env, key));
-    decipher.setAuthTag(sealed.subarray(-16));
     return field(
       key,
-      Buffer.concat([
-        decipher.update(sealed.subarray(12, -16)),
-        decipher.final(),
-      ]).toString("utf8"),
+      openPersonal(master, associated(w, user, env, key), sealed),
     );
   });
+}
+
+export function sealPersonal(master: Buffer, aad: Buffer, value: string) {
+  const nonce = randomBytes(12),
+    cipher = createCipheriv("aes-256-gcm", master, nonce);
+  cipher.setAAD(aad);
+  return Buffer.concat([
+    nonce,
+    cipher.update(value, "utf8"),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+}
+export function openPersonal(master: Buffer, aad: Buffer, sealed: Buffer) {
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    master,
+    sealed.subarray(0, 12),
+  );
+  decipher.setAAD(aad);
+  decipher.setAuthTag(sealed.subarray(-16));
+  return Buffer.concat([
+    decipher.update(sealed.subarray(12, -16)),
+    decipher.final(),
+  ]).toString("utf8");
 }

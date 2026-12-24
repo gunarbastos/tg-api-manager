@@ -9,15 +9,15 @@ versions. Save the editor explicitly to include a draft.
 
 ## Format choices
 
-| Files                   | Read                  | Write                               | What to expect                                                                                                                                                                       |
-| ----------------------- | --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0, 1.1, 1.2         | 1.2 default, compatible 1.0 and 1.1 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
-| Postman Collection JSON | 2.0, 2.1              | 2.1                                 | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                               | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
-| Environment JSON        | Postman and Requestly | Postman and Requestly               | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
-| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default         | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
-| Swagger JSON or YAML    | 2.0                   | —                                   | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
-| Swagger UI              | —                     | Static ZIP                          | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
+| Files                   | Read                  | Write                                   | What to expect                                                                                                                                                                       |
+| ----------------------- | --------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TGAM Native JSON        | 1.0 through 1.3       | 1.3 default, compatible 1.0 through 1.2 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| Postman Collection JSON | 2.0, 2.1              | 2.1                                     | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                                   | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Environment JSON        | Postman and Requestly | Postman and Requestly                   | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default             | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
+| Swagger JSON or YAML    | 2.0                   | —                                       | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
+| Swagger UI              | —                     | Static ZIP                              | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
 
 The [OpenAPI specification](https://spec.openapis.org/oas/v3.2.0.html)
 defines an API description, including the query operation. A collection can
@@ -38,6 +38,14 @@ Requestly export continues to use the 1.0.0 records shape.
 Use Native to resume work in TGAM. IDs, revisions, generated defaults and
 formatting can differ after import.
 
+## Environment ownership
+
+Native 1.3 preserves collection and folder environments, including nested environments in a branch export. Repeat imports merge changes to the parent separately from variable edits. Review conflicting moves under **parent**. Personal selections and credentials stay private. Earlier Native versions support workspace environments only. Use 1.3 to export scoped environments.
+
+Requestly and Postman environments default to the imported collection. If all requests are under one top-level folder, that folder owns the environments. For separate environment files, select a destination. When several collections are possible, review the parent on each environment before applying. External exports warn when scope is lost.
+
+To create a `baseUrl` environment per top-level OpenAPI server, enable **Create environments from OpenAPI servers** before analyzing. Review URL templates and select an environment before sending. With this option off, the first server remains a collection variable.
+
 ## Before applying an import
 
 - Select only files you trust as input. Analysis runs in a disposable local
@@ -52,7 +60,7 @@ formatting can differ after import.
   desktop machine as indicated, without installation credentials or redirects.
   An approved URL can disclose its query string to the target. No automatic
   loading of files, remote examples or scripts takes place.
-- OpenAPI uses the first server for the collection variable and the first
+- By default OpenAPI uses the first server for the collection variable and the first
   request media type for execution. Check server variables, absent or relative
   URLs, alternative security requirements, media, parameter serialization and
   inherited settings. The adapter handles common REST shapes. It is not a

@@ -66,7 +66,7 @@ by both workspace and owner IDs in SQL. Members see edits on their next load.
 
 Migration 004 creates a workspace variables record for each existing workspace.
 New workspaces receive one in their creation transaction. Collections, folders,
-requests and environments share an identity and revision model in `rest_items`.
+requests and shared environments share an identity and revision model in `rest_items`.
 The parent foreign key includes the workspace ID. The API checks parent kind,
 cycles and subtree depth. Positions order siblings, including mixed folders
 and requests. SQL stores request text directly and keeps ordered rows in JSONB
@@ -78,11 +78,14 @@ the workspace version on success. Polls use the same access checks. Tree
 changes refresh clean editors. A modified editor retains its draft and exposes
 reload or a separate copy on conflict. Responses and drafts stay in browser
 memory. A saved request has a stable `/workspaces/:workspace/requests/:id`
-link. Session storage retains the selected environment per user and workspace
-in each browser tab. Local storage keeps each user's orientation, two pane
+link. Migration 013 allows environments to reference a collection or folder as their parent. The `environment_choices` table stores private selections per member and scope. A settings poll includes them even when the shared version is unchanged. Local storage keeps each user's orientation, two pane
 ratios, sidebar width and footer height across workspaces on that browser.
 A constrained window temporarily limits the rendered sizes. Only explicit
 changes update the stored preferences.
+
+Migration 014 keeps personal definitions in `personal_environments` keyed by owner and workspace with a stable scope ID. The account key infrastructure encrypts descriptions and variables with the workspace, owner and environment ID as associated data. Membership is checked on access. Removing membership retains definitions while ending membership-specific grants, overrides and selections. A separate polling stamp tracks the owner’s revisions. The `environment_targets` table gives both kinds of environment a common foreign key for selections, overrides and grants.
+
+Before deleting folders, including through import and undo, the transaction records their original paths and clears the affected personal scopes. An unassigned scope is null in storage. The workspace itself uses its UUID. Personal definitions stay out of shared snapshots, merge histories and MCP item lists.
 
 ## Preparing and executing requests
 

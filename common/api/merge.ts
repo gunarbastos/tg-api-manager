@@ -31,7 +31,7 @@ export function pack(s: Snapshot, selection: Set<string>): Packet {
   if (!workspace) throw Error("Workspace missing.");
   return {
     format: "TGAM",
-    version: "1.2",
+    version: "1.3",
     source: workspace.id,
     complete: s.items.every((i) => selection.has(i.id)),
     items: s.items.filter((i) => selection.has(i.id)).map((i) => remap(i, ids)),
@@ -50,6 +50,7 @@ export type Choice = {
   mode?: "skip" | "keep" | "replace" | "copy" | "delete" | "merge";
   target?: string;
   name?: string;
+  environmentParent?: string | null;
   fields?: Record<string, "local" | "incoming" | { value: unknown }>;
 };
 export type Decisions = Record<string, Choice>;
@@ -182,6 +183,15 @@ export function plan(
       (raw.kind === "request" || raw.kind === "folder")
     )
       raw.parent = destination;
+    if (raw.kind === "environment") {
+      if (opt.environmentParent !== undefined)
+        raw.parent =
+          opt.environmentParent === null
+            ? null
+            : (ids.get(opt.environmentParent) ?? opt.environmentParent);
+      else if (!raw.parent && destination && p.source === "external")
+        raw.parent = destination;
+    }
     if (destination && raw.kind === "collection") {
       raw.parent = destination;
       raw.kind = "folder";
@@ -333,7 +343,10 @@ export function plan(
       row.blocked = "Name conflict. Rename or associate with an existing item.";
     else if ((u.kind === "request" || u.kind === "folder") && !u.parent)
       row.blocked = "Choose a destination for this item.";
-    else if (u.parent && !targets.has(u.parent))
+    else if (
+      u.parent &&
+      !["collection", "folder"].includes(targets.get(u.parent)?.kind ?? "")
+    )
       row.blocked = "Select the parent or choose a destination.";
     else if (
       u.settings.auth.mode === "OAuth 2.0" &&

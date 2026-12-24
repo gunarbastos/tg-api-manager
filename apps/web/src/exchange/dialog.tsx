@@ -363,7 +363,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     snapshot && batch
       ? plan(
           snapshot,
-          { ...batch, version: "1.0", format: "TGAM" },
+          { ...batch, version: "1.3", format: "TGAM" },
           choices,
           assigned,
           activate,
@@ -373,6 +373,19 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   );
   const rows = planned.result?.rows ?? [],
     out = planned.result?.output;
+  const proposed = new Map(
+    [...items, ...(out?.changes ?? [])].map((i) => [i.id, i]),
+  );
+  function path(id: string | null) {
+    const parts: string[] = [];
+    while (id && parts.length < 34) {
+      const item = proposed.get(id);
+      if (!item) return "Unresolved";
+      parts.unshift(item.name);
+      id = item.parent;
+    }
+    return parts.join(" / ") || "Workspace";
+  }
   const row = rows.find((r) => r.uid === focus);
   const affected = new Set([
     ...(out?.changes.map((i) => i.id) ?? []),
@@ -425,7 +438,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             batch &&
             plan(
               fresh,
-              { ...batch, format: "TGAM", version: "1.0" },
+              { ...batch, format: "TGAM", version: "1.3" },
               choices,
               assigned,
               activate,
@@ -573,6 +586,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     configure({ implicit });
                   },
                 )}
+                {check(
+                  "Create environments from OpenAPI servers",
+                  options.serverEnvironments,
+                  (serverEnvironments) => {
+                    configure({ serverEnvironments });
+                  },
+                )}
                 {check("Set OpenAPI Content-Type", options.media, (media) => {
                   configure({ media });
                 })}
@@ -663,6 +683,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       show(r.uid);
                     }}
                   >
+                    {r.item.kind === "environment" &&
+                      path((r.result ?? r.local ?? r.item).parent) + " / "}
                     {r.item.name}{" "}
                     <span className={r.blocked ? "blocked" : "tag"}>
                       {r.blocked ? "Needs review" : r.status}
@@ -784,14 +806,21 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               </button>
               {items.map((i) => (
                 <div key={i.id}>
-                  {check(i.kind + " · " + i.name, selected.has(i.id), (on) => {
-                    reset();
-                    const ids = new Set(selected);
-                    for (const id of branch(items, i.id))
-                      if (on) ids.add(id);
-                      else ids.delete(id);
-                    mark(ids);
-                  })}
+                  {check(
+                    i.kind +
+                      " · " +
+                      (i.kind === "environment" ? path(i.parent) + " / " : "") +
+                      i.name,
+                    selected.has(i.id),
+                    (on) => {
+                      reset();
+                      const ids = new Set(selected);
+                      for (const id of branch(items, i.id))
+                        if (on) ids.add(id);
+                        else ids.delete(id);
+                      mark(ids);
+                    },
+                  )}
                 </div>
               ))}
             </>
@@ -999,17 +1028,44 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     <Templates unit={u} items={batch.items} change={update} />
                   )}
                   {u &&
-                    (u.kind === "folder" || u.kind === "request") &&
+                    (u.kind === "folder" ||
+                      u.kind === "request" ||
+                      u.kind === "environment") &&
                     batch && (
                       <label>
                         Parent
                         <select
-                          value={u.parent ?? ""}
+                          value={
+                            u.kind === "environment" &&
+                            choices[focus]?.environmentParent !== undefined
+                              ? (choices[focus].environmentParent ??
+                                "workspace")
+                              : (u.parent ?? "")
+                          }
                           onChange={(e) => {
-                            update({ ...u, parent: e.target.value || null });
+                            if (u.kind === "environment")
+                              change(focus, {
+                                environmentParent:
+                                  e.target.value === "workspace"
+                                    ? null
+                                    : e.target.value || null,
+                              });
+                            else
+                              update({ ...u, parent: e.target.value || null });
                           }}
                         >
-                          <option value="">Use destination</option>
+                          {u.kind === "environment" ? (
+                            <>
+                              {!u.parent && (
+                                <option value="" disabled>
+                                  Default · {path(row.item.parent)}
+                                </option>
+                              )}
+                              <option value="workspace">Workspace</option>
+                            </>
+                          ) : (
+                            <option value="">Use destination</option>
+                          )}
                           {[
                             ...batch.items,
                             ...items.filter(

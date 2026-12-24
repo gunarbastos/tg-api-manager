@@ -1,15 +1,16 @@
-@surface: #1b1d21;
-@line: #34373e;
-@muted: #a2a7b2;
-@accent: #497df9;
+@surface: var(--ui-panel);
+@line: var(--ui-line);
+@muted: var(--ui-muted);
+@accent: var(--ui-accent);
 
 * {
   box-sizing: border-box;
 }
 body {
   margin: 0;
-  background: #131518;
-  color: #f1f3f7;
+  accent-color: var(--ui-accent);
+  background: var(--ui-bg);
+  color: var(--ui-text);
   font:
     14px/1.45 Inter,
     system-ui,
@@ -61,7 +62,7 @@ button {
   cursor: pointer;
   justify-content: center;
   border: 1px solid @line;
-  background: #272a30;
+  background: var(--ui-button);
   min-height: 35px;
   padding: 0 13px;
   border-radius: 6px;
@@ -71,22 +72,22 @@ button {
 button:hover,
 .menu a:hover,
 .row:hover {
-  background: #282c34;
+  background: var(--ui-hover);
 }
 button:disabled {
   opacity: 0.65;
   cursor: wait;
 }
 .primary {
-  background: #3469e6;
-  border-color: #4878ed;
-  color: white;
+  background: var(--ui-primary);
+  border-color: var(--ui-accent);
+  color: var(--ui-on-primary);
 }
 .primary:hover {
-  background: #447afa;
+  background: var(--ui-primary-hover);
 }
 :focus-visible {
-  outline: 2px solid #87b1ff;
+  outline: 2px solid var(--ui-link);
   outline-offset: 2px;
 }
 .brand {
@@ -150,8 +151,8 @@ label small {
 input,
 textarea {
   display: block;
-  background: #121417;
-  border: 1px solid #424650;
+  background: var(--ui-inset);
+  border: 1px solid var(--ui-border);
   border-radius: 6px;
   margin-top: 6px;
   width: 100%;
@@ -163,10 +164,10 @@ textarea {
 input:focus,
 textarea:focus {
   border-color: @accent;
-  outline: 2px solid fade(@accent, 22%);
+  outline: 2px solid color-mix(in srgb, @accent 22%, transparent);
 }
 [role="alert"] {
-  color: #ff9399;
+  color: var(--ui-error);
   font-size: 13px;
 }
 .form-error {
@@ -225,7 +226,6 @@ header {
   width: 16px;
 }
 .account {
-  margin-left: auto;
   padding: 3px 5px;
   gap: 5px;
 }
@@ -237,9 +237,9 @@ header {
   flex: none;
 }
 .avatar {
-  background: #294061;
-  border: 1px solid #40567a;
-  color: #bcd7ff;
+  background: var(--ui-selected);
+  border: 1px solid var(--ui-accent);
+  color: var(--ui-link);
   border-radius: 50%;
   width: 29px;
   height: 29px;
@@ -273,10 +273,10 @@ header {
 }
 .choices a > svg:last-child {
   margin-left: auto;
-  color: #82aaff;
+  color: var(--ui-link);
 }
 .menu button {
-  color: #9bbaff;
+  color: var(--ui-link);
 }
 #account {
   left: auto;
@@ -324,7 +324,7 @@ header {
   gap: 14px;
 }
 .labels {
-  background: #202328;
+  background: var(--ui-raised);
   font-size: 12px;
   color: @muted;
   font-weight: 500;
@@ -335,7 +335,7 @@ header {
   min-height: 67px;
 }
 .row > svg {
-  color: #898f9d;
+  color: var(--ui-muted);
 }
 .title {
   gap: 12px;
@@ -360,9 +360,9 @@ dt,
   justify-self: start;
   text-transform: capitalize;
   font-size: 12px;
-  border: 1px solid #41454e;
-  color: #d4d7df;
-  background: #25282e;
+  border: 1px solid var(--ui-border);
+  color: var(--ui-detail);
+  background: var(--ui-button);
   padding: 2px 9px;
   border-radius: 20px;
 }
@@ -376,21 +376,21 @@ dt,
 .empty > svg {
   width: 40px;
   height: 40px;
-  color: #8aabff;
+  color: var(--ui-link);
 }
 .back {
   width: fit-content;
   margin-bottom: 20px;
 }
 .back:hover {
-  color: white;
+  color: var(--ui-text);
 }
 .detail {
   padding: 26px;
 }
 .detail p {
   white-space: pre-wrap;
-  color: #c2c6d0;
+  color: var(--ui-detail);
   margin: 18px 0 0;
 }
 dl {
@@ -496,7 +496,7 @@ dl {
 }
 #picker {
   margin-top: 12px;
-  background: #15171a;
+  background: var(--ui-inset);
   padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid @line;
@@ -518,16 +518,16 @@ dl {
 .symbols button {
   min-height: 32px;
   padding: 0;
-  color: #c2c9d6;
+  color: var(--ui-detail);
   background: transparent;
 }
 .symbols button:hover {
-  background: #282c34;
+  background: var(--ui-hover);
 }
 .symbols [aria-pressed="true"] {
-  border-color: #729bff;
-  color: #a8c4ff;
-  background: #253451;
+  border-color: var(--ui-accent);
+  color: var(--ui-link);
+  background: var(--ui-selected);
 }
 .swatches {
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -544,7 +544,7 @@ dl {
 }
 .swatches button:hover,
 .swatches [aria-pressed="true"] {
-  outline: 1px solid #fff;
+  outline: 1px solid var(--ui-text);
   outline-offset: 2px;
 }
 .custom {
@@ -571,7 +571,7 @@ dl {
   cursor: pointer;
 }
 .custom [aria-invalid="true"] {
-  border-color: #ff9399;
+  border-color: var(--ui-error);
 }
 @media (max-width: 420px) {
   #picker {
@@ -640,7 +640,7 @@ dl {
     border-right: 1px solid @line;
   }
   div.active {
-    background: #282d39;
+    background: var(--ui-selected);
     box-shadow: inset 0 -2px @accent;
   }
   span {
@@ -666,7 +666,7 @@ dialog .line input {
 }
 dialog select,
 .card select {
-  background: #121417;
+  background: var(--ui-inset);
   color: inherit;
   padding: 6px;
 }
@@ -686,7 +686,7 @@ dialog select,
 }
 .studio .execution .tls-off,
 .tls-off {
-  color: #efbb66;
+  color: var(--ui-warning);
 }
 .studio .execution {
   flex-wrap: wrap;
@@ -696,7 +696,7 @@ dialog select,
   min-width: 170px;
 }
 .warning {
-  color: #efbb66;
+  color: var(--ui-warning);
   max-width: 350px;
   overflow: auto;
   max-height: 48px;
@@ -705,7 +705,7 @@ dialog select,
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: #131518;
+  background: var(--ui-bg);
   overflow: auto;
 }
 .switch-server {
@@ -764,12 +764,12 @@ dialog:has(.reference) {
     margin-top: 0;
   }
   button[aria-pressed="true"] {
-    background: #264889;
+    background: var(--ui-selected);
   }
   code,
   pre {
     display: block;
-    background: #101216;
+    background: var(--ui-inset);
     padding: 12px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -779,7 +779,7 @@ dialog:has(.reference) {
   [role="alert"] {
     position: sticky;
     top: 0;
-    background: #232a38;
+    background: var(--ui-raised);
     padding: 12px;
     z-index: 1;
   }

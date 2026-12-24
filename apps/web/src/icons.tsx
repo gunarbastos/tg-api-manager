@@ -1,4 +1,10 @@
+import { prefix } from "./platform";
 const paths = {
+  palette:
+    "M12 2a10 10 0 1 0 0 20c2 0 2.8-1.8 1.8-3.4-1.4-2.2-.2-4.1 2.1-4.1H18c2.6 0 4-1.8 4-4C22 5.8 17.7 2 12 2ZM7 10h.5M11 6.8h.5M16 8h.5M6.7 15h.5",
+  key: "M14 3a6 6 0 1 1-2.2 11.6L9 17H6v3H2v-4l6.3-6.3A6 6 0 0 1 14 3Z M16.8 7.5a1 1 0 1 1-2 0a1 1 0 0 1 2 0",
+  users:
+    "M9 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8M2 20v-2c0-5 14-5 14 0v2 M16 4a4 4 0 0 1 0 8 M18 14q4 1 4 4v2",
   side: "M3 4h18v16H3z M12 4v16",
   stack: "M3 4h18v16H3z M3 12h18",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -47,11 +53,7 @@ export function Icon({ name }: { name: keyof typeof paths }) {
 export function Brand() {
   return (
     <span className="brand">
-      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="#396eed" />
-        <path d="M6 8h20l-3 5h-5v11l-5 3V13H6z" fill="white" />
-        <path d="M21 16h5v5l-5 3z" fill="#b6d7ff" />
-      </svg>
+      <img src={prefix + "/icon.svg"} width="28" height="28" alt="" />
       TG API Manager
     </span>
   );

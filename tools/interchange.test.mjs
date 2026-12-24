@@ -269,7 +269,7 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
   ]) {
     const result = write(format);
     assert.doesNotMatch(result.source, /local\.pdf|private/);
-    if (format === "TGAM Native JSON") assert.equal(result.data.version, "1.2");
+    if (format === "TGAM Native JSON") assert.equal(result.data.version, "1.3");
     const imported = read(
       [{ name: "test.json", content: result.source }],
       defaults,
@@ -497,4 +497,149 @@ test("Requestly 1.1 environments exclude secret and machine-local values", () =>
   assert.doesNotMatch(JSON.stringify(b), /sensitive|private/);
   env.meta.version = "9.0.0";
   assert.equal(parse().items.length, 0);
+});
+
+test("scoped environments retain identity and merge moves independently of edits", () => {
+  const unit = (kind, id, parent = null) => ({
+    ...newItem(kind, parent, id),
+    id,
+    position: 0,
+  });
+  const a = unit("folder", "a", "root"),
+    b = unit("folder", "b", "root");
+  const env = unit("environment", "env", a.id);
+  const items = [...blank.items, unit("collection", "root"), a, b, env];
+  const s = { ...blank, items };
+  const selection = new Set([env.id]);
+  const exported = generate(s, selection, initial);
+  assert.equal(exported.data.version, "1.3");
+  assert.deepEqual(
+    exported.data.items.map((i) => i.id),
+    ["ws", "root", "a", "env"],
+  );
+  assert.throws(
+    () =>
+      generate(s, selection, { ...initial, format: "TGAM Native JSON 1.2" }),
+    /1.3/,
+  );
+  const foreign = generate(s, selection, {
+    ...initial,
+    format: "Postman Collection 2.1",
+  });
+  assert.match(foreign.issues.join(" "), /scoped environment/);
+  assert.deepEqual(foreign.data.item[0].item, []);
+  const packet = pack(s, new Set(items.map((i) => i.id)));
+  const parsed = read(
+    [{ name: "in.json", content: JSON.stringify(packet) }],
+    defaults,
+  );
+  const result = plan(blank, parsed, {}, new Map());
+  assert.ok(result.rows.every((r) => !r.blocked));
+  const local = {
+    items: [...blank.items, ...result.output.changes],
+    links: result.output.links,
+    version: 1,
+  };
+  const byId = (uid) =>
+    local.items.find((i) => i.id === local.links.find((l) => l.uid === uid).id);
+  const saved = byId(env.id);
+  assert.equal(saved.parent, byId(a.id).id);
+  assert.equal(plan(local, parsed, {}, new Map()).output.changes.length, 0);
+  saved.description = "local edit";
+  const incoming = parsed.items.find((i) => i.id === env.id);
+  incoming.parent = b.id;
+  const merged = plan(local, parsed, {}, new Map());
+  const moved = merged.output.changes.find((i) => i.id === saved.id);
+  assert.equal(moved.parent, byId(b.id).id);
+  assert.equal(moved.description, "local edit");
+  saved.parent = null;
+  const conflict = plan(local, parsed, {}, new Map()).rows.find(
+    (r) => r.uid === env.id,
+  );
+  assert.ok(conflict.blocked);
+  assert.equal(conflict.diff[0].path, "parent");
+  const resolved = plan(
+    local,
+    parsed,
+    { env: { fields: { parent: "incoming" } } },
+    new Map(),
+  );
+  assert.equal(
+    resolved.output.changes.find((i) => i.id === saved.id).parent,
+    byId(b.id).id,
+  );
+});
+
+test("external imports use the single folder, collection or reviewed destination", () => {
+  const parse = (data, options = defaults) =>
+    read([{ name: "import.json", content: JSON.stringify(data) }], options);
+  const data = {
+    schema_version: "1.0.0",
+    records: [
+      { id: "api", type: "collection", name: "API" },
+      {
+        id: "child",
+        collectionId: "api",
+        type: "collection",
+        name: "Only folder",
+      },
+    ],
+    environments: [{ id: "e", name: "Test", variables: {} }],
+  };
+  const environment = (p) => p.items.find((i) => i.kind === "environment");
+  assert.equal(environment(parse(data)).parent, "rq:child");
+  data.records.push({
+    id: "two",
+    collectionId: "api",
+    type: "collection",
+    name: "Other",
+  });
+  assert.equal(environment(parse(data)).parent, "rq:api");
+  data.records = [];
+  const existing = {
+    ...blank,
+    items: [
+      ...blank.items,
+      { ...newItem("collection", null, "A"), id: "existing", position: 0 },
+    ],
+  };
+  const imported = parse(data);
+  assert.equal(
+    plan(existing, imported, {}, new Map(), false, "existing").output.changes[0]
+      .parent,
+    "existing",
+  );
+  assert.equal(
+    plan(
+      existing,
+      imported,
+      { "rq:e": { environmentParent: null } },
+      new Map(),
+      false,
+      "existing",
+    ).output.changes[0].parent,
+    null,
+  );
+  const api = {
+    openapi: "3.1.0",
+    info: { title: "API" },
+    servers: [
+      { url: "https://test.invalid/", description: "Test" },
+      { url: "https://prod.invalid", description: "Production" },
+    ],
+    paths: { "/hello": { get: { tags: ["Greetings"], responses: {} } } },
+  };
+  assert.equal(environment(parse(api)), undefined);
+  const spec = parse(api, { ...defaults, serverEnvironments: true });
+  const envs = spec.items.filter((i) => i.kind === "environment");
+  assert.deepEqual(
+    envs.map((i) => i.settings.variables[0].value),
+    ["https://test.invalid", "https://prod.invalid"],
+  );
+  assert.ok(
+    envs.every(
+      (e) => e.parent === spec.items.find((i) => i.kind === "folder").id,
+    ),
+  );
+  assert.deepEqual(spec.items[0].settings.variables, []);
 });

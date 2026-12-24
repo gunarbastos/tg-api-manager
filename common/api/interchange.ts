@@ -71,7 +71,7 @@ export type Unit = Omit<Item, "kind"> & {
 };
 export interface Packet {
   format: "TGAM";
-  version: "1.0" | "1.1" | "1.2";
+  version: "1.0" | "1.1" | "1.2" | "1.3";
   source: string;
   complete: boolean;
   items: Unit[];

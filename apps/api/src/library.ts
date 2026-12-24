@@ -373,7 +373,8 @@ function destination(
   item: Pick<Item, "kind" | "id">,
   parent: string | null,
 ) {
-  if (["collection", "environment", "workspace"].includes(item.kind)) {
+  if (item.kind === "environment" && parent === null) return;
+  if (["collection", "workspace"].includes(item.kind)) {
     if (parent !== null) throw new Problem("Invalid destination.");
     return;
   }
@@ -397,6 +398,8 @@ export async function save(
   item: Item,
 ) {
   validate(item);
+  if (item.personal)
+    throw new Problem("Publish personal environments explicitly.");
   if (
     item.settings.auth.mode === "OAuth 2.0" &&
     !(
@@ -447,13 +450,38 @@ export async function save(
         [...fields, user, item.kind],
       );
   if (!row) unavailable();
-  if (old && old.parent !== item.parent)
+  if (old && old.parent !== item.parent) {
+    if (item.kind === "environment" || item.kind === "folder")
+      await clearUnavailableChoices(db, w);
     await reorder(
       db,
       w,
       tree.filter((e) => e.parent === old.parent && e.id !== old.id),
     );
+  }
   return detail(db, w, row.id);
+}
+// A moved folder can invalidate descendant choices. Clear them permanently
+// so moving back later cannot silently reactivate a previously selected API.
+export async function clearUnavailableChoices(db: PoolClient, w: string) {
+  await db.query(
+    `WITH RECURSIVE ancestors(scope,id) AS (
+    SELECT DISTINCT scope,scope FROM environment_choices
+      WHERE workspace_id=$1 AND environment IS NOT NULL
+    UNION ALL
+    SELECT a.scope,i.parent FROM ancestors a
+      JOIN rest_items i ON i.workspace_id=$1 AND i.id=a.id
+      WHERE i.parent IS NOT NULL
+  )
+  UPDATE environment_choices c SET environment=NULL FROM (
+    SELECT id,coalesce(parent,workspace_id) AS scope FROM rest_items WHERE workspace_id=$1 AND kind='environment'
+    UNION ALL
+    SELECT id,scope FROM personal_environments WHERE workspace_id=$1
+  ) e WHERE c.workspace_id=$1 AND c.environment=e.id
+    AND (e.scope IS NULL
+      OR e.scope<>$1 AND NOT EXISTS (SELECT 1 FROM ancestors a WHERE a.scope=c.scope AND a.id=e.scope))`,
+    [w],
+  );
 }
 async function reorder(db: PoolClient, w: string, items: Entry[]) {
   await db.query(
@@ -471,7 +499,7 @@ export async function move(
   if (m?.version !== access.version) conflict();
   const tree = await entries(db, w),
     old = tree.find((e) => e.id === id);
-  if (!old || ["workspace", "environment"].includes(old.kind)) unavailable();
+  if (!old || old.kind === "workspace") unavailable();
   destination(tree, old, m.parent);
   const siblings = tree.filter((e) => e.parent === m.parent && e.id !== id);
   const index =
@@ -488,13 +516,31 @@ export async function move(
     "UPDATE rest_items SET parent=$3,revision=revision+1 WHERE workspace_id=$1 AND id=$2",
     [w, id, m.parent],
   );
-  if (old.parent !== m.parent)
+  if (old.parent !== m.parent) {
+    if (old.kind === "environment" || old.kind === "folder")
+      await clearUnavailableChoices(db, w);
     await reorder(
       db,
       w,
       tree.filter((e) => e.parent === old.parent && e.id !== id),
     );
+  }
   await reorder(db, w, siblings);
+}
+// Capture the original path before a cascading delete or temporary import rename.
+// A surviving folder moved by an import keeps its own UUID and assignments.
+export async function unassign(db: PoolClient, w: string, ids: string[]) {
+  if (!ids.length) return;
+  await db.query(
+    `WITH RECURSIVE paths(id,parent,path) AS (
+      SELECT id,parent,name FROM rest_items WHERE workspace_id=$1 AND id=ANY($2::uuid[])
+      UNION ALL SELECT p.id,i.parent,i.name || ' / ' || p.path FROM paths p
+        JOIN rest_items i ON i.workspace_id=$1 AND i.id=p.parent
+    ) UPDATE personal_environments e SET scope=NULL,former_path=p.path,revision=e.revision+1
+      FROM paths p WHERE e.workspace_id=$1 AND e.scope=p.id AND p.parent IS NULL`,
+    [w, ids],
+  );
+  await clearUnavailableChoices(db, w);
 }
 export async function remove(
   db: PoolClient,
@@ -515,6 +561,13 @@ export async function remove(
       "Only the owner can delete collections and nonempty folders.",
       403,
     );
+  if (old.kind === "folder" || old.kind === "collection") {
+    const ids = new Set([old.id]);
+    for (const parent of ids)
+      for (const e of tree)
+        if (e.parent === parent && e.kind === "folder") ids.add(e.id);
+    await unassign(db, w, [...ids]);
+  }
   await db.query("DELETE FROM rest_items WHERE workspace_id=$1 AND id=$2", [
     w,
     id,

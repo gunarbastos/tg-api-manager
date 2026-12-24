@@ -22,7 +22,7 @@ Create a workspace and collection, open **New**, choose the method and enter a U
 
 - Work with REST, HTTP `QUERY` with bodies, inherited headers and authorization, environments, OAuth 2.0, multipart and binary data, original response downloads and local file bindings.
 - Edit Markdown and source, inspect bytes, add scripts and tests, and configure shortcuts. Read the scripting references in [English](docs/scripting-en-US.md) or [Português do Brasil](docs/scripting-pt-BR.md). Both are included offline under `docs/index.html`.
-- [Import, merge and export](docs/interchange.md) collections, including Native JSON 1.2, and review audience-specific Swagger UI publications.
+- [Import, merge and export](docs/interchange.md) collections, including Native JSON 1.3, and review audience-specific Swagger UI publications.
 - Optionally enable [local Desktop MCP](docs/mcp.md) for Codex, Claude Code or Antigravity.
 
 ## Build from source

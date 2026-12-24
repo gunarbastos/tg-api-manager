@@ -17,7 +17,8 @@ export function variables(c: Client, t: Tab) {
     disabled: boolean;
   }[] = [];
   const tree = c.library.entries;
-  for (const [key, v] of c.sessions.get(c.environment) ?? [])
+  const environment = c.environmentFor(t.item);
+  for (const [key, v] of c.sessions.get(environment) ?? [])
     result.push({
       key,
       scope: "session",
@@ -27,7 +28,7 @@ export function variables(c: Client, t: Tab) {
       disabled: false,
     });
   for (const p of c.library.personal.filter(
-    (p) => !p.environment || p.environment === c.environment,
+    (p) => !p.environment || p.environment === environment,
   ))
     result.push({
       key: p.key,
@@ -43,7 +44,7 @@ export function variables(c: Client, t: Tab) {
       ? lineage(tree, parent).reverse()
       : [];
   for (const e of [
-    tree.find((x) => x.id === c.environment),
+    tree.find((x) => x.id === environment),
     ...(t.item.kind === "folder" || t.item.kind === "collection"
       ? [t.item]
       : []),
@@ -57,7 +58,7 @@ export function variables(c: Client, t: Tab) {
           scope: e.kind,
           label: e.kind + " · " + e.name,
           id: e.id,
-          value: f.value.slice(0, 256),
+          value: e.personal ? "Private" : f.value.slice(0, 256),
           disabled: !f.enabled,
         });
   }

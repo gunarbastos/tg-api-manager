@@ -7,6 +7,12 @@ and possible use by a trusted company team. It is not a public SaaS product.
 
 Administrators create, recover and disable accounts and configure trusted sign-in providers. Workspace owners manage membership. Users choose whether to enable an authenticator app, store recovery codes and link a provider. The [installation guide](installation.md) and [desktop guide](desktop.md) cover access, deployment and local data.
 
+## App skins
+
+Use the palette beside your profile to preview a skin. Filter by **Light** or **Dark**, then choose **Apply** to save it for your account across web and desktop. **Cancel**, Escape or a click outside the picker restores the saved skin. New accounts start with **TGAM Dark**. All 35 daisyUI palettes are available offline in the app bundle.
+
+Editors follow the app skin by default. To keep a separate editor palette, choose a theme in **Settings → Editors & keyboard shortcuts**. Choose **Follow app** to match the app again.
+
 ## Core REST
 
 Each person or organization runs an installation. Workspace membership grants
@@ -40,6 +46,30 @@ proportions for each orientation. Narrow editors temporarily stack the panes.
 Shared settings apply at send time. Use personal overrides for credentials
 and check the destination and inherited settings before sending. The
 [browser walkthrough](rest-qa.md) includes examples and expected results.
+
+## Environments for each API
+
+Use **New environment** on a collection or folder to define a local set of variables. **Manage environments** lets you select one for that scope or open a definition. Each collection or folder with local definitions has a collapsible **Environments** node above its requests. Workspace environments appear above the collections. The node shows the active choice even when collapsed.
+
+Click an environment to highlight it. Double-click, press Enter or choose **Use** to activate it for that scope. The checkmark follows the selection without closing the branch or opening an editor. The toolbar shows the environment name. Hover for the full path or open the list to see choices grouped by source.
+
+Right-click an environment or use its **···** menu to open or edit it. Use **Move to** or drag an environment onto a folder to keep its identity and personal values. **Duplicate to** copies the definition with its current visibility and leaves personal overrides behind.
+
+A folder with local environments starts with **No environment**. Choose one of its own environments or one from an ancestor, including the workspace. Only one environment contributes values. A nested folder without environments follows the nearest ancestor's selection. Changing the request toolbar selector updates that ancestor. To override just the nested folder, use its **Manage environments** action. Choose **Inherit** there to follow the ancestor again.
+
+For example, set **Orders** to **Development** and **Billing** to **Staging** in the same collection. Open **Orders / Authentication / Login**, then **Billing / Invoice**. The selector follows the request. Selections sync across browsers and desktop sessions for your account. Your teammates choose independently. A deleted selection becomes **No environment**.
+
+### Personal environments
+
+In **New environment**, choose **Personal · Only me** for an account-only definition or **Shared** for the workspace. A key identifies a personal environment and a group identifies a shared one. The two can have the same name. **Duplicate as personal** starts a private copy of a shared environment. Your choices and saved definitions follow your account across devices.
+
+Use **Publish to workspace** to create a new shared environment. Choose the name, destination and values to include. All keys are copied, with unchecked values blank. Descriptions, personal overrides and OAuth grants are excluded. **Keep personal environment** starts checked. Clearing it deletes the original and its associated overrides and grants only if publication succeeds.
+
+Moving or renaming a folder preserves its personal environments. If the folder or collection is deleted, **Unassigned Environments** appears above the collections. Select individual entries or a whole previous location. Choose a destination and click **Reassign** to move them. They stay personal and inactive. Use **Undo** to reverse the last reassignment.
+
+To discard entries without choosing a destination, click **Delete selected…**, review the names and previous locations, then confirm **Delete permanently**. This also deletes their values, overrides and saved grants. Unassigned entries cannot be used in requests. Losing membership hides personal definitions until membership returns.
+
+Shared exports and imports never contain personal definitions. The script runtime treats their variables like personal overrides. Templates can use them at send time, but shared scripts cannot read the values directly or edit the personal environment. Always check the destination and shared scripts before sending sensitive data.
 
 ## Safe scripting
 
@@ -99,7 +129,7 @@ provider grants. See the [OAuth walkthrough](oauth-qa.md).
 
 Use the server menu to connect to another installation in the current or a
 new window. Use the workspace picker to open a tab or choose **Open in new
-tab** on a collection. Each workspace tab owns its environment, editor tabs,
+tab** on a collection. Each workspace tab owns its editor tabs,
 drafts, in-flight requests and results. Saved changes still propagate to peers.
 Local history is encrypted and scoped to this installation and account. An
 interrupted session can offer draft recovery. Preserving unsaved edits on a

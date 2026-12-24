@@ -559,6 +559,106 @@ void test("workspace scoping, concurrent saves, movement, ordering, cycles and o
   );
 });
 
+void test("environment ownership, membership, cross-session choices, moves and deletion", async (t) => {
+  const { alice, bob, login, library, path, save, version, post, get, remove } =
+    await sharedFixture(t);
+  const collection = await save(newItem("collection", null, "APIs"));
+  const a = await save(newItem("folder", collection.id, "A"));
+  const b = await save(newItem("folder", collection.id, "B"));
+  const nested = await save(newItem("folder", a.id, "Auth"));
+  const env = await save(newItem("environment", a.id, "Development"));
+  const other = await save(newItem("environment", b.id, "Development"));
+  const shared = await save(
+    newItem("environment", collection.id, "Development"),
+  );
+  const request = await save(newItem("request", nested.id, "Sign in"));
+  const v = await version();
+  const set = (scope: string, environment: string | null, inherit = false) =>
+    post(path + "/environment", { scope, environment, inherit }, alice);
+  const poll = async (cookie: string) =>
+    (await get(path + "?settings=1&since=" + String(v), cookie)).json<{
+      choices: Record<string, string | null>;
+    }>();
+  assert.equal((await set(a.id, env.id)).statusCode, 204);
+  assert.equal((await set(b.id, other.id)).statusCode, 204);
+  assert.equal((await set(nested.id, shared.id)).statusCode, 204);
+  assert.equal((await set(request.id, env.id)).statusCode, 404);
+  assert.equal((await set(a.id, other.id)).statusCode, 404);
+  assert.equal((await set(collection.id, env.id)).statusCode, 404);
+  assert.equal((await set(nested.id, null, true)).statusCode, 204);
+  assert.equal(await version(), v);
+  assert.deepEqual((await poll(await login("alice"))).choices, {
+    [a.id]: env.id,
+    [b.id]: other.id,
+  });
+  assert.deepEqual((await poll(bob)).choices, {});
+  assert.equal(
+    (
+      await post(
+        path + "/execute",
+        { item: request, environment: other.id, timeout: 3 },
+        alice,
+      )
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await post(
+        path + "/oauth",
+        { item: request, environment: other.id, op: "status" },
+        alice,
+      )
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { environment: env.id, key: "secret", value: "demo", revision: 0 },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  const move = async (parent: string | null) =>
+    post(
+      path + "/items/" + env.id + "/move",
+      { parent, before: null, version: await version() },
+      alice,
+    );
+  assert.equal((await move(b.id)).statusCode, 409);
+  assert.equal((await move(request.id)).statusCode, 404);
+  assert.equal((await move(nested.id)).statusCode, 204);
+  assert.equal((await poll(alice)).choices[a.id], null);
+  assert.equal((await poll(alice)).choices[b.id], other.id);
+  assert.equal((await library()).personal[0]?.environment, env.id);
+  assert.equal((await set(nested.id, env.id)).statusCode, 204);
+  assert.equal(
+    (await remove("/items/" + env.id, { version: await version() }, alice))
+      .statusCode,
+    204,
+  );
+  assert.deepEqual((await poll(alice)).choices, {
+    [a.id]: null,
+    [b.id]: other.id,
+    [nested.id]: null,
+  });
+  assert.equal((await library()).personal.length, 0);
+  assert.equal(
+    (
+      await remove(
+        "/items/" + collection.id,
+        { version: await version() },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  assert.deepEqual((await poll(alice)).choices, {});
+});
+
 void test("encrypted personal overrides survive a restart, isolate users and resolve only at execution", async (t) => {
   const {
     alice,
@@ -656,6 +756,31 @@ void test("encrypted personal overrides survive a restart, isolate users and res
     return echoed.headers.authorization;
   };
   assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  const mineOnly = newItem("environment", item.parent, "Local");
+  mineOnly.personal = true;
+  mineOnly.settings.variables = [field("token", "personal-environment-value")];
+  const created = await post(path + "/personal-environments", mineOnly, alice);
+  assert.equal(created.statusCode, 200, created.body);
+  const privateId = created.json<Item>().id;
+  assert.equal(
+    await send(alice, privateId),
+    "Bearer personal-environment-value",
+  );
+  assert.equal(
+    (await post(path + "/execute", { ...draft, environment: privateId }, bob))
+      .statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await post(
+        path + "/execute",
+        { ...draft, environment: privateId, personalRevision: 93 },
+        alice,
+      )
+    ).statusCode,
+    409,
+  );
   const scripted = structuredClone(item);
   scripted.request.params.push(field("private", "{{token}}"));
   scripted.settings.auth = {
@@ -1035,6 +1160,25 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
       alice,
     );
   assert.equal((await op("status", {}, charlie)).statusCode, 404);
+  const local = await post(
+    path + "/personal-environments",
+    { ...newItem("environment", null, "Local OAuth"), personal: true },
+    alice,
+  );
+  const own = { environment: local.json<Item>().id };
+  const state = await op("status", own);
+  assert.equal(state.statusCode, 200, state.body);
+  assert.equal(
+    (
+      await op("settings", {
+        ...own,
+        stamp: state.json<OAuthStatus>().stamp,
+        allowHttp: true,
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal((await op("status", own, bob)).statusCode, 404);
   assert.equal(
     (await op("get", { stamp: (await status()).stamp })).statusCode,
     400,
@@ -1113,11 +1257,13 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
   );
   const token = (await op("reveal", { stamp })).json<OAuthStatus>().access;
   assert.ok(token);
-  const rows = await db.query<{ sealed: Buffer }>(
-    "SELECT sealed FROM oauth_private",
+  const rows = await db.query<{ sealed: Buffer; environment: string | null }>(
+    "SELECT sealed,environment FROM oauth_private",
   );
-  assert.equal(rows.rows.length, 1);
-  assert.equal(rows.rows[0]?.sealed.includes(token), false);
+  assert.equal(rows.rows.length, 2);
+  assert.ok(rows.rows.some((r) => r.environment === own.environment));
+  assert.ok(rows.rows.some((r) => r.environment === null));
+  assert.ok(rows.rows.every((r) => !r.sealed.includes(token)));
   assert.ok(!JSON.stringify(await library()).includes(token));
   const first = (await send()).json<Confirmation>();
   assert.match(first.confirm, /Unfamiliar/);
@@ -1471,7 +1617,15 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   const batch = {
     version: start.version,
     label: "Native",
-    changes: [q, root],
+    changes: [
+      q,
+      {
+        ...newItem("environment", root.id, "Imported"),
+        position: 3,
+        id: randomUUID(),
+      },
+      root,
+    ],
     links: [{ id: q.id, uid: "remote", source: "test", base: q }],
     remove: [],
   };
@@ -1489,6 +1643,7 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   const saved = await snapshot();
   assert.equal(saved.version, start.version + 1);
   assert.deepEqual(saved.items.find((x) => x.id === q.id)?.request, q.request);
+  assert.equal(saved.items.find((x) => x.name === "Imported")?.parent, root.id);
   assert.equal((await post(endpoint, batch, bob)).statusCode, 409);
   const history = async () =>
     (await get(path + "/imports", alice)).json<{ id: string }[]>()[0]?.id ?? "";
@@ -1639,6 +1794,47 @@ void test("payload uploads and downloads are session-private and preserve QUERY 
   await remove(endpoint, {}, alice);
 });
 
+void test("app skins persist per account independently of other settings", async (t) => {
+  const { alice, bob, post, get, login } = await sharedFixture(t);
+  const settings = async (cookie: string) =>
+    (await get("/settings", cookie)).json<{
+      skin: string;
+      verify: boolean;
+      editor: unknown;
+    }>();
+  const before = await settings(alice);
+  assert.equal(before.skin, "tgam");
+  assert.equal(
+    (await post("/settings/skin", { skin: "nord" })).statusCode,
+    401,
+  );
+  assert.equal(
+    (await post("/settings/skin", { skin: "nord" }, alice)).statusCode,
+    204,
+  );
+  for (const skin of ["constructor", "missing", null, ["dark"]])
+    assert.equal(
+      (await post("/settings/skin", { skin }, alice)).statusCode,
+      400,
+    );
+  assert.deepEqual(await settings(await login("alice")), {
+    ...before,
+    skin: "nord",
+  });
+  assert.equal((await settings(bob)).skin, "tgam");
+  const editor = { account: { theme: "High Contrast Dark" } };
+  assert.equal(
+    (await post("/settings", { verify: false, editor }, alice)).statusCode,
+    204,
+  );
+  assert.equal((await settings(alice)).skin, "nord");
+  assert.equal(
+    (await post("/settings/skin", { skin: "tgam" }, alice)).statusCode,
+    204,
+  );
+  assert.deepEqual(await settings(alice), { ...before, verify: false, editor });
+});
+
 void test("editor settings are personal and Markdown, images and comments follow request revisions", async (t) => {
   const { alice, bob, path, post, get, library, save } = await sharedFixture(t);
   const editor = { account: { size: 15 }, desktop: { numbers: false } };
@@ -1776,11 +1972,321 @@ void test("migration history fails closed on modified, newer and failed SQL", as
   );
   await assert.rejects(runMigrations(db), /modified/);
   await db.query(
-    "DELETE FROM tgam_schema_migrations WHERE name='012_accounts.sql'; ALTER TABLE users DROP COLUMN administrator",
+    "DELETE FROM tgam_schema_migrations WHERE name>='012_accounts.sql'; ALTER TABLE users DROP COLUMN administrator",
   );
   await assert.rejects(runMigrations(db), /already exists/);
   await assert.rejects(
     db.query("SELECT administrator FROM users"),
     /does not exist/,
   );
+});
+
+void test("personal environments stay private across membership, deletion, reassignment and publication", async (t) => {
+  const {
+    alice,
+    bob,
+    path,
+    save,
+    version,
+    get,
+    post,
+    remove,
+    db,
+    login,
+    origin,
+    app,
+  } = await sharedFixture(t);
+  const w = path.split("/")[2];
+  assert.ok(w);
+  const url = path + "/personal-environments";
+  const collection = await save(newItem("collection", null, "Internal"));
+  const folder = await save(newItem("folder", collection.id, "Old"));
+  const api = await save(newItem("folder", folder.id, "API"));
+  const peer = await save(newItem("folder", collection.id, "Target"));
+  const base = await version();
+  const create = async (name: string) => {
+    const item = newItem("environment", api.id, name);
+    item.personal = true;
+    item.description = "not published";
+    item.settings.variables = [
+      field("region", "us"),
+      {
+        ...field("token", "private-test-token"),
+        raw: "raw secret",
+        description: "not published",
+      },
+    ];
+    const result = await post(url, item, bob);
+    assert.equal(result.statusCode, 200, result.body);
+    return result.json<Item>();
+  };
+  const first = await create("Laptop"),
+    second = await create("Local");
+  const detail = path + "/items/" + first.id;
+  const list = async (cookie = bob) =>
+    (await get(path + "?settings=1", cookie)).json<
+      Library & { choices: Record<string, string | null> }
+    >();
+  const initial = await list();
+  const poll = async () =>
+    (
+      await get(
+        path +
+          "?settings=1&since=" +
+          String(base) +
+          "&personalStamp=" +
+          String(initial.personalStamp),
+        bob,
+      )
+    ).json<Partial<Library>>();
+  assert.equal((await poll()).entries, undefined);
+  const update = await post(url, { ...second, name: "Local copy" }, bob);
+  assert.equal(update.statusCode, 200, update.body);
+  assert.ok((await poll()).entries?.some((i) => i.name === "Local copy"));
+  assert.ok(initial.entries.find((i) => i.id === first.id)?.personal);
+  assert.equal(JSON.stringify(initial).includes("private-test-token"), false);
+  assert.equal(
+    (
+      await db.query<{ sealed: Buffer }>(
+        "SELECT sealed FROM personal_environments WHERE id=$1",
+        [first.id],
+      )
+    ).rows[0]?.sealed.includes("private-test-token"),
+    false,
+  );
+  assert.equal(
+    (await get(detail, await login("bob"))).json<Item>().settings.variables[1]
+      ?.value,
+    "private-test-token",
+  );
+  assert.equal((await get(detail, alice)).statusCode, 404);
+  assert.equal(
+    (await list(alice)).entries.some((i) => i.id === first.id),
+    false,
+  );
+  assert.equal(
+    (await get(path + "/exchange", bob)).body.includes(first.id),
+    false,
+  );
+  assert.equal(
+    (await get(path + "/exchange", alice)).body.includes("Laptop"),
+    false,
+  );
+  const select = (scope: string, cookie: string) =>
+    post(path + "/environment", { scope, environment: first.id }, cookie);
+  assert.equal((await select(api.id, alice)).statusCode, 404);
+  assert.equal((await select(peer.id, bob)).statusCode, 404);
+  assert.equal((await select(api.id, bob)).statusCode, 204);
+  assert.equal((await list(await login("bob"))).choices[api.id], first.id);
+  const robot = await app.inject({
+    url: path + "?settings=1",
+    headers: { cookie: bob, origin, "x-tgam-automation": "mcp" },
+  });
+  assert.equal(robot.body.includes(first.id), false);
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { key: "token", value: "override", revision: 0, environment: first.id },
+        alice,
+      )
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { key: "token", value: "override", revision: 0, environment: first.id },
+        bob,
+      )
+    ).statusCode,
+    204,
+  );
+  assert.equal(await version(), base);
+  const renamed = await save({ ...folder, name: "Renamed" });
+  await save({ ...api, parent: peer.id });
+  assert.equal((await list()).choices[api.id], first.id);
+  await save({ ...api, revision: api.revision + 1, parent: renamed.id });
+  const {
+    rows: [membership],
+  } = await db.query<{ user_id: string }>(
+    "DELETE FROM workspace_members WHERE user_id=(SELECT id FROM users WHERE username='bob') AND workspace_id=$1 RETURNING user_id",
+    [w],
+  );
+  assert.ok(membership);
+  assert.equal((await get(detail, bob)).statusCode, 404);
+  assert.equal((await get(path + "?settings=1", bob)).statusCode, 404);
+  assert.equal(
+    (await remove("/items/" + renamed.id, { version: await version() }, alice))
+      .statusCode,
+    204,
+  );
+  await db.query(
+    "INSERT INTO workspace_members(workspace_id,user_id) VALUES($1,$2)",
+    [w, membership.user_id],
+  );
+  const orphan = await list();
+  assert.equal(orphan.unassigned?.length, 2);
+  assert.equal(orphan.unassigned[0]?.formerPath, "Internal / Renamed / API");
+  assert.equal((await list(alice)).unassigned?.length, 0);
+  assert.equal((await select(w, bob)).statusCode, 404);
+  assert.equal((await get(detail, bob)).statusCode, 404);
+  const reassign = (items: unknown, scope: string | null, cookie = bob) =>
+    post(url + "/reassign", { items, scope }, cookie);
+  const refs = orphan.unassigned;
+  assert.ok(refs);
+  assert.equal((await reassign(refs, peer.id, alice)).statusCode, 409);
+  assert.equal(
+    (await reassign([refs[0], { id: second.id, revision: -1 }], peer.id))
+      .statusCode,
+    409,
+  );
+  assert.equal((await list()).unassigned?.length, 2);
+  const moved = await reassign(refs, peer.id);
+  assert.equal(moved.statusCode, 200, moved.body);
+  assert.equal((await list()).choices[peer.id], undefined);
+  const undone = await reassign(moved.json(), null);
+  assert.equal(undone.statusCode, 200, undone.body);
+  assert.equal((await reassign(undone.json(), peer.id)).statusCode, 200);
+  const restored = (await get(detail, bob)).json<Item>();
+  assert.equal(restored.parent, peer.id);
+  assert.equal(restored.settings.variables[1]?.value, "private-test-token");
+  const publish = {
+    id: first.id,
+    revision: restored.revision,
+    name: "Laptop",
+    include: ["region"],
+    parent: peer.id,
+    keep: true,
+  };
+  assert.equal((await post(url + "/publish", publish, alice)).statusCode, 404);
+  const shared = await post(url + "/publish", publish, bob);
+  assert.equal(shared.statusCode, 200, shared.body);
+  assert.notEqual(shared.json<Item>().id, first.id);
+  assert.deepEqual(shared.json<Item>().settings.variables, [
+    field("region", "us"),
+    field("token", ""),
+  ]);
+  assert.equal(
+    (await get(path + "/exchange", bob)).body.includes("private-test-token"),
+    false,
+  );
+  assert.equal(
+    (await post(url + "/publish", { ...publish, keep: false }, bob)).statusCode,
+    409,
+  );
+  assert.equal((await get(detail, bob)).statusCode, 200);
+  assert.equal(
+    (
+      await post(
+        url + "/publish",
+        { ...publish, name: "Public", keep: false },
+        bob,
+      )
+    ).statusCode,
+    200,
+  );
+  assert.equal((await get(detail, bob)).statusCode, 404);
+  assert.equal(
+    (await list()).entries.some((e) => e.id === second.id),
+    true,
+  );
+});
+
+void test("deleting unassigned environments is private, selective and atomic", async (t) => {
+  const { alice, bob, path, save, post, get, remove, version } =
+    await sharedFixture(t);
+  const root = await save(newItem("collection", null, "Retired"));
+  const url = path + "/personal-environments";
+  for (const name of ["Dev", "Local", "QA"]) {
+    const created = await post(
+      url,
+      { ...newItem("environment", root.id, name), personal: true },
+      bob,
+    );
+    assert.equal(created.statusCode, 200, created.body);
+  }
+  assert.equal(
+    (await remove("/items/" + root.id, { version: await version() }, alice))
+      .statusCode,
+    204,
+  );
+  const base = await version();
+  const list = async () =>
+    (await get(path + "?settings=1", bob)).json<Library>();
+  const initial = await list();
+  const [first, second, third] = initial.unassigned ?? [];
+  assert.ok(first && second && third);
+  const discard = (items: unknown, user = bob) =>
+    post(url + "/delete-unassigned", { items }, user);
+  assert.equal((await discard([])).statusCode, 400);
+  assert.equal((await discard([first], alice)).statusCode, 409);
+  assert.equal(
+    (await discard([first, { ...second, revision: second.revision + 1 }]))
+      .statusCode,
+    409,
+  );
+  assert.deepEqual((await list()).unassigned, initial.unassigned);
+  const moved = await post(
+    url + "/reassign",
+    { items: [third], scope: path.split("/")[2] },
+    bob,
+  );
+  assert.equal(moved.statusCode, 200, moved.body);
+  const assigned = moved.json<{ id: string; revision: number }[]>();
+  assert.equal((await discard([first, ...assigned])).statusCode, 409);
+  assert.deepEqual((await list()).unassigned, [first, second]);
+  assert.equal((await discard([first])).statusCode, 204);
+  assert.deepEqual((await list()).unassigned, [second]);
+  const undo = await post(
+    url + "/reassign",
+    { items: assigned, scope: null },
+    bob,
+  );
+  assert.equal(undo.statusCode, 200, undo.body);
+  const remaining = await list();
+  assert.equal(remaining.unassigned?.length, 2);
+  assert.equal((await discard(remaining.unassigned)).statusCode, 204);
+  const after = await list();
+  assert.deepEqual(after.unassigned, []);
+  assert.notEqual(after.personalStamp, remaining.personalStamp);
+  assert.equal(await version(), base);
+});
+
+void test("undoing a shared import retains private environments under their original path", async (t) => {
+  const { path, get, post, version, bob, alice } = await sharedFixture(t);
+  const root = {
+    ...newItem("collection", null, "Imported"),
+    id: randomUUID(),
+    position: 0,
+  };
+  const child = {
+    ...newItem("folder", root.id, "Nested"),
+    id: randomUUID(),
+    position: 0,
+  };
+  const batch = {
+    version: await version(),
+    label: "New API",
+    changes: [root, child],
+    remove: [],
+    links: [],
+  };
+  const result = await post(path + "/exchange", batch, alice);
+  assert.equal(result.statusCode, 200, result.body);
+  const mine = await post(
+    path + "/personal-environments",
+    { ...newItem("environment", child.id, "Test"), personal: true },
+    bob,
+  );
+  assert.equal(mine.statusCode, 200, mine.body);
+  const id = (await get(path + "/imports", alice)).json<{ id: string }[]>()[0]
+    ?.id;
+  assert.ok(id);
+  const undo = await post(path + "/imports/" + id + "/undo", {}, alice);
+  assert.equal(undo.statusCode, 200, undo.body);
+  const after = (await get(path + "?settings=1", bob)).json<Library>();
+  assert.equal(after.unassigned?.[0]?.formerPath, "Imported / Nested");
+  assert.equal(after.unassigned[0].id, mine.json<Item>().id);
 });

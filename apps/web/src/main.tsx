@@ -12,6 +12,7 @@ import { api, authChanged, errorMessage, load, type Page } from "./api";
 import { Authentication } from "./forms";
 import { Badge, WorkspaceDialog } from "./workspace-dialog";
 import { Brand, Icon } from "./icons";
+import { SkinPicker } from "./SkinPicker";
 import "./styles.less";
 
 const root = document.getElementById("root");
@@ -187,6 +188,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           {session.warning && (
             <small className="warning">{session.warning}</small>
           )}
+          <SkinPicker initial={page.skin} locked={session.locked} />
           <button
             className="account"
             popoverTarget="account"

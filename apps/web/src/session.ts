@@ -131,7 +131,6 @@ export class Session {
       c.initial = initial;
       c.closed = initial.closed;
       c.search = initial.search;
-      c.environment = initial.environment;
     }
     c.collection = collection;
     c.changed = this.changed;

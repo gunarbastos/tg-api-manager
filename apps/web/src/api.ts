@@ -1,5 +1,10 @@
 import { desktopProtocol } from "../../../common/api/accounts";
 import { configure } from "./edit/options";
+import {
+  defaultSkin,
+  validSkin,
+  type SkinSelection,
+} from "../../../common/api/skins";
 import { restore } from "./session";
 import {
   call,
@@ -54,7 +59,10 @@ export async function load() {
     const { user } = await api<AuthResponse>("/auth/me");
     platform.user = user.id;
     await api("/auth/renew", {});
-    configure((await api<{ editor?: unknown }>("/settings")).editor);
+    const settings = await api<Partial<SkinSelection> & { editor?: unknown }>(
+      "/settings",
+    );
+    configure(settings.editor);
     if (desktop) {
       try {
         Object.assign(preferences, await local<object>("preferences"));
@@ -86,6 +94,7 @@ export async function load() {
     }
     return {
       view: "signedIn",
+      skin: validSkin(settings.skin) ? settings.skin : defaultSkin,
       user,
       workspaces,
       saved,

@@ -60,7 +60,7 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
         ]
       : list(doc.servers);
   const server = str(obj(servers[0]).url);
-  if (server)
+  if (server && !o.serverEnvironments)
     c.settings.variables.push(field("baseUrl", server.replace(/\/$/, "")));
   const tags = list(doc.tags).map(obj);
   const schemes = obj(components.securitySchemes ?? doc.securityDefinitions);
@@ -328,6 +328,26 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
           );
         }
       } else a.mode = "No Auth";
+    }
+  }
+  if (o.serverEnvironments) {
+    const names = new Set<string>();
+    for (const s of servers.map(obj)) {
+      const url = str(s.url).replace(/\/$/, "");
+      if (!url) continue;
+      const label =
+        str(s.description).trim().split("\n")[0]?.slice(0, 135) ||
+        "Server " + String(names.size + 1);
+      let name = label,
+        n = 1;
+      while (names.has(name.toLowerCase())) name = label + " " + String(++n);
+      names.add(name.toLowerCase());
+      const env = append(b, unit("environment", name, c.id));
+      env.settings.variables = [field("baseUrl", url)];
+      if (url.includes("{"))
+        b.issues.push(
+          name + " · resolve server variables in baseUrl before sending.",
+        );
     }
   }
 }

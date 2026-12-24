@@ -12,15 +12,15 @@ dialog:has(.mcp-panel) {
     top: 16px;
     z-index: 2;
   }
-  & + .account {
+  & ~ .skin-toggle {
     margin-left: 0;
   }
 }
 .mcp-button[aria-pressed="true"],
 .mcp-panel button[aria-pressed="true"] {
-  background: #263858;
-  border-color: #588ffb;
-  color: #dceaff;
+  background: var(--ui-selected);
+  border-color: var(--ui-accent);
+  color: var(--ui-text);
 }
 .mcp-panel {
   overflow-wrap: anywhere;
@@ -62,8 +62,8 @@ dialog:has(.mcp-panel) {
     display: block;
     margin-top: 6px;
     width: 100%;
-    border: 1px solid #393e48;
-    background: #14161a;
+    border: 1px solid var(--ui-border);
+    background: var(--ui-inset);
     padding: 8px;
     border-radius: 6px;
   }
@@ -73,12 +73,12 @@ dialog:has(.mcp-panel) {
   }
   p {
     font-size: 13px;
-    color: #c3c8d4;
+    color: var(--ui-detail);
     margin: 10px 0;
   }
   section,
   details {
-    border-top: 1px solid #373b43;
+    border-top: 1px solid var(--ui-line);
     padding: 12px 0;
   }
   summary {
@@ -96,7 +96,7 @@ dialog:has(.mcp-panel) {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 12px;
-    background: #111317;
+    background: var(--ui-inset);
     border-radius: 6px;
     padding: 12px;
   }
@@ -105,6 +105,6 @@ dialog:has(.mcp-panel) {
     gap: 8px;
   }
   [role="alert"] {
-    color: #ffc07d;
+    color: var(--ui-warning);
   }
 }

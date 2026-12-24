@@ -53,7 +53,11 @@ export function Destination({
         change(e.target.value || null);
       }}
     >
-      <option value="">Select collection or folder</option>
+      <option value="">
+        {item.kind === "environment"
+          ? "Workspace"
+          : "Select collection or folder"}
+      </option>
       {entries
         .filter(
           (e) =>
@@ -286,6 +290,12 @@ export function Editor({
         >
           {item.name || "New " + item.kind} {!workspace && <Icon name="edit" />}
         </button>
+        {item.kind === "environment" && (
+          <small className="visibility-label">
+            <Icon name={item.personal ? "key" : "users"} />
+            {item.personal ? "Personal" : "Shared"}
+          </small>
+        )}
         {t.modified && <small>Unsaved</small>}
         {!request && (
           <button
@@ -336,7 +346,9 @@ export function Editor({
                 }}
               />
             </label>
-            {(request || item.kind === "folder") && (
+            {(request ||
+              item.kind === "folder" ||
+              item.kind === "environment") && (
               <label>
                 Location
                 <Destination
@@ -347,6 +359,23 @@ export function Editor({
                     c.edit(t, { parent });
                   }}
                 />
+              </label>
+            )}
+            {item.kind === "environment" && !item.id && (
+              <label>
+                Visibility
+                <select
+                  value={item.personal ? "personal" : "shared"}
+                  onChange={(ev) => {
+                    const next = { ...item };
+                    if (ev.target.value === "personal") next.personal = true;
+                    else delete next.personal;
+                    c.patch(t, { item: next, modified: true });
+                  }}
+                >
+                  <option value="shared">Shared · Workspace members</option>
+                  <option value="personal">Personal · Only me</option>
+                </select>
               </label>
             )}
             <label>
@@ -496,7 +525,9 @@ export function Editor({
               )}
               {t.pane === "Variables" && (
                 <>
-                  <h3>Shared variables</h3>
+                  <h3>
+                    {item.personal ? "Personal variables" : "Shared variables"}
+                  </h3>
                   <Rows
                     rows={s.variables}
                     variables
@@ -505,7 +536,10 @@ export function Editor({
                     }}
                   />
                   <p className="note">
-                    Workspace members can see these values. Keep credentials in{" "}
+                    {item.personal
+                      ? "Only you can see these values."
+                      : "Workspace members can see these values."}{" "}
+                    Keep credentials in{" "}
                     <button
                       className="mini"
                       onClick={() => {

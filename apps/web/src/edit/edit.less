@@ -32,10 +32,25 @@
     --num: #ffbf8d;
     --prop: #85ccff;
     --sel: #345688;
+    color-scheme: dark;
+    :root[data-skin]:not([data-skin="tgam"]) &[data-theme="Follow app"] {
+      color-scheme: inherit;
+      --ink: var(--ui-text);
+      --paper: var(--ui-inset);
+      --chrome: var(--ui-panel);
+      --edge: var(--ui-border);
+      --dim: var(--ui-muted);
+      --key: var(--ui-secondary);
+      --str: var(--ui-success);
+      --num: var(--ui-warning);
+      --prop: var(--ui-info);
+      --sel: var(--ui-selected);
+    }
     &:focus-within {
-      border-color: #628ff0;
+      border-color: var(--prop);
     }
     &[data-theme$="Light"] {
+      color-scheme: light;
       --ink: #132031;
       --paper: white;
       --chrome: #f1f4fa;
@@ -75,8 +90,8 @@
       &:hover,
       &:focus-visible,
       &[aria-pressed="true"] {
-        background: #2955aa;
-        color: white;
+        background: var(--sel);
+        color: var(--ink);
       }
     }
     &.full-editor {
@@ -328,7 +343,7 @@
     }
     th,
     td {
-      border: 1px solid #596575;
+      border: 1px solid var(--edge);
       min-width: 64px;
       padding: 4px 8px;
     }
@@ -356,9 +371,9 @@
     dialog {
       width: min(900px, 90vw);
       padding: 12px;
-      background: #1c2028;
-      color: white;
-      border: 1px solid #47515b;
+      background: var(--ui-panel);
+      color: var(--ui-text);
+      border: 1px solid var(--ui-border);
       ::backdrop {
         background: #0008;
       }
@@ -370,7 +385,7 @@
   overflow: auto;
   summary {
     cursor: pointer;
-    color: #acc8ff;
+    color: var(--ui-link);
   }
   .bindings > div,
   .record {
@@ -385,7 +400,7 @@
   .record {
     position: sticky;
     top: 0;
-    background: #1b1d21;
+    background: var(--ui-panel);
     z-index: 2;
   }
   .option-grid {
@@ -443,15 +458,15 @@
       top: 44px;
       z-index: 8;
       max-width: 95%;
-      background: #392c19;
+      background: var(--ui-warning-bg);
       padding: 5px;
       box-shadow: 0 4px 16px #0007;
     }
   }
   .compare {
-    background: #171a20;
-    color: white;
-    border: 1px solid #597390;
+    background: var(--ui-panel);
+    color: var(--ui-text);
+    border: 1px solid var(--ui-border);
     width: 90vw;
     .cm-mergeView {
       height: 72vh;
@@ -468,9 +483,9 @@
   margin: 0;
   width: min(330px, 95vw);
   max-height: 200px;
-  background: #20242d;
-  color: #f3f6ff;
-  border: 1px solid #536488;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
   box-shadow: 0 4px 16px #0009;
   padding: 4px;
   overflow: auto;
@@ -484,7 +499,7 @@
     background: transparent;
   }
   button[aria-selected="true"] {
-    background: #244786;
+    background: var(--ui-selected);
   }
 }
 .studio .tg-indent {
@@ -527,10 +542,10 @@
     text-decoration: line-through;
   }
   button[aria-pressed="true"] {
-    background: #2955aa;
+    background: var(--sel);
   }
   button:hover {
-    border-color: #6393ff;
+    border-color: var(--prop);
   }
 }
 .studio .configuration > fieldset:has(> .internal-docs) {

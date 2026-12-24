@@ -302,6 +302,8 @@ fn route(method: &str, path: &str) -> bool {
             && path.ends_with("/rest")
             && query.split('&').all(|s| {
                 s == "settings=1"
+                    || s.strip_prefix("personalStamp=")
+                        .is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit()))
                     || s.strip_prefix("since=")
                         .is_some_and(|n| n.parse::<i64>().is_ok())
             }))
@@ -324,6 +326,7 @@ fn route(method: &str, path: &str) -> bool {
                 "",
                 "setup" | "settings" | "workspaces" | "admin" | "account",
             ]
+            | ["", "settings", "skin"]
             | [
                 "",
                 "auth",
@@ -336,14 +339,31 @@ fn route(method: &str, path: &str) -> bool {
             | (
                 "POST",
                 [
-                    "validate" | "items" | "personal" | "scripts" | "variables" | "execute"
-                    | "oauth" | "oauth-config" | "exchange" | "transfer",
+                    "validate"
+                    | "items"
+                    | "personal"
+                    | "personal-environments"
+                    | "environment"
+                    | "scripts"
+                    | "variables"
+                    | "execute"
+                    | "oauth"
+                    | "oauth-config"
+                    | "exchange"
+                    | "transfer",
                 ],
             ) => true,
-            ("DELETE", ["oauth-config"]) => true,
+            ("DELETE", ["oauth-config"])
+            | (
+                "POST",
+                [
+                    "personal-environments",
+                    "publish" | "reassign" | "delete-unassigned",
+                ],
+            ) => true,
             ("GET" | "DELETE", ["items", v])
             | ("POST", ["imports", v, "undo"] | ["items", v, "move"] | ["tls", v])
-            | ("DELETE", ["personal", v]) => uuid(v),
+            | ("DELETE", ["personal" | "personal-environments", v]) => uuid(v),
             _ => false,
         },
         _ => false,
@@ -571,6 +591,8 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         }
     }
     if method == "GET"
+        && data["automation"] != true
+        && path.contains("settings=1")
         && path.split('?').next().is_some_and(|p| p.ends_with("/rest"))
         && let (Some(configs), Some(entries), Some(workspace)) = (
             data_out["oauth"].as_array(),
@@ -582,6 +604,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         let envs: HashSet<_> = entries
             .iter()
             .filter(|e| e["kind"] == "environment")
+            .chain(data_out["unassigned"].as_array().into_iter().flatten())
             .map(|e| text(e, "id"))
             .collect();
         let valid = |r: &str| {
@@ -924,6 +947,28 @@ mod tests {
         let base = format!("/workspaces/{w}/rest");
         assert!(route("GET", &format!("{base}?settings=1&since=-1")));
         assert!(route("POST", &format!("{base}/execute")));
+        assert!(route("POST", "/settings/skin"));
+        assert!(!route("POST", "/settings/other"));
+        assert!(route(
+            "GET",
+            &format!("{base}?settings=1&since=4&personalStamp=0123456789abcdef0123456789abcdef")
+        ));
+        assert!(route(
+            "POST",
+            &format!("{base}/personal-environments/publish")
+        ));
+        assert!(route(
+            "POST",
+            &format!("{base}/personal-environments/reassign")
+        ));
+        assert!(route(
+            "POST",
+            &format!("{base}/personal-environments/delete-unassigned")
+        ));
+        assert!(route(
+            "DELETE",
+            &format!("{base}/personal-environments/{w}")
+        ));
         for path in [
             "/../auth/login",
             "//host",

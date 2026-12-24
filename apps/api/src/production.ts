@@ -129,6 +129,7 @@ export async function serve() {
   await app.ready();
   const html = readFileSync("dist/web/index.html", "utf8")
     .replace("<head>", '<head><base href="' + prefix + '/">')
+    .replace('href="/icon.svg"', 'href="icon.svg"')
     .replaceAll('="/assets/', '="assets/');
   const handler: http.RequestListener = (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");

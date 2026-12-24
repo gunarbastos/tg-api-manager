@@ -1,3 +1,8 @@
+import {
+  available,
+  environmentContext,
+  type Choices,
+} from "../../../common/api/environments";
 import { jsonComments } from "../../../common/api/json";
 import { referencedTemporary } from "../../../common/api/prepare";
 import type { Client, Tab } from "./client";
@@ -73,6 +78,7 @@ async function run(
 ) {
   const { signal } = controller,
     started = Math.round(performance.now());
+  const environment = c.environmentFor(t.item);
   let item = structuredClone(t.item);
   if (t.alternative)
     item.request = {
@@ -98,8 +104,7 @@ async function run(
     delete item.request.stripComments;
   }
   if (t.authChoice) item.settings.auth = t.authChoice;
-  const environment = c.environment,
-    initialTimeout = t.timeout,
+  const initialTimeout = t.timeout,
     initialVerify = t.verify,
     displayedPolicy = c.tls;
   const sessions = c.sessions;
@@ -107,12 +112,9 @@ async function run(
   const now = () => Math.round(performance.now());
   const report: Report = { phase: "Preparing", events: [] };
   // Fetch a single up-to-date snapshot, including personal key metadata, before running shared code.
-  const snapshot = await c.call<Library & { tls: TlsSettings }>(
-    "?settings=1",
-    undefined,
-    "GET",
-    signal,
-  );
+  const snapshot = await c.call<
+    Library & { tls: TlsSettings; choices?: Choices }
+  >("?settings=1", undefined, "GET", signal);
   signal.throwIfAborted();
   const env =
     snapshot.entries.find(
@@ -133,6 +135,18 @@ async function run(
     { ...root, name: snapshot.workspaceName ?? root.name },
     ...lineage(snapshot.entries, item.parent),
   ];
+  if (
+    (env && !available(env, parents)) ||
+    (!c.automation &&
+      environmentContext(
+        snapshot.entries,
+        c.workspace,
+        snapshot.choices ?? {},
+        item.parent,
+      ).environment !== environment) ||
+    c.environmentFor(t.item) !== environment
+  )
+    throw new RequestError(409, "Environment changed. Review and send again.");
   const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
   const program: Program = {
     files: files.metadata,
@@ -140,14 +154,19 @@ async function run(
     item: { ...item, settings: { ...item.settings, book: {} } },
     location: desktop ? "desktop" : "server",
     parents,
-    environment: env,
+    environment: env?.personal ? null : env,
     timeout: initialTimeout,
     verify,
     session,
     oauth: (snapshot.oauth ?? []).map(({ name, id }) => ({ name, id })),
-    personal: snapshot.personal
-      .filter((p) => !p.environment || p.environment === environment)
-      .map((p) => p.key),
+    personal: [
+      ...(env?.personal
+        ? env.settings.variables.filter((v) => v.enabled).map((v) => v.key)
+        : []),
+      ...snapshot.personal
+        .filter((p) => !p.environment || p.environment === environment)
+        .map((p) => p.key),
+    ],
   };
   const authSource = [...parents, item]
     .reverse()
@@ -235,6 +254,7 @@ async function run(
     }
   }
   const request: Execution = {
+    ...(env?.personal ? { personalRevision: env.revision } : {}),
     transfer: files.transfer,
     item,
     environment,
@@ -268,7 +288,7 @@ async function run(
         id,
         hooks: false,
         version: snapshot.version,
-        shared: [...parents, ...(env ? [env] : [])].flatMap(
+        shared: [...parents, ...(env && !env.personal ? [env] : [])].flatMap(
           (e) => e.settings.variables,
         ),
         temporary: session.map(([k, v]) =>
@@ -364,7 +384,7 @@ async function run(
         const accepted = c.automation
           ? await c.automation.review(message)
           : await new Promise<boolean>((finish) => {
-              if (signal.aborted || c.environment !== environment) {
+              if (signal.aborted || c.environmentFor(t.item) !== environment) {
                 finish(false);
                 return;
               }

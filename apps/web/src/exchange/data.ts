@@ -64,6 +64,7 @@ export const reserved =
 export interface Options {
   implicit: boolean;
   media: boolean;
+  serverEnvironments: boolean;
   group: "Tags" | "Paths" | "Flat";
   privateWrites: boolean;
   registration: string;
@@ -73,6 +74,7 @@ export interface Options {
 export const defaults: Options = {
   implicit: true,
   media: true,
+  serverEnvironments: false,
   group: "Tags",
   privateWrites: true,
   registration: "Both",

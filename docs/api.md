@@ -75,18 +75,29 @@ types. All writes accept JSON, including DELETE.
 | POST   | `/items`          | Complete `Item`                         | 200 with saved ID, name and revision in the returned item |
 | POST   | `/items/:id/move` | `{ parent, before, version }`           | 204 after reordering                                      |
 | DELETE | `/items/:id`      | `{ version }`                           | 204 after atomic deletion                                 |
+| POST   | `/environment`    | `{ scope, environment, inherit? }`      | 204 after saving a personal selection                     |
 | POST   | `/personal`       | `{ key, value, environment, revision }` | 204 after encryption                                      |
 | DELETE | `/personal/:id`   | `{ revision }`                          | 204 for the caller's override                             |
 | POST   | `/execute`        | `{ item, environment, timeout }`        | 200 with `{ status, elapsed, bytes, headers, body }`      |
 
 Use `newItem` for creation with an empty ID and revision zero. Saving an
-existing ID requires its current revision. Collection and environment names
-are unique per workspace, folder names per parent, all case-insensitive.
+existing ID requires its current revision. Collection names are unique per workspace. Folder names are unique per parent. Environment names are unique per parent within the shared set or each user’s personal set. Comparisons ignore case.
 Request names may repeat. Names allow 150 characters and descriptions 4,000.
 A null parent denotes the root. A null `before` appends. Collections and
 folders can contain requests and up to 32 levels of folders. Moving retains
 the ID. Duplicate by saving a fresh copy of the saved item. The workspace
 variables item has the workspace ID and cannot be created or removed manually.
+
+An environment's parent is null for workspace scope, otherwise a collection or folder ID. Use the workspace ID or a collection or folder ID for `scope`. A selection can reference one local or ancestor environment. Null explicitly disables the environment. Send `inherit: true` with null to clear a selection on a collection or folder without local environments. `GET ?settings=1` returns the current user's `choices` keyed by scope ID, including on unchanged polls. Changing them leaves the shared version unchanged.
+
+With `settings=1`, the caller also receives their personal environment entries (keys and enabled flags only), `unassigned` metadata and a `personalStamp`. Echo the stamp with `since` for conditional polls. Use `GET /items/:id` for the owner’s full assigned definition. Personal operations require current membership and leave the shared version unchanged except when publishing.
+
+- `POST /personal-environments` saves an environment item with `personal: true`. Use a null parent for the workspace.
+- `DELETE /personal-environments/:id` accepts `{ revision }`.
+- `POST /personal-environments/delete-unassigned` accepts `{ items: [{ id, revision }] }`. Permanently deletes the selection in one transaction. If any entry has changed, is assigned or belongs to another user or workspace, nothing is deleted.
+- `POST /personal-environments/reassign` accepts `{ items: [{ id, revision }], scope }`. Supply a workspace, folder or collection ID. The response contains updated references. A null scope with those references undoes reassignment.
+- `POST /personal-environments/publish` accepts `{ id, revision, name, parent, include, keep }`. The new shared item has a new ID. Only keys in the `include` array retain their values. Setting `keep` to false removes the source in the same transaction.
+- Send `personalRevision` with an execution using a personal environment to reject changes since preparation.
 
 The library carries ordered entries and parent settings. Fetch full request
 details before editing because request entries omit their definitions and
@@ -145,7 +156,8 @@ from proxy logs.
   24 hours since its last rotation receives a replacement token or cookie.
   The old digest is valid for one minute to accommodate in-flight requests.
   Logout invalidates both immediately. Expiry never slides.
-- `GET /settings` returns `{ verify, scriptTimeout, editor }`. `POST /settings` accepts
+- `POST /settings/skin` accepts `{ skin }` with `tgam` (default) or a bundled daisyUI theme ID. It updates only the signed-in user's app skin and returns 204.
+- `GET /settings` returns `{ verify, scriptTimeout, editor, skin }`. `POST /settings` accepts
   `verify`, optional `scriptTimeout` and optional `editor` and returns 204. TLS defaults to true. Add `settings=1` to a
   library read to include `tls: { verify, overrides, scriptTimeout }` even at an unchanged
   workspace revision. `POST /workspaces/:workspace/rest/tls/:id` accepts
@@ -315,4 +327,4 @@ actor, operation and time, without request contents.
 - `Definition.stripComments?: boolean` is meaningful for JSON mode. Absence preserves the literal body. Store the exact `body`, including disabled alternatives. On Send, scan before pre-request scripts and variable resolution, replace each nonblank run inside a comment with whitespace, retain line breaks and remove the flag from the execution copy. The shared preparation path also handles direct templates. Do not apply stripping a second time to script-generated source. Unclosed block comments require an explicit literal choice in the client. QUERY follows the same path.
 - `settings.book.docs` and `settings.book.publish.description` remain separate Markdown strings. `settings.book.assets` is an optional map keyed by `assets/<uuid>.<extension>`. Each value contains `type` and canonical base64 `data`. JPG, PNG, GIF and WebP must have matching media type, extension and signature. Item limits are 64 assets, 3 MiB apiece and 12 MiB total. Use item detail or the exchange snapshot to read assets. Library summaries omit them. Save a complete item with its revision. A stale save returns 409.
 - `editor` on the personal settings endpoints is an object with optional `account`, `web` and `desktop` overrides. The serialized object is limited to 12,000 characters. An omitted field preserves the current preference. The account default applies before device overrides. Command names map to arrays of shortcut strings. These settings never enter the shared library or Native export.
-- Native packets use `version: "1.2"` by default. Stable IDs and merge decisions remain independent of Markdown and asset contents. Other consumers should retain unknown optional fields, use the detail endpoint before saving and avoid rendering or normalizing source to produce an update.
+- Native packets use `version: "1.3"` by default. Stable IDs and merge decisions remain independent of Markdown and asset contents. Other consumers should retain unknown optional fields, use the detail endpoint before saving and avoid rendering or normalizing source to produce an update.

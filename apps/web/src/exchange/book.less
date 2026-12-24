@@ -30,29 +30,29 @@
     display: block;
     min-width: 0;
     width: 100%;
-    background: #15171b;
-    border: 1px solid #393c45;
+    background: var(--ui-inset);
+    border: 1px solid var(--ui-border);
     border-radius: 5px;
     color: inherit;
     padding: 7px;
     margin: 4px 0;
   }
   input[type="checkbox"] {
-    accent-color: #497df9;
+    accent-color: var(--ui-accent);
   }
   button {
     font-size: 12px;
     margin: 3px;
     padding: 6px 9px;
-    background: #2d313b;
+    background: var(--ui-button);
     border-radius: 5px;
   }
   button.primary {
-    background: #3566dd;
+    background: var(--ui-primary);
   }
   label {
     font-size: 12px;
-    color: #bec6d6;
+    color: var(--ui-detail);
   }
   textarea,
   pre,
@@ -74,19 +74,19 @@
   article {
     margin: 8px 0;
     padding: 10px;
-    border: 1px solid #353a44;
+    border: 1px solid var(--ui-line);
     border-radius: 6px;
   }
   summary {
     cursor: pointer;
-    color: #b1cbff;
+    color: var(--ui-link);
     font-weight: 550;
   }
   p {
     margin: 8px 0;
   }
   pre {
-    background: #121418;
+    background: var(--ui-inset);
     border-radius: 5px;
     padding: 12px;
     max-height: 350px;
@@ -114,7 +114,7 @@
   }
 }
 .studio .exchange {
-  color: #e3e7ef;
+  color: var(--ui-text);
   width: min(1160px, 96vw);
   height: min(840px, 93vh);
   padding: 0;
@@ -129,10 +129,10 @@
     align-items: center;
     gap: 10px;
     padding: 13px 18px;
-    border-bottom: 1px solid #353942;
+    border-bottom: 1px solid var(--ui-line);
   }
   footer {
-    border-top: 1px solid #353942;
+    border-top: 1px solid var(--ui-line);
     justify-content: flex-end;
     margin: 0;
   }
@@ -151,8 +151,8 @@
     padding: 14px 18px;
   }
   .grid > div:first-child {
-    background: #16181d;
-    border-right: 1px solid #343944;
+    background: var(--ui-panel);
+    border-right: 1px solid var(--ui-line);
   }
   .pick {
     display: flex;
@@ -163,7 +163,7 @@
   }
   .pick:hover,
   .pick.active {
-    background: #273654;
+    background: var(--ui-selected);
   }
   .pick button {
     background: none;
@@ -175,11 +175,11 @@
   }
   .tag {
     font-size: 11px;
-    color: #a2c5ff;
+    color: var(--ui-link);
   }
   .blocked,
   [role="alert"] {
-    color: #ffb69e;
+    color: var(--ui-error);
   }
   [role="alert"] {
     height: 42px;
@@ -187,13 +187,13 @@
     overflow: auto;
   }
   .warning {
-    color: #f4cb88;
+    color: var(--ui-warning);
   }
   .source {
     min-height: 300px;
   }
   .drop {
-    border: 1px dashed #607aab;
+    border: 1px dashed var(--ui-link);
     border-radius: 7px;
     padding: 22px;
     margin: 6px 0;

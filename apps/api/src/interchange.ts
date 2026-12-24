@@ -8,7 +8,15 @@ import {
   type ImportPlan,
   type Link,
 } from "../../../common/api/interchange.js";
-import { Problem, validate, uuid, conflict, isText } from "./library.js";
+import {
+  clearUnavailableChoices,
+  unassign,
+  Problem,
+  validate,
+  uuid,
+  conflict,
+  isText,
+} from "./library.js";
 import { configure } from "./oauth-config.js";
 
 interface Context {
@@ -77,6 +85,7 @@ async function write(
   for (const i of changes) {
     const prev = prior.get(i.id);
     if (
+      "personal" in i ||
       !uuid.test(i.id) ||
       i.id !== i.id.toLowerCase() ||
       !Number.isSafeInteger(i.position) ||
@@ -100,7 +109,10 @@ async function write(
   }
   for (const i of next.values()) {
     if (i.kind === "oauth") continue;
-    if ((i.kind === "folder" || i.kind === "request") !== !!i.parent)
+    if (
+      i.kind !== "environment" &&
+      (i.kind === "folder" || i.kind === "request") !== !!i.parent
+    )
       invalid("Missing or invalid destination for " + i.name);
     let id = i.parent,
       depth = i.kind === "folder" ? 1 : 0;
@@ -116,6 +128,7 @@ async function write(
     if (a.mode === "OAuth 2.0" && next.get(a.key)?.kind !== "oauth")
       invalid("Resolve OAuth for " + i.name);
   }
+  await unassign(db, w, remove);
   // Release unique names for swaps. Temporary names never leave this transaction.
   await db.query(
     "UPDATE rest_items SET name=gen_random_uuid()::text WHERE workspace_id=$1 AND id=ANY($2::uuid[]) AND kind<>'request'",
@@ -154,6 +167,10 @@ async function write(
       [w, user, JSON.stringify(items), rights.version + 1],
     );
     if (result.rowCount !== items.length) conflict();
+    if (
+      items.some((i) => prior.has(i.id) && prior.get(i.id)?.parent !== i.parent)
+    )
+      await clearUnavailableChoices(db, w);
   }
   // Never cascade an import deletion into a collaborator's credentials.
   if (remove.length) {

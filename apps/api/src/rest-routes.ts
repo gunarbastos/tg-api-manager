@@ -1,3 +1,24 @@
+import {
+  addPersonal,
+  appendSelected,
+  deleteUnassigned,
+  personalDetail,
+  personalStamp,
+  publish,
+  reassign,
+  removePersonal,
+  savePersonal,
+} from "./personal-environments.js";
+import type {
+  PersonalEnvironmentSelection,
+  PublishEnvironment,
+  ReassignEnvironments,
+} from "../../../common/api/environments.js";
+import {
+  available,
+  type Choices,
+  type EnvironmentSelection,
+} from "../../../common/api/environments.js";
 import { Job, transfers } from "./transfers.js";
 import type { Readable } from "node:stream";
 import { snapshot, applyImport, undoImport } from "./interchange.js";
@@ -63,6 +84,17 @@ export function restRoutes(
   binding: (req: FastifyRequest) => Promise<string | undefined>,
 ) {
   const path = "/workspaces/:workspace/rest";
+  const automated = (req: FastifyRequest) =>
+    req.headers["x-tgam-automation"] === "mcp";
+  async function userTree(
+    c: Omit<Context, "rights">,
+    req: FastifyRequest,
+    environment: string | null,
+  ) {
+    const tree = await entries(c.db, c.w);
+    if (!automated(req)) await appendSelected(c, master, tree, environment);
+    return tree;
+  }
   const large = { bodyLimit: 2097152 };
   async function scoped<T>(
     req: FastifyRequest<{ Params: Params }>,
@@ -313,16 +345,17 @@ export function restRoutes(
         (await scoped(
           req,
           "read",
-          async ({ db, w }) =>
+          async (c) =>
             fingerprint(
               (
                 await resolveOAuth(
-                  db,
-                  w,
+                  c.db,
+                  c.w,
                   input.item,
                   input.environment,
                   false,
                   origin,
+                  await userTree(c, req, input.environment),
                 )
               ).plan,
             ) === fingerprint(plan),
@@ -353,8 +386,16 @@ export function restRoutes(
       });
       const native = desktop(req);
       const payload = req.body;
-      const { plan } = await scoped(req, "read", ({ db, w }) =>
-        resolveOAuth(db, w, payload.item, payload.environment, native, origin),
+      const { plan } = await scoped(req, "read", async (c) =>
+        resolveOAuth(
+          c.db,
+          c.w,
+          payload.item,
+          payload.environment,
+          native,
+          origin,
+          await userTree(c, req, payload.environment),
+        ),
       );
       if (native) return plan;
       return oauth.action(
@@ -381,17 +422,99 @@ export function restRoutes(
   }
   app.get<{
     Params: Params;
-    Querystring: { since?: string; settings?: string };
+    Querystring: { since?: string; settings?: string; personalStamp?: string };
   }>(path, async (req) =>
     scoped(req, "read", async ({ db, w, user, rights }) => {
+      const ctx = { db, w, user };
+      const own = req.query.settings === "1" && !automated(req);
+      const stamp = own ? await personalStamp(ctx) : undefined;
       const data =
-        String(rights.version) === req.query.since
+        String(rights.version) === req.query.since &&
+        (!own || req.query.personalStamp === stamp)
           ? { version: rights.version }
           : await library(db, w, user, rights.version);
+      if ("entries" in data) {
+        if (own) await addPersonal(ctx, master, data);
+        else {
+          const shared = new Set(data.entries.map((e) => e.id));
+          data.personal = data.personal.filter(
+            (v) => !v.environment || shared.has(v.environment),
+          );
+        }
+      }
       return req.query.settings === "1"
-        ? { ...data, tls: await tls(db, w, user) }
+        ? {
+            ...data,
+            personalStamp: stamp,
+            tls: await tls(db, w, user),
+            choices:
+              (
+                await db.query<{ choices: Choices }>(
+                  "SELECT COALESCE(json_object_agg(scope, CASE WHEN $3 AND EXISTS(SELECT 1 FROM personal_environments e WHERE e.id=environment_choices.environment) THEN NULL ELSE environment END ORDER BY scope),'{}'::json) AS choices FROM environment_choices WHERE workspace_id=$1 AND user_id=$2",
+                  [w, user, automated(req)],
+                )
+              ).rows[0]?.choices ?? {},
+          }
         : data;
     }),
+  );
+  app.post<{ Params: Params; Body: EnvironmentSelection | null }>(
+    path + "/environment",
+    async (req, reply) => {
+      await scoped(req, "personal", async ({ db, w, user }) => {
+        const input = req.body;
+        if (
+          !input ||
+          typeof input.scope !== "string" ||
+          !uuid.test(input.scope) ||
+          (input.environment !== null &&
+            (typeof input.environment !== "string" ||
+              !uuid.test(input.environment))) ||
+          (input.inherit !== undefined && typeof input.inherit !== "boolean")
+        )
+          throw new Problem("Invalid environment selection.");
+        const { scope, environment } = input;
+        const tree = await userTree({ db, w, user }, req, environment);
+        if (
+          scope !== w &&
+          !tree.some(
+            (e) => e.id === scope && ["folder", "collection"].includes(e.kind),
+          )
+        )
+          unavailable();
+        const chain = lineage(tree, scope === w ? null : scope);
+        if (
+          environment !== null &&
+          !tree.some((e) => e.id === environment && available(e, chain))
+        )
+          unavailable();
+        if (input.inherit) {
+          if (
+            scope === w ||
+            environment !== null ||
+            (
+              await db.query(
+                "SELECT 1 FROM personal_environments WHERE workspace_id=$1 AND user_id=$2 AND scope=$3",
+                [w, user, scope],
+              )
+            ).rowCount ||
+            tree.some((e) => e.kind === "environment" && e.parent === scope)
+          )
+            throw new Problem(
+              "Choose a local or ancestor environment for this scope.",
+            );
+          await db.query(
+            "DELETE FROM environment_choices WHERE workspace_id=$1 AND user_id=$2 AND scope=$3",
+            [w, user, scope],
+          );
+        } else
+          await db.query(
+            "INSERT INTO environment_choices(workspace_id,user_id,scope,environment) VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id,user_id,scope) DO UPDATE SET environment=excluded.environment",
+            [w, user, scope, environment],
+          );
+      });
+      return reply.code(204).send();
+    },
   );
   app.post<{ Params: Params; Body: { verify: boolean | null } | null }>(
     path + "/tls/:id",
@@ -425,7 +548,64 @@ export function restRoutes(
     },
   );
   app.get<{ Params: Params }>(path + "/items/:id", async (req) =>
-    scoped(req, "read", ({ db, w }) => detail(db, w, req.params.id)),
+    scoped(
+      req,
+      "read",
+      async (c) =>
+        (!automated(req) && (await personalDetail(c, master, req.params.id))) ||
+        detail(c.db, c.w, req.params.id),
+    ),
+  );
+  app.post<{ Params: Params; Body: Item }>(
+    path + "/personal-environments",
+    large,
+    async (req) =>
+      scoped(req, "personal", (c) => {
+        if (automated(req)) unavailable();
+        return savePersonal(c, master, req.body);
+      }),
+  );
+  app.delete<{ Params: Params; Body: { revision: number } | null }>(
+    path + "/personal-environments/:id",
+    async (req, reply) => {
+      await scoped(req, "personal", async (c) => {
+        if (automated(req)) unavailable();
+        await removePersonal(c, {
+          id: req.params.id,
+          revision: req.body?.revision ?? -1,
+        });
+      });
+      return reply.code(204).send();
+    },
+  );
+  app.post<{ Params: Params; Body: PublishEnvironment }>(
+    path + "/personal-environments/publish",
+    large,
+    async (req) =>
+      scoped(req, "write", (c) => {
+        if (automated(req)) unavailable();
+        return publish(c, master, req.body);
+      }),
+  );
+  app.post<{ Params: Params; Body: PersonalEnvironmentSelection }>(
+    path + "/personal-environments/delete-unassigned",
+    large,
+    async (req, reply) => {
+      await scoped(req, "personal", (c) => {
+        if (automated(req)) unavailable();
+        return deleteUnassigned(c, req.body);
+      });
+      return reply.code(204).send();
+    },
+  );
+  app.post<{ Params: Params; Body: ReassignEnvironments }>(
+    path + "/personal-environments/reassign",
+    large,
+    async (req) =>
+      scoped(req, "personal", (c) => {
+        if (automated(req)) unavailable();
+        return reassign(c, req.body);
+      }),
   );
   app.post<{ Params: Params; Body: Item }>(
     path + "/items",
@@ -536,7 +716,7 @@ export function restRoutes(
             if (verify !== undefined && typeof verify !== "boolean")
               throw new Problem("Invalid TLS setting.");
             validate(item, true);
-            const tree = await entries(db, w);
+            const tree = await userTree({ db, w, user }, req, environment);
             if (
               item.kind !== "request" ||
               (item.id &&
@@ -558,13 +738,24 @@ export function restRoutes(
                 ))
             )
               unavailable();
+            if (
+              env?.personal &&
+              req.body.personalRevision !== undefined &&
+              req.body.personalRevision !== env.revision
+            )
+              conflict();
+            if (env && !available(env, lineage(tree, item.parent)))
+              unavailable();
             const personal =
               native &&
               req.headers["x-tgam-automation"] === "mcp" &&
               (req.body as Execution & { withoutPersonal?: boolean })
                 .withoutPersonal
                 ? []
-                : await readValues(db, master, w, user, environment);
+                : [
+                    ...(env?.personal ? env.settings.variables : []),
+                    ...(await readValues(db, master, w, user, environment)),
+                  ];
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
               return {
@@ -586,7 +777,8 @@ export function restRoutes(
                 ...prepare(
                   item,
                   script?.hooks ? [] : parents,
-                  script?.shared ?? env?.settings.variables ?? [],
+                  script?.shared ??
+                    (env?.personal ? [] : (env?.settings.variables ?? [])),
                   script ? [...personal, ...script.temporary] : personal,
                   script?.literal,
                   (key, value) => {

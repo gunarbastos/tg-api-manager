@@ -1,3 +1,4 @@
+import { available } from "../../../common/api/environments.js";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
@@ -175,6 +176,7 @@ export async function resolveOAuth(
     unavailable();
   const parents = lineage(tree, item.parent);
   const chain = [...parents, item];
+  if (env && !available(env, chain)) unavailable();
   const auth = effective(chain).auth?.config;
   if (auth?.mode !== "OAuth 2.0" || !auth.key)
     throw new Problem("Select an OAuth configuration.");

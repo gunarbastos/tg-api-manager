@@ -102,7 +102,7 @@ export async function prepareChanges(
     const b = await parse(args);
     const result = plan(
       snapshot,
-      { ...b, format: "TGAM", version: "1.2" },
+      { ...b, format: "TGAM", version: "1.3" },
       (args.choices ?? {}) as Decisions,
       new Map(),
       args.activate === true,

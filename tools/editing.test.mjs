@@ -124,6 +124,7 @@ test("unfinished JSON comments reach the active review channel before any automa
   const tab = { item: { request }, files: new Map(), next: new Map() };
   const calls = [];
   const client = {
+    environmentFor: () => null,
     automation: {
       review: async (message) => {
         calls.push(message);

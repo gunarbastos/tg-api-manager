@@ -283,7 +283,7 @@ type Operation = Omit<OAuthCommand, "item" | "environment">;
 function send(c: Client, t: Tab, input: Operation, signal?: AbortSignal) {
   return c.call<OAuthStatus>(
     "/oauth",
-    { item: t.item, environment: c.environment, ...input },
+    { item: t.item, environment: c.environmentFor(t.item), ...input },
     "POST",
     signal,
   );
@@ -541,7 +541,7 @@ function Panel({
     if (!status || t.oauth) return;
     const controller = new AbortController(),
       signal = controller.signal;
-    const context = { item: t.item, environment: c.environment };
+    const context = { item: t.item, environment: c.environmentFor(t.item) };
     const popup =
       !desktop && input.op === "get" && config?.grant !== grants[1]
         ? window.open("about:blank", "_blank")

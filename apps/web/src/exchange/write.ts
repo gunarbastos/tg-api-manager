@@ -26,6 +26,7 @@ export const formats = [
   "OpenAPI 3.2.0",
   "OpenAPI 3.1.0",
   "Swagger UI ZIP",
+  "TGAM Native JSON 1.2",
   "TGAM Native JSON 1.1",
   "TGAM Native JSON 1.0",
 ] as const;
@@ -98,6 +99,15 @@ export function selectItems(
           " · flattened inherited headers and authorization. Variable expressions remain unresolved.",
       );
     }
+    if (u.kind === "environment" && u.parent && !opts.format.startsWith("TGAM"))
+      issues.push(
+        u.name +
+          " · " +
+          (opts.format.endsWith("Environment")
+            ? "environment scope"
+            : "scoped environment") +
+          " omitted. Use TGAM Native 1.3 to preserve ownership.",
+      );
     if (u.parent && !inc.has(u.parent)) {
       u.parent = null;
       issues.push(
@@ -458,7 +468,9 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
           body: e.output?.body,
         })),
       };
-    const item = items.filter((i) => i.parent === u.id).map(node);
+    const item = items
+      .filter((i) => i.parent === u.id && i.kind !== "environment")
+      .map(node);
     const common = { item, event, auth, variable: mapped(s.variables, false) };
     if (u.kind === "collection")
       return {
@@ -514,6 +526,12 @@ export function generate(
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
+    if (
+      opts.format !== "TGAM Native JSON" &&
+      packet.items.some((i) => i.kind === "environment" && i.parent)
+    )
+      throw Error("Scoped environments require TGAM Native 1.3.");
+    if (opts.format.endsWith("1.2")) packet.version = "1.2";
     if (opts.format.endsWith("1.1") || opts.format.endsWith("1.0")) {
       for (const u of packet.items) {
         const b = u.settings.book;

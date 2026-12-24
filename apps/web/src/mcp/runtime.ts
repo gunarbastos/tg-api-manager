@@ -86,6 +86,7 @@ function chunk(content: string, offset: number) {
   };
 }
 function describe(t: Tab, client: Client) {
+  const environment = client.environmentFor(t.item);
   return {
     draft: t.key,
     id: t.item.id,
@@ -94,7 +95,11 @@ function describe(t: Tab, client: Client) {
     revision: revision(t),
     savedRevision: t.item.revision,
     active: client.active === t && client.visible,
-    environment: client.environment,
+    environment: client.library.entries.some(
+      (e) => e.id === environment && e.personal,
+    )
+      ? null
+      : environment,
     modified: t.modified,
     conflict: t.conflict,
   };
@@ -418,7 +423,7 @@ export class Runtime {
     const clients = session.clients.filter((x) => x.workspace === w);
     const tabs = clients.flatMap((client) =>
       client.tabs
-        .filter((t) => !t.historical && !t.preview)
+        .filter((t) => !t.historical && !t.preview && !t.item.personal)
         .map((t) => ({ t, client })),
     );
     const live = tabs.find(({ t }) => t.key === args.draft);
@@ -763,9 +768,11 @@ export class Runtime {
     fields(a, original, item);
     if (item.kind !== "request") throw Error("Choose a request.");
     const t = makeTab(item, false);
-    c.environment =
+    c.automationEnvironment =
       args.environment === undefined
-        ? (live?.client.environment ?? null)
+        ? live
+          ? live.client.environmentFor(live.t.item)
+          : c.environmentFor(item)
         : args.environment === null
           ? null
           : (args.environment as string);
@@ -795,7 +802,7 @@ export class Runtime {
         },
       };
     }
-    const env = c.environment;
+    const env = c.environmentFor(item);
     if (name === "oauth_status" || name === "oauth_grant") {
       const auth = (op: string, stamp?: string, attempt?: string) =>
         c.call<OAuthStatus>("/oauth", {

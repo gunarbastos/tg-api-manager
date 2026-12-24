@@ -240,6 +240,21 @@ export async function smoke({
     row.click();
     if (!desktop) return "navigation";
   }
+  const originalSkin = document.documentElement.dataset.skin;
+  await click('[aria-label="Choose app skin"]');
+  const skins = document.querySelectorAll("#skins .skin-grid button");
+  if (skins.length !== 36) throw Error("Missing skins");
+  const preview = originalSkin === "nord" ? "Dracula" : "Nord";
+  (await wait(() => button(preview), "skin picker")).click();
+  await wait(
+    () => document.documentElement.dataset.skin === preview.toLowerCase(),
+    "skin preview",
+  );
+  await click('#skins [popovertargetaction="hide"]');
+  await wait(
+    () => document.documentElement.dataset.skin === originalSkin,
+    "restore skin",
+  );
   await click('.tree-link[title="Find products"]');
   const method = await wait(
     () => el('[aria-label="HTTP method"]'),
@@ -251,6 +266,20 @@ export async function smoke({
       (desktop ? "Desktop" : "Server")
   )
     throw Error("Wrong method or location");
+  const activeEnv = () => el('[aria-label="Active environment"]');
+  const setEnv = async (value) => {
+    const select = await wait(
+      () => !activeEnv()?.disabled && activeEnv(),
+      "environment selector",
+    );
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(
+      () => !activeEnv().disabled && activeEnv().value === value,
+      "saved selection",
+    );
+  };
+  if (activeEnv().value) await setEnv("");
   await click('[aria-label="Top and bottom"]');
   await wait(
     () => el('[aria-label="Top and bottom"][aria-pressed="true"]'),
@@ -284,8 +313,12 @@ export async function smoke({
     };
     const runLab = async (name) => {
       await openLab(name);
-      button("Send").click();
-      await wait(() => button("Send") && el(".response"), name + " completed");
+      const previous = button("Send");
+      previous.click();
+      await wait(
+        () => !previous.isConnected && button("Send") && el(".response"),
+        name + " completed",
+      );
       if (el(".execution [role=alert]")?.textContent)
         throw Error(
           "Lab failure: " + el(".execution [role=alert]").textContent,
@@ -631,7 +664,29 @@ export async function smoke({
     const packet = lab ? JSON.parse(lab) : sample;
     const main = packet.items.find((i) => i.kind === "collection").settings
       .book;
-    packet.version = "1.2";
+    packet.version = "1.3";
+    const parent = packet.items.find((i) => i.kind === "collection").id;
+    for (const api of ["North", "South"]) {
+      const key = parent + "-" + api;
+      const folder = unit("folder", api, key, parent);
+      const sub = unit("folder", "Nested", key + "-nested", key);
+      const env = unit("environment", "Test", key + "-env", key);
+      const probe = unit("request", "Probe " + api, key + "-probe", sub.id);
+      for (const i of [folder, sub, env, probe]) delete i.settings.book;
+      env.settings.auth.mode = "Inherit";
+      env.settings.variables = [
+        { key: "region", value: api, enabled: true, description: "" },
+      ];
+      probe.settings.headers = [
+        {
+          key: "X-Region",
+          value: "{{region}}",
+          enabled: true,
+          description: "",
+        },
+      ];
+      packet.items.push(folder, sub, env, probe);
+    }
     const picture = "assets/ff510bed-aec1-4e3b-9c1b-d6d6ec2df26f.gif";
     main.assets = {
       [picture]: {
@@ -657,6 +712,93 @@ export async function smoke({
     if (el(".exchange .tag")?.textContent === "Unchanged") {
       await click(".exchange header button");
     } else await confirmExchange("Apply import");
+    for (const api of ["North", "South"]) {
+      await openLab("Probe " + api);
+      const options = [...activeEnv().options].filter(
+        (o) => o.textContent === "Test",
+      );
+      const node = el('[aria-label="Environments for ' + api + '"]');
+      if (
+        options.length !== 1 ||
+        !options[0].parentElement.label.endsWith(" / " + api) ||
+        activeEnv().value ||
+        node?.getAttribute("aria-expanded") !== "false" ||
+        el('[aria-label="Environments for Nested"]')
+      )
+        throw Error("Unexpected scoped environments for " + api);
+      node.click();
+      const row = await wait(
+        () => node.closest(".environment-node").querySelector("[aria-pressed]"),
+        "environment row",
+      );
+      const probe = el('.tree-link[title="Probe ' + api + '"]');
+      const top = probe.getBoundingClientRect().top;
+      row.click();
+      await wait(
+        () => row.closest(".tree-row").dataset.active === "true",
+        "highlighted environment",
+      );
+      if (activeEnv().value)
+        throw Error("Single click activated an environment");
+      if (api === "North")
+        row.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+      else key(row, "Enter");
+      await wait(
+        () => activeEnv().value === options[0].value && !activeEnv().disabled,
+        "active tree selection",
+      );
+      if (
+        row.getAttribute("aria-pressed") !== "true" ||
+        !activeEnv().title.endsWith(" / " + api + " / Test") ||
+        probe.getBoundingClientRect().top !== top ||
+        node.getAttribute("aria-expanded") !== "true"
+      )
+        throw Error(
+          "Environment activation changed the tree or lost scope on " + api,
+        );
+    }
+    for (const api of ["North", "South"]) {
+      const probe = await runLab("Probe " + api);
+      if (probe.headers["x-region"] !== api)
+        throw Error("Wrong scoped environment on " + api);
+    }
+    const north = el('[aria-label="Environments for North"]').closest(
+      ".environment-node",
+    );
+    north.querySelector(".dots").click();
+    (
+      await wait(() => button("Duplicate as personal"), "personal copy")
+    ).click();
+    const privateRow = await wait(
+      () => north.querySelector('[data-personal="true"]'),
+      "saved personal copy",
+    );
+    await openLab("Probe North");
+    key(privateRow.querySelector(".tree-link"), "Enter");
+    await wait(
+      () =>
+        !activeEnv().disabled && activeEnv().title.startsWith("Personal · "),
+      "private selector",
+    );
+    if ((await runLab("Probe North")).headers["x-region"] !== "North")
+      throw Error("Private environment did not reach the request");
+    privateRow.querySelector(".dots").click();
+    (
+      await wait(
+        () => el(".environment-node .options .danger"),
+        "delete private copy",
+      )
+    ).click();
+    (
+      await wait(() => button("Delete environment"), "confirm private removal")
+    ).click();
+    await wait(
+      () =>
+        !el("dialog") &&
+        !north.querySelector('[data-personal="true"]') &&
+        !activeEnv().value,
+      "private deletion",
+    );
     const imported = await runLab(request);
     if (
       imported.method !== "QUERY" ||
@@ -1017,13 +1159,13 @@ export async function smoke({
   }
   if (!desktop) {
     const select = el('[aria-label="Active environment"]');
-    select.selectedIndex = 1;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await setEnv(select.options[1].value);
     (await wait(() => button("Send"), "send with environment")).click();
     await wait(
       () => response()?.textContent.includes("Bearer example-token"),
       "environment token",
     );
+    await setEnv("");
     await click('.tree-link[title="Slow"]');
     await wait(
       () => el('[aria-label="Request URL"]')?.value.endsWith("/slow"),

@@ -95,6 +95,7 @@ export function Preferences({
       <div className="option-grid">
         {Object.entries({
           theme: [
+            "Follow app",
             "TGAM Dark",
             "Light",
             "High Contrast Dark",
