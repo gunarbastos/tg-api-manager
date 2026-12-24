@@ -57,7 +57,15 @@ export interface Book {
   schemas?: Model[];
   publish?: Publication;
   foreign?: Partial<
-    Record<Phase, { source: string; format: string; converted: string }>
+    Record<
+      Phase,
+      {
+        source: string;
+        format: string;
+        converted: string;
+        events?: { code: string; enabled: boolean }[];
+      }
+    >
   >;
   originalBody?: string;
   unsupportedBody?: string;

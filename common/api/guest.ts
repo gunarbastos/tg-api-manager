@@ -1,4 +1,5 @@
 // Entrypoint compiled for the isolated QuickJS module. Never import into a host.
+import { equal } from "./interchange.js";
 import {
   resolveBase,
   encoded,
@@ -407,6 +408,18 @@ function expect(value: unknown) {
     toEqual: (v: unknown) => {
       assert(JSON.stringify(value) === JSON.stringify(v), "to equal", v);
     },
+    toDeepEqual: (v: unknown) => {
+      assert(equal(value, v), "to equal", v);
+    },
+    notToDeepEqual: (v?: unknown) => {
+      assert(!equal(value, v), "not to equal", v);
+    },
+    toBeOneOf: (v: unknown[]) => {
+      assert(Array.isArray(v) && v.includes(value), "to be one of", v);
+    },
+    toHaveProperty: (key: string) => {
+      assert(value != null && key in Object(value), "to have property", key);
+    },
     toBeGreaterThan: (v: number) => {
       assert(Number(value) > v, "to be greater than", v);
     },
@@ -803,6 +816,29 @@ function session(p: Program) {
   }
   const api = {
     ...scopes.api,
+    uuid() {
+      const value = p.uuids?.shift();
+      check(value, "UUID limit reached for this send");
+      return value;
+    },
+    formatDate(pattern: string) {
+      const now = new Date(Date.now() - (p.timezoneOffset ?? 0) * 60000);
+      const tokens: Record<string, number> = {
+        YYYY: now.getUTCFullYear(),
+        MM: now.getUTCMonth() + 1,
+        DD: now.getUTCDate(),
+        HH: now.getUTCHours(),
+        mm: now.getUTCMinutes(),
+        ss: now.getUTCSeconds(),
+      };
+      check(
+        !/[a-z]/i.test(pattern.replace(/YYYY|MM|DD|HH|mm|ss/g, "")),
+        "Unsupported date format",
+      );
+      return pattern.replace(/YYYY|MM|DD|HH|mm|ss/g, (k) =>
+        String(tokens[k]).padStart(k.length, "0"),
+      );
+    },
     request: req,
     run: Object.create(null) as Record<string, unknown>,
     get response() {

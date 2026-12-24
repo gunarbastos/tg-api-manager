@@ -1,19 +1,49 @@
 # Interchange and API documentation
 
-Use **Import** beside Collections or Library. Drop files, select a directory
-with local references or paste a document. **Analyze** rebuilds the preview
-after changes to the import options. Use an item's actions menu to import
-into it, export a branch or preview a collection. The menu beside Import
-contains workspace export and import history. Export always reads saved
-versions. Save the editor explicitly to include a draft.
+Use **Import** beside Collections or Library. Selecting or dropping files or
+choosing a folder starts analysis immediately. For text, expand **Paste JSON or
+YAML**, paste the document and click **Analyze**. Use **Import options** to
+configure analysis or enable **Review sensitive values**. Both sections start
+collapsed.
+
+Use an item's actions menu to import into it, export a branch or preview a
+collection. The menu beside Import contains workspace export and import
+history. Export reads saved versions. Save the editor to include a draft.
+
+## Reviewing an import
+
+The searchable list opens on **Needs review** when any items require a
+decision. Otherwise it shows **All items**. Select an item to see its details
+and actions. If two collections share a name, change one and click **Save
+name**. The preview advances to the next blocked item and returns to **All
+items** when the last issue is resolved. The footer counts affected items
+once, including those with unsaved drafts.
+
+TGAM combines the URL and separate **qryParams**. When a parameter repeats
+the URL's encoded value, TGAM preserves its spelling in the URL. When values
+disagree, choose **Use URL** or **Use qryParams** on the affected request.
+
+The warning icon marks items with script conversion issues. Filter by
+**Script warnings** to inspect the phase, expression and explanation on each
+item. Script warnings do not block import. **References** lists remote files
+for individual approval. **Import log** keeps the full conversion log.
+
+Use **Change source** to return to the source controls. **Apply** inside
+**Import options** refreshes the last analyzed files or pasted text and keeps
+compatible decisions. Before analysis it saves options for the next input.
+**Back to review** returns without analyzing new input.
+
+**Apply import** becomes available when there is work to apply and the count
+reaches zero. New items apply directly. Updates to existing items and deletions
+ask for confirmation. **Cancel** leaves the workspace untouched.
 
 ## Format choices
 
 | Files                   | Read                  | Write                                   | What to expect                                                                                                                                                                       |
 | ----------------------- | --------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0 through 1.3       | 1.3 default, compatible 1.0 through 1.2 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Restoration of enabled scripts requires a trust decision.                       |
+| TGAM Native JSON        | 1.0 through 1.3       | 1.3 default, compatible 1.0 through 1.2 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
 | Postman Collection JSON | 2.0, 2.1              | 2.1                                     | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                                   | Records and environments. Exclude QUERY or use Native. Examples and disabled variable states are not portable.                                                                       |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                                   | Records and environments. Exclude QUERY or use Native. Check example and script limitations in the export log.                                                                       |
 | Environment JSON        | Postman and Requestly | Postman and Requestly                   | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
 | OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default             | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
 | Swagger JSON or YAML    | 2.0                   | —                                       | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
@@ -32,8 +62,8 @@ and API descriptions. Requestly 1.1.0 bulk and environment imports use `meta.ver
 `parentId`. HTTP examples are attached to their request as unpublished
 inputs. Review reported losses, name conflicts and query differences.
 Long descriptions move to internal Markdown. File selections remain unbound.
-Configure secrets as personal overrides and review converted scripts before
-enabling them. The default conversion writes tokens to session variables.
+Review any [script conversion warnings](script-conversion.md). Shared
+environment writes target the selected environment.
 Requestly export continues to use the 1.0.0 records shape.
 Use Native to resume work in TGAM. IDs, revisions, generated defaults and
 formatting can differ after import.
@@ -44,7 +74,7 @@ Native 1.3 preserves collection and folder environments, including nested enviro
 
 Requestly and Postman environments default to the imported collection. If all requests are under one top-level folder, that folder owns the environments. For separate environment files, select a destination. When several collections are possible, review the parent on each environment before applying. External exports warn when scope is lost.
 
-To create a `baseUrl` environment per top-level OpenAPI server, enable **Create environments from OpenAPI servers** before analyzing. Review URL templates and select an environment before sending. With this option off, the first server remains a collection variable.
+To create a `baseUrl` environment per top-level OpenAPI server, enable **Create environments from OpenAPI servers** in **Import options** and click **Apply**. Review URL templates and select an environment before sending. With this option off, the first server remains a collection variable.
 
 ## Before applying an import
 
@@ -70,8 +100,8 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
 - Single braces denote path parameters. Empty and unset differ. Encoding is
   on by default. Double braces are ordinary TGAM variables. Check unresolved
   names in the preview and provide personal overrides after import where
-  appropriate. The normal variable lookup order still applies. For a raw
-  URL and a conflicting query list, choose which representation to keep.
+  appropriate. The normal variable lookup order still applies. For conflicting
+  values, choose the URL or qryParams.
   Turn off Content-Type inference to test a missing header.
 - Review recognized file slots and form fields before applying. A preserved
   unsupported body can still be sent as raw text, replaced temporarily or
@@ -79,19 +109,23 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
   **Review conversion** on compatible older bodies to compare the proposed
   rows before converting and saving. Original imported body retains the
   source for inspection. No source grants access to a local file.
-- Imported scripts stay disabled by default. A syntax walker translates a
-  subset of Postman and Requestly calls, keeps original lines as comments,
-  and stores source separately. Read both phases and check inherited scripts,
-  variable writes, test assertions and unsupported calls. Shared writes map
-  to session by default. Translation does not emulate either vendor runtime.
-  Only opt into retaining enabled native scripts for a trusted file. Existing
-  enabled ancestor scripts can still run on a later Send. Export of original
-  vendor code is opt-in and can activate code in another client.
-- Possible secrets are heuristics. Review all raw rows, bodies, examples,
-  Markdown and source text. Clear or replace an entire flagged value only
-  when that is what you intend. For a partial edit use the incoming JSON
-  editor or change the saved definition before exporting. Verify the final
-  output, including repeated copies. Only explicit actions replace content.
+- Scripts keep their activation state in the import dialog. A missing flag
+  means enabled. Analysis never executes scripts. On Send, inherited scripts
+  can run, redirect a request and change shared variables. The converter
+  checks syntax and known TGAM members. See the [translation matrix](script-conversion.md)
+  for supported patterns and gaps. Export to the original vendor includes
+  available original sources by default. Check warnings about edits, missing
+  sources and activation in the receiving client.
+- **Review sensitive values** is optional on import and export. Shared
+  variable definitions, including shared values marked secret, are retained.
+  The review groups repeated inline credentials and skips existing references.
+  Reveal a value or review its occurrences. **Keep**, **Extract to variable**
+  and **Clear** work on a single occurrence, a group or all eligible values.
+  Keep restores the original. Extraction stores the original text in a shared
+  folder or collection variable. It is visible to members and travels with
+  the collection. Clear removes the selected literal. Other copies, scripts
+  and unsupported fields can still contain the value. Review those manually.
+  Changes apply to this operation only. Turning off review discards its choices.
   Personal overrides, OAuth grants, private client secrets, installation
   credentials, sessions, TLS preferences, drafts and history are excluded.
   A literal pasted into shared text or a captured example is shared data.

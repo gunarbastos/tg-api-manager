@@ -164,9 +164,13 @@ tgam.test("Rejeição esperada", (resultado) => {
 
 `tgam.test(name, fn)` executa uma função síncrona e registra aprovação ou falha sem interromper o próximo teste. `tgam.assert(condition, message?)` lança uma exceção se a condição for falsa em contexto booleano. `tgam.expect(value)` oferece as verificações abaixo. Elas lançam uma exceção em caso de falha e retornam undefined em caso de sucesso.
 
+- `toDeepEqual(expected)` e `notToDeepEqual(expected)` comparam valores JSON sem considerar a ordem das chaves de objetos. A ordem dos elementos de listas importa.
+- `toHaveProperty(key)` inclui propriedades herdadas. `toBeOneOf(array)` verifica se o valor está na lista.
 - `toBe(expected)` usa Object.is. `toEqual(expected)` compara o texto JSON incluindo a ordem das chaves.
 - `toBeGreaterThan(number)` e `toBeLessThan(number)` comparam valores numéricos.
 - `toContain(value)` verifica se uma lista contém o valor ou se um texto contém o trecho. `toBeDefined()` rejeita undefined. `toBeTruthy()` verifica a conversão para verdadeiro.
+
+`tgam.uuid()` retorna um novo UUID v4 da reserva de 32 por envio. `tgam.formatDate("DD/MM/YYYY HH:mm:ss")` usa o deslocamento do fuso horário do cliente no momento do envio. Aceita `YYYY`, `MM`, `DD`, `HH`, `mm` e `ss` separados por pontuação ou espaços.
 
 `console.log(...values)`, `info`, `debug`, `warn` e `error` escrevem em Results. Registrar um erro não lança exceção. O relatório mostra origem, fase, duração e linha quando disponível. O tempo por origem mede o trabalho no interpretador. Os tempos de fase e total incluem a comunicação com o cliente. Uma exceção não tratada interrompe os scripts seguintes. Antes do envio impede a operação HTTP. Depois, mantém a resposta. Encerrar o processo pode perder registros pendentes.
 

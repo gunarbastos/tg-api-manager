@@ -54,6 +54,7 @@ export async function output(snapshot: Snapshot, args: Args) {
   );
   const result = generate(safe(snapshot) as Snapshot, selection, {
     ...initial,
+    original: false,
     ...(args.options as object),
     format,
     yaml: args.yaml === true,

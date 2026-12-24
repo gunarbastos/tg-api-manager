@@ -1,10 +1,11 @@
+import { run } from "./lib/guest.mjs";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
 import { samples } from "./interchange-lab.mjs";
 import { plan, pack } from "../dist/api/common/api/merge.js";
 import { newItem } from "../dist/api/common/api/rest.js";
-import { resolveBase } from "../dist/api/common/api/prepare.js";
+import { resolveBase, urlText } from "../dist/api/common/api/prepare.js";
 const server = await createServer({
   configFile: false,
   server: { middlewareMode: true, ws: false, hmr: false, watch: null },
@@ -14,8 +15,10 @@ const server = await createServer({
 after(() => server.close());
 const load = (n) => server.ssrLoadModule("/apps/web/src/exchange/" + n + ".ts");
 const { read } = await load("read");
+const { refreshAnalysis, reviewList } = await load("analysis");
 const { defaults } = await load("data");
-const { scan, replace } = await load("review");
+const { translate, validate } = await load("convert");
+const { scan, applyReview } = await load("review");
 globalThis.window = {};
 const { generate, initial } = await load("write");
 const files = samples();
@@ -45,8 +48,8 @@ const snapshot = {
 const ids = new Set(snapshot.items.map((x) => x.id));
 const output = (format, extra = {}) =>
   generate(snapshot, ids, { ...initial, format, ...extra });
-test("native round trip remaps OAuth, preserves QUERY and does not activate scripts", () => {
-  assert.match(native.issues.join(" "), /disabled by default/);
+test("native round trip remaps OAuth, preserves QUERY and respects explicit activation policy", () => {
+  assert.doesNotMatch(native.issues.join(" "), /disabled by default/);
   assert.ok(sent.rows.every((x) => !x.blocked));
   const a = sent.output.changes.find((x) => x.kind === "oauth");
   assert.equal(sent.output.changes.at(-1).settings.auth.key, a.id);
@@ -117,22 +120,28 @@ test("publication respects audience and preserves method, paths and schema closu
 test("vendor import separates scripts, URL choices, unsupported bodies and credentials", () => {
   const b = study("03-postman.json", "04-requestly.json", "07-env.json");
   assert.equal(b.mismatches.length, 1);
-  assert.equal(b.items[1].settings.scripts.post.enabled, false);
+  assert.equal(b.items[1].settings.scripts.post.enabled, true);
   assert.match(
     b.items[1].settings.scripts.post.code,
     /\/\/ pm.sessionUnsupported/,
   );
-  assert.match(b.items[1].settings.scripts.post.code, /tgam.session.set/);
+  assert.match(b.items[1].settings.scripts.post.code, /tgam.environment.set/);
   assert.match(b.items[2].settings.book.originalBody, /placeholder.txt/);
   assert.equal(b.items[2].request.mode, "Multipart");
   assert.equal(b.items[4].request.body, "hello");
-  assert.doesNotMatch(JSON.stringify(b), /EXCLUDE-ME/);
-  const finding = scan(b.items).find((f) =>
-    f.label.endsWith("headers / 0 / value"),
-  );
-  assert.ok(finding);
+  assert.match(JSON.stringify(b), /EXCLUDE-ME/);
+  const findings = scan(b.items);
+  assert.equal(findings.length, 1);
+  const [finding] = findings;
+  assert.match(finding.label, /headers.*Authorization/);
   assert.doesNotMatch(
-    JSON.stringify(replace(b.items, finding.path, "{{API_KEY}}")),
+    JSON.stringify(
+      applyReview(
+        b.items,
+        findings,
+        new Map([[finding.id, { action: "Clear", value: finding.value }]]),
+      ),
+    ),
     /DEMO-ONLY/,
   );
 });
@@ -195,7 +204,8 @@ test("export and reimport of environment files and supported Requestly records",
       [{ name: "vendor.json", content: exp.source }],
       defaults,
     );
-    assert.doesNotMatch(exp.source, /EXCLUDE-ME/);
+    if (format.includes("Environment"))
+      assert.equal(after.items[0].settings.variables[1].value, "EXCLUDE-ME");
     if (format.includes("Collection")) {
       assert.equal(after.items[1].request.method, "POST");
       assert.equal(after.items[1].request.body, "hello");
@@ -450,8 +460,11 @@ test("Requestly 1.1 bulk import preserves parents, typed HTTP inputs and example
   assert.equal(item("login").request.form[0].value, "client_credentials");
   assert.equal(item("login").settings.auth.mode, "Basic");
   assert.equal(item("login").settings.auth.value, "{{secret}}");
-  assert.equal(item("login").settings.scripts.post.enabled, false);
-  assert.match(item("login").settings.scripts.post.code, /tgam\.session\.set/);
+  assert.equal(item("login").settings.scripts.post.enabled, true);
+  assert.match(
+    item("login").settings.scripts.post.code,
+    /tgam\.environment\.set/,
+  );
   assert.equal(item("info").request.mode, "None");
   assert.equal(item("info").settings.auth.value, "{{token}}");
   assert.equal(item("info").settings.book.examples[0].publication, "None");
@@ -469,7 +482,7 @@ test("Requestly 1.1 bulk import preserves parents, typed HTTP inputs and example
   assert.ok(plan(blank, b, {}, new Map()).rows.every((x) => !x.blocked));
 });
 
-test("Requestly 1.1 environments exclude secret and machine-local values", () => {
+test("Requestly 1.1 environments preserve shared secrets and exclude machine-local values", () => {
   const env = {
     meta: { version: "1.1.0" },
     environments: [
@@ -490,13 +503,401 @@ test("Requestly 1.1 environments exclude secret and machine-local values", () =>
   assert.deepEqual(
     b.items[0].settings.variables.map((v) => [v.value, v.enabled]),
     [
-      ["", false],
+      ["sensitive", true],
       ["shared", false],
     ],
   );
-  assert.doesNotMatch(JSON.stringify(b), /sensitive|private/);
+  assert.doesNotMatch(JSON.stringify(b), /private/);
   env.meta.version = "9.0.0";
   assert.equal(parse().items.length, 0);
+});
+
+for (const [prefix, format] of [
+  ["rq", "Requestly"],
+  ["pm", "Postman"],
+]) {
+  test(format + " script conversion executes against the real guest", () => {
+    const convert = (code, phase) => {
+      const result = translate(
+        code.replaceAll("vendor.", prefix + "."),
+        format,
+        phase,
+      );
+      assert.deepEqual(result.warnings, []);
+      return result.code;
+    };
+    const before = convert(
+      [
+        'const moment=require("moment"), uuid=require("uuid");',
+        'vendor.request.body.raw = JSON.stringify({date:moment().format("DD/MM/YYYY HH:mm:ss"), id:uuid.v4(), method:vendor.request.method});',
+        'vendor.environment.set("saved", "one");',
+        'vendor.collectionVariables.set("collection",vendor.environment.get("saved"));',
+        'vendor.globals.set("root",vendor.collectionVariables.get("collection"));',
+        'vendor.variables.set("local",vendor.globals.get("root"));',
+        'tgam.assert(vendor.variables.has("local") && vendor.variables.get("local")==="one");',
+        'vendor.variables.unset("local");vendor.environment.unset("saved");',
+        'vendor.setEnvironmentVariable("legacy","a");vendor.environment.setEnvironmentVariable("legacy2","b");',
+        'postman.setEnvironmentVariable("legacy3","c");',
+      ].join("\n"),
+      "pre",
+    );
+    const after = convert(
+      [
+        'vendor.test("example",()=>{',
+        "vendor.response.to.have.status(422);",
+        "vendor.expect(vendor.response.statusCode).to.equal(vendor.response.code);",
+        'vendor.expect(vendor.response.text()).is.to.include("id","message");',
+        'vendor.expect(vendor.response.json()).to.have.property("id");',
+        "vendor.expect(vendor.response.json().id).to.be.oneOf([42,43]);",
+        "vendor.expect(vendor.response.json().id).to.below(43);",
+        "vendor.expect(vendor.response.json().id).to.above(41);",
+        "vendor.expect(vendor.response.json()).to.not.eql(null);",
+        "vendor.expect(vendor.response.json()).to.not.eql();",
+        "vendor.expect({a:1,b:2}).to.deep.equal({b:2,a:1});",
+        'vendor.expect(JSON.parse(vendor.request.body.raw).method).to.eql("QUERY");',
+        'vendor.expect(JSON.parse(vendor.request.body).method).to.equal("QUERY");',
+        'vendor.environment.set("result", vendor.response.json().id);',
+        "});",
+      ].join("\n"),
+      "post",
+    );
+    const id = crypto.randomUUID();
+    const [pre, post] = run(before, after, (p) => {
+      p.uuids = [id];
+      p.parents.push({
+        ...newItem("collection", null, "Collection"),
+        id: "col",
+      });
+      p.environment = {
+        ...newItem("environment", null, "Environment"),
+        id: "env",
+      };
+    });
+    assert.equal(pre.failure, undefined);
+    assert.equal(post.failure, undefined);
+    assert.equal(JSON.parse(pre.request.body).id, id);
+    assert.match(
+      JSON.parse(pre.request.body).date,
+      /^\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d$/,
+    );
+    assert.deepEqual(
+      post.events.map((x) => x.kind),
+      ["pass", "done"],
+      JSON.stringify(post.events),
+    );
+    assert.deepEqual(post.session, []);
+    assert.deepEqual(
+      post.changes.map((x) => [x.id, x.key, x.after.value]),
+      [
+        ["root", "root", "one"],
+        ["col", "collection", "one"],
+        ["env", "legacy", "a"],
+        ["env", "legacy2", "b"],
+        ["env", "legacy3", "c"],
+        ["env", "result", "42"],
+      ],
+    );
+  });
+}
+test("conversion diagnostics distinguish comments, literals, invalid syntax and unavailable operations", () => {
+  const ok = translate(
+    '/* pm.foo */ const x="rq.expect(1).to.equal(2)";',
+    "Postman",
+  );
+  assert.deepEqual(ok.warnings, []);
+  assert.match(ok.code, /"rq.expect\(1\).to.equal\(2\)";$/);
+  for (const input of [
+    "pm.sendRequest('test')",
+    "rq.response.json(",
+    "with({}){}",
+    "setTimeout(()=>{},1)",
+    "require('fs')",
+    "moment().add(1)",
+    "rq.request.body.raw='x'",
+    "pm.expect(0).to.satisfy(x=>x)",
+  ])
+    assert.ok(translate(input, "Postman").warnings.length, input);
+  assert.ok(validate("tgam.request.body.unknown()", "pre").length);
+  assert.ok(validate("tgam.response.json()", "pre").length);
+});
+test("URL and qryParams merge when separate, disabled or equivalent, and disagree only on conflicting values", () => {
+  const parse = (url, query) => {
+    const data = JSON.parse(files["03-postman.json"]);
+    data.item[0].request.url = { raw: "https://example.test" + url, query };
+    return read(
+      [{ name: "postman.json", content: JSON.stringify(data) }],
+      defaults,
+    );
+  };
+  const params = [
+    { key: "a", value: "a b" },
+    { key: "x", value: "1", disabled: true },
+    { key: "a", value: "" },
+  ];
+  for (const address of ["/", "/?a=a%20b&a", "/?a=a%20b&x=1&a="]) {
+    const b = parse(address, params);
+    assert.equal(b.mismatches.length, 0);
+    assert.deepEqual(
+      b.items[1].request.params.map((p) => [p.key, p.value, p.enabled]),
+      [
+        ["a", "a b", true],
+        ["x", "1", false],
+        ["a", "", true],
+      ],
+    );
+  }
+  assert.equal(parse("/?a=1", []).items[1].request.params[0].value, "1");
+  assert.equal(parse("/?a=1", [{ key: "a", value: "2" }]).mismatches.length, 1);
+});
+test("Requestly encoded qryParams keep the original wire URL, including spaces and colons", () => {
+  const url =
+    "http://{{device_ip}}/cgi-bin/global.cgi?action=setCurrentTime&time=2025-04-10%2015:41:30&x%20y=a%2Bb&x%20y=a+b&literal=%ZZ";
+  const queryParams = [
+    { key: "action", value: "setCurrentTime" },
+    { key: "time", value: "2025-04-10%2015:41:30", description: "clock" },
+    { key: "x%20y", value: "a+b" },
+    { key: "x y", value: "a+b" },
+    { key: "literal", value: "%ZZ" },
+  ];
+  const parse = () =>
+    read(
+      [
+        {
+          name: "clock.json",
+          content: JSON.stringify({
+            meta: { version: "1.1.0" },
+            records: [
+              { id: "camera", type: "collection", name: "Camera" },
+              {
+                id: "clock",
+                parentId: "camera",
+                type: "api",
+                name: "Clock",
+                data: {
+                  type: "http",
+                  request: { method: "GET", url, queryParams },
+                },
+              },
+            ],
+          }),
+        },
+      ],
+      defaults,
+    );
+  const b = parse();
+  assert.deepEqual(b.mismatches, []);
+  const request = b.items.find((i) => i.kind === "request").request;
+  assert.equal(urlText(request), url);
+  assert.equal(request.params[1].value, "2025-04-10 15:41:30");
+  assert.equal(request.params[1].description, "clock");
+  assert.deepEqual(
+    request.params.slice(2).map((p) => p.value),
+    ["a+b", "a b", "%ZZ"],
+  );
+  queryParams[1].value = "2025-04-10%2015:41:31";
+  assert.equal(parse().mismatches.length, 1);
+});
+
+test("option refresh keeps edits and URL decisions unless a new URL policy overrides them", () => {
+  const data = JSON.parse(files["03-postman.json"]);
+  delete data.info._postman_id;
+  delete data.item[0].id;
+  data.item[0].request.url = {
+    raw: "https://example.test/?a=1",
+    query: [{ key: "a", value: "2" }],
+  };
+  const source = [{ name: "input.json", content: JSON.stringify(data) }];
+  const ids = new Map();
+  const parse = (url) =>
+    read(source, { ...defaults, url }, structuredClone(ids));
+  const original = read(source, defaults, ids);
+  const current = structuredClone(original);
+  const request = current.items[1];
+  request.request.params = current.mismatches.shift().rawRows;
+  request.request.body = "manual";
+  const choices = { [request.id]: { name: "Manual name" } };
+  const again = refreshAnalysis(original, current, parse("Ask"), choices);
+  assert.deepEqual(again.choices, choices);
+  assert.deepEqual(again.batch.mismatches, []);
+  assert.equal(again.batch.items[1].request.params[0].value, "1");
+  const overridden = refreshAnalysis(
+    original,
+    current,
+    parse("Structured"),
+    choices,
+  );
+  assert.equal(overridden.batch.items[1].request.params[0].value, "2");
+  assert.equal(overridden.batch.items[1].request.body, "manual");
+  assert.notEqual(read(source, defaults).items[1].id, request.id);
+});
+
+test("script warnings count affected items independently of mandatory URL choices", () => {
+  const data = JSON.parse(files["03-postman.json"]);
+  data.item[0].event = ["prerequest", "test"].map((listen) => ({
+    listen,
+    script: { exec: ["setTimeout(() => {}, 1)"] },
+  }));
+  const batch = read(
+    [{ name: "case.json", content: JSON.stringify(data) }],
+    defaults,
+  );
+  const uid = batch.items[1].id;
+  const list = (choices) =>
+    reviewList(
+      plan(blank, batch, choices, new Map()).rows,
+      batch,
+      choices,
+      new Set(),
+      () => "Workspace",
+    );
+  const initial = list({});
+  assert.equal(initial.counts.get("Script warnings"), 1);
+  assert.equal(initial.unresolved, 1);
+  const issueRow = initial.entries.find((e) => e.id === uid);
+  assert.equal(issueRow.status, "Needs review");
+  assert.deepEqual(issueRow.issues.map((i) => i.phase).sort(), ["post", "pre"]);
+  assert.ok(
+    issueRow.issues.every(
+      (i) => i.expression === "setTimeout(…)" && i.message.includes("timers"),
+    ),
+  );
+  const skipped = list({ [uid]: { mode: "skip" } });
+  assert.equal(skipped.unresolved, 0);
+  assert.equal(skipped.counts.get("Script warnings"), 1);
+  batch.mismatches = [];
+  assert.equal(list({}).unresolved, 0);
+});
+
+test("value review keeps definitions and references, targets each literal once, and reverses edits", () => {
+  const items = study("03-postman.json").items;
+  const [collection, request] = items;
+  collection.settings.variables = [
+    { key: "imported_password", value: "existing", enabled: true },
+  ];
+  request.settings.headers.push(
+    { key: "X-API-Key", value: "{{api-key}}" },
+    { key: "Authorization", value: "Bearer {{token}}" },
+  );
+  request.request.body =
+    '{"password":"DEMO-ONLY", "token":"{{token}}","password":"other","id":9007199254740993}';
+  request.request.params = [
+    { key: "token", value: "DEMO-ONLY", raw: "token=DEMO-ONLY", enabled: true },
+  ];
+  const findings = scan(items);
+  assert.equal(findings.length, 4);
+  const choices = new Map(
+    findings.map((f) => [
+      f.id,
+      { action: "Extract to variable", value: f.value },
+    ]),
+  );
+  const [c, r] = applyReview(items, findings, choices);
+  assert.equal(c.settings.variables.length, 3);
+  const vars = new Map(c.settings.variables.map((f) => [f.key, f.value]));
+  const resolve = (s) =>
+    s.replace(/\{\{(.*?)\}\}/g, (m, k) => vars.get(k) ?? m);
+  assert.equal(resolve(r.request.body), request.request.body);
+  assert.equal(resolve(r.settings.headers[0].value), "Bearer DEMO-ONLY");
+  assert.equal(r.request.params[0].raw, undefined);
+  assert.equal(resolve(r.request.params[0].value), "DEMO-ONLY");
+  for (const d of choices.values()) d.action = "Clear";
+  assert.equal(
+    applyReview(items, findings, choices)[1].request.body,
+    '{"password":"", "token":"{{token}}","password":"","id":9007199254740993}',
+  );
+  for (const d of choices.values()) d.action = "Keep";
+  assert.deepEqual(applyReview(items, findings, choices), items);
+});
+test("Postman enabled and disabled hooks round trip with original source", () => {
+  const data = JSON.parse(files["03-postman.json"]);
+  data.item[0].event.push({
+    listen: "prerequest",
+    disabled: true,
+    script: { exec: ["pm.environment.set('x','y')"] },
+  });
+  const b = read(
+    [{ name: "test.json", content: JSON.stringify(data) }],
+    defaults,
+  );
+  const exported = generate(
+    { items: b.items, links: [] },
+    new Set(b.items.map((i) => i.id)),
+    { ...initial, format: "Postman Collection 2.1" },
+  );
+  const again = read(
+    [{ name: "again.json", content: exported.source }],
+    defaults,
+  );
+  assert.equal(again.items[1].settings.scripts.pre.enabled, false);
+  assert.equal(again.items[1].settings.scripts.post.enabled, true);
+  assert.equal(
+    again.items[1].settings.book.foreign.pre.source,
+    "pm.environment.set('x','y')",
+  );
+});
+
+test("mixed Postman events preserve disabled code without running it", () => {
+  const data = JSON.parse(files["03-postman.json"]);
+  data.item[0].event = [
+    { listen: "test", script: { exec: ["pm.test('enabled',()=>{});"] } },
+    {
+      listen: "test",
+      disabled: true,
+      script: { exec: ["throw Error('disabled')"] },
+    },
+  ];
+  const b = read(
+    [{ name: "events.json", content: JSON.stringify(data) }],
+    defaults,
+  );
+  const hook = b.items[1].settings.scripts.post;
+  assert.equal(hook.enabled, true);
+  assert.doesNotMatch(hook.code, /disabled/);
+  const exported = generate(
+    { items: b.items, links: [] },
+    new Set(b.items.map((i) => i.id)),
+    { ...initial, format: "Postman Collection 2.1" },
+  );
+  const events = exported.data.item[0].event;
+  assert.deepEqual(
+    events.map((e) => e.disabled),
+    [false, true],
+  );
+  assert.deepEqual(events[1].script.exec, data.item[0].event[1].script.exec);
+});
+test("opt-in extraction on export stores the value once and keeps the saved source intact", () => {
+  const items = study("03-postman.json").items;
+  const snapshot = { items: [blank.items[0], ...items], links: [] };
+  const ids = new Set(items.map((i) => i.id));
+  const source = JSON.stringify(items);
+  for (const format of ["TGAM Native JSON", "Postman Collection 2.1"]) {
+    const result = generate(snapshot, ids, { ...initial, format }, (units) => {
+      const findings = scan(units);
+      return applyReview(
+        units,
+        findings,
+        new Map(
+          findings.map((f) => [
+            f.id,
+            { value: f.value, action: "Extract to variable" },
+          ]),
+        ),
+      );
+    });
+    const after = read(
+      [{ name: "collection.json", content: result.source }],
+      defaults,
+    );
+    const variable = after.items
+      .find((i) => i.kind === "collection")
+      .settings.variables.find((v) => v.value === "DEMO-ONLY");
+    assert.ok(variable?.enabled);
+    assert.equal(
+      after.items.find((i) => i.kind === "request").settings.headers[0].value,
+      "Bearer {{" + variable.key + "}}",
+    );
+    assert.equal(JSON.stringify(items), source);
+  }
 });
 
 test("scoped environments retain identity and merge moves independently of edits", () => {
@@ -642,4 +1043,70 @@ test("external imports use the single folder, collection or reviewed destination
     ),
   );
   assert.deepEqual(spec.items[0].settings.variables, []);
+});
+
+test("refresh preserves environment placement and searchable paths for a collection with separate environment files", () => {
+  const source = [
+    {
+      name: "collection.json",
+      content: JSON.stringify({
+        meta: { version: "1.1.0" },
+        records: [{ id: "api", type: "collection", name: "Example" }],
+      }),
+    },
+    ...["Dev", "Staging", "Production"].map((name) => ({
+      name: name + ".json",
+      content: JSON.stringify({
+        meta: { version: "1.1.0" },
+        environments: [{ id: name, name, variables: {} }],
+      }),
+    })),
+  ];
+  const original = read(source, defaults);
+  const choices = {
+    "rq:Dev": { environmentParent: null },
+    "rq:api": { name: "Renamed" },
+  };
+  const fresh = read(source, { ...defaults, implicit: false });
+  const refreshed = refreshAnalysis(original, original, fresh, choices);
+  const planned = plan(blank, refreshed.batch, refreshed.choices, new Map());
+  const names = new Map(planned.output.changes.map((i) => [i.id, i.name]));
+  const listing = reviewList(
+    planned.rows,
+    refreshed.batch,
+    refreshed.choices,
+    new Set(),
+    (id) => names.get(id) ?? "Workspace",
+  );
+  assert.equal(listing.unresolved, 0);
+  assert.deepEqual(
+    listing.entries.map((e) => e.name),
+    ["Renamed", "Workspace / Dev", "Renamed / Staging", "Renamed / Production"],
+  );
+});
+
+test("generated OpenAPI server environments keep their decisions on option refresh", () => {
+  const source = [
+    {
+      name: "api.json",
+      content: JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "Example" },
+        servers: [{ url: "https://example.test" }],
+        paths: {},
+      }),
+    },
+  ];
+  const generated = new Map();
+  const options = { ...defaults, serverEnvironments: true };
+  const original = read(source, options, generated);
+  const env = original.items.find((i) => i.kind === "environment");
+  const choices = { [env.id]: { name: "Sandbox", environmentParent: null } };
+  const fresh = read(
+    source,
+    { ...options, media: false },
+    structuredClone(generated),
+  );
+  const refreshed = refreshAnalysis(original, original, fresh, choices);
+  assert.deepEqual(refreshed.choices, choices);
 });

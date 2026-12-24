@@ -149,6 +149,8 @@ async function run(
     throw new RequestError(409, "Environment changed. Review and send again.");
   const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
   const program: Program = {
+    timezoneOffset: new Date().getTimezoneOffset(),
+    uuids: Array.from({ length: 32 }, () => crypto.randomUUID()),
     files: files.metadata,
     id,
     item: { ...item, settings: { ...item.settings, book: {} } },

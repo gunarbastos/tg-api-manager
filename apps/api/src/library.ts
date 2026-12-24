@@ -102,7 +102,18 @@ function validBook(b: unknown) {
         !record(value) ||
         !Object.values(value).every(
           (p) =>
-            record(p) && text(p.format) && text(p.source) && text(p.converted),
+            record(p) &&
+            text(p.format) &&
+            text(p.source) &&
+            text(p.converted) &&
+            (p.events === undefined ||
+              (Array.isArray(p.events) &&
+                p.events.every(
+                  (event: unknown) =>
+                    record(event) &&
+                    text(event.code) &&
+                    typeof event.enabled === "boolean",
+                ))),
         )
       )
         return false;

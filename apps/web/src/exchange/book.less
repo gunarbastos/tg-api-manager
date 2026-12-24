@@ -38,6 +38,8 @@
     margin: 4px 0;
   }
   input[type="checkbox"] {
+    width: auto;
+    flex: none;
     accent-color: var(--ui-accent);
   }
   button {
@@ -211,5 +213,238 @@
   .studio .exchange .grid {
     grid-template-columns: 1fr;
     grid-template-rows: 37% 1fr;
+  }
+}
+
+.studio .exchange.import-review {
+  &:has(.source-stage) {
+    width: min(640px, 96vw);
+    height: fit-content;
+    max-height: 93vh;
+  }
+  header {
+    flex-wrap: wrap;
+  }
+  .source-stage {
+    padding: 12px 20px 16px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    .source-inputs {
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      border: none;
+      display: block;
+    }
+    .source-label {
+      color: var(--ui-detail);
+      max-height: 4.5em;
+      overflow: auto;
+    }
+    .drop {
+      padding: 16px;
+    }
+    .import-options > label.pick {
+      display: flex;
+      margin: 4px 0;
+      padding: 4px;
+    }
+    .option-fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      gap: 4px 12px;
+    }
+    .paste-source .cm-editor {
+      min-height: 128px;
+      max-height: 280px;
+    }
+  }
+  .grid {
+    grid-template-columns: minmax(252px, 33%) minmax(0, 1fr);
+  }
+  .grid > .import-items {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .list-tools {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--ui-line);
+    display: grid;
+    gap: 8px;
+    input,
+    select {
+      margin: 0;
+    }
+  }
+  .item-list {
+    flex: 1;
+    min-height: 0;
+    padding: 6px 8px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    .pick {
+      padding: 0;
+      border-radius: 5px;
+      button {
+        text-align: left;
+        display: flex;
+        align-items: center;
+        padding: 9px;
+        gap: 6px;
+        font-size: 13px;
+        border: 0;
+        small {
+          display: block;
+          font-size: 11px;
+          color: var(--ui-muted);
+          margin-top: 2px;
+        }
+        .warning {
+          font-size: 16px;
+        }
+        .blocked {
+          font-size: 11px;
+        }
+      }
+      &.active {
+        box-shadow: inset 3px 0 var(--ui-accent);
+      }
+    }
+  }
+  .rename {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 6px;
+    label {
+      flex: 1 1 130px;
+      min-width: 0;
+    }
+    button {
+      margin-bottom: 4px;
+    }
+  }
+  .script-warning {
+    background: var(--ui-warning-bg);
+    border-color: var(--ui-warning);
+    pre {
+      margin: 6px 0;
+      padding: 7px;
+    }
+    p {
+      margin: 0;
+    }
+  }
+  @media (max-width: 650px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 36% minmax(0, 1fr);
+    }
+    .list-tools {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+      padding: 7px;
+    }
+    header,
+    footer {
+      padding: 8px 12px;
+      gap: 5px;
+    }
+    header span {
+      display: none;
+    }
+    .versions {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  button {
+    min-width: 0;
+    max-width: calc(100% - 6px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    flex-wrap: wrap;
+  }
+  .source-status {
+    flex-wrap: wrap;
+    select {
+      flex: 1 1 110px;
+      width: auto;
+      max-width: 100%;
+    }
+  }
+  .grid > .review-pane {
+    container: review / size;
+    padding-top: 0;
+  }
+  // On short panes the wrapped toolbar must scroll away with the content.
+  @container review (min-height: 340px) {
+    .review-views {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+  }
+  .review-views {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: var(--ui-panel);
+    padding: 12px 0;
+    border-bottom: 1px solid var(--ui-line);
+    button {
+      margin: 0;
+      max-width: 100%;
+    }
+    button[aria-pressed="true"] {
+      color: var(--ui-text);
+      background: var(--ui-selected);
+      border-color: var(--ui-accent);
+    }
+  }
+  .pick button[aria-pressed] {
+    justify-content: space-between;
+    max-width: 100%;
+    span:first-child {
+      min-width: 0;
+      flex: 1 1 9em;
+    }
+  }
+  .review-pane .drafts {
+    max-height: 4.5em;
+    overflow: auto;
+  }
+  .item-review {
+    overflow-wrap: anywhere;
+  }
+}
+
+.studio .exchange {
+  .import-confirm {
+    max-width: min(430px, 90vw);
+    color: inherit;
+    background: var(--ui-panel);
+    border: 1px solid var(--ui-line);
+    border-radius: 8px;
+    padding: 20px;
+    &::backdrop {
+      background: #0009;
+    }
+  }
+  .sensitive {
+    overflow-wrap: anywhere;
+    button[aria-pressed="true"] {
+      background: var(--ui-selected);
+      border-color: var(--ui-accent);
+    }
+  }
+  &.import-review footer {
+    flex-wrap: wrap;
+    span {
+      margin-right: auto;
+    }
   }
 }

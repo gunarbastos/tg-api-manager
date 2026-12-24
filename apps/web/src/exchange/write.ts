@@ -47,7 +47,7 @@ export const initial: ExportOptions = {
   strategy: "Preserve hierarchy",
   registration: "",
   omit: [],
-  original: false,
+  original: true,
 };
 export function selectItems(
   s: Snapshot,
@@ -114,11 +114,6 @@ export function selectItems(
         u.name + " · parent omitted. Choose destination during import.",
       );
     }
-    if (
-      opts.format.startsWith("Requestly") &&
-      settings.variables.some((v) => !v.enabled)
-    )
-      issues.push(u.name + " · disabled variables omitted from Requestly.");
     if (opts.omit.includes("Variables")) settings.variables = [];
     if (opts.omit.includes("Scripts")) delete settings.scripts;
     if (opts.omit.includes("OAuth") && settings.auth.mode === "OAuth 2.0") {
@@ -251,17 +246,16 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
   const rq = opts.format.startsWith("Requestly");
   const vars = (s: Settings) =>
     Object.fromEntries(
-      s.variables
-        .filter((v) => v.enabled)
-        .map((v, id) => [
-          v.key,
-          {
-            id,
-            type: v.valueType ?? "string",
-            syncValue: v.value,
-            description: v.description,
-          },
-        ]),
+      s.variables.map((v, id) => [
+        v.key,
+        {
+          id,
+          type: v.valueType ?? "string",
+          syncValue: v.value,
+          isEnabled: v.enabled,
+          description: v.description,
+        },
+      ]),
     );
   if (opts.format.endsWith("Environment")) {
     const envs = items.filter((i) => i.kind === "environment");
@@ -288,7 +282,7 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
           key: f.key,
           value: f.value,
           enabled: f.enabled,
-          type: "default",
+          type: f.valueType === "secret" ? "secret" : "default",
         })),
         _postman_variable_scope: "environment",
       }
@@ -415,16 +409,20 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
           issues.push(u.name + " · original script differs from local edits.");
         scripts[phase === "pre" ? "preRequest" : "postResponse"] =
           original.source;
-        events.push({
-          listen: phase === "pre" ? "prerequest" : "test",
-          script: {
-            type: "text/javascript",
-            exec: original.source.split("\n"),
-          },
-        });
-        issues.push(
-          u.name + " · original scripts may be active in the destination.",
-        );
+        const parts = original.events;
+        const mixed =
+          parts?.some((e) => e.enabled) && parts.some((e) => !e.enabled);
+        for (const part of parts ?? [{ enabled: true, code: original.source }])
+          events.push({
+            listen: phase === "pre" ? "prerequest" : "test",
+            disabled: !hook.enabled || (mixed && !part.enabled),
+            script: { type: "text/javascript", exec: part.code.split("\n") },
+          });
+        if (rq && !hook.enabled)
+          issues.push(
+            u.name +
+              " · Requestly script strings cannot store disabled state. The destination may enable this script.",
+          );
       } else issues.push(u.name + " · " + phase + " script omitted.");
     }
     if (d.mode === "Multipart" || d.mode === "Binary")
@@ -504,9 +502,10 @@ export function generate(
   s: Snapshot,
   selected: Set<string>,
   opts: ExportOptions,
+  review: (items: Unit[]) => Unit[] = (items) => items,
 ) {
   const issues: string[] = [],
-    items = selectItems(s, selected, opts, issues);
+    items = review(selectItems(s, selected, opts, issues));
   const spec =
     opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
   let data: unknown;

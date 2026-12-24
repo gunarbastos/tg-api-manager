@@ -45,6 +45,8 @@ export interface Change {
   after: Field | null;
 }
 export interface Program {
+  uuids?: string[];
+  timezoneOffset?: number;
   files?: Record<string, { available: boolean; size: number }>;
   id: string;
   location: "desktop" | "server";

@@ -163,9 +163,13 @@ tgam.test("Expected rejection", (result) => {
 
 `tgam.test(name, fn)` runs a synchronous callback and records pass or failure without stopping the next test. `tgam.assert(condition, message?)` throws on a falsy condition. `tgam.expect(value)` returns these matchers, which throw on mismatch and otherwise return undefined.
 
+- `toDeepEqual(expected)` and `notToDeepEqual(expected)` compare JSON values independently of object key order. Array order matters.
+- `toHaveProperty(key)` includes inherited properties. `toBeOneOf(array)` checks membership.
 - `toBe(expected)` uses Object.is. `toEqual(expected)` compares JSON text including key order.
 - `toBeGreaterThan(number)` and `toBeLessThan(number)` compare numeric values.
 - `toContain(value)` checks an array member or substring. `toBeDefined()` rejects undefined. `toBeTruthy()` checks JavaScript truthiness.
+
+`tgam.uuid()` returns a fresh UUID v4 from the client pool of 32 per Send. `tgam.formatDate("DD/MM/YYYY HH:mm:ss")` uses the client's time zone offset at Send. Supported tokens are `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss` with punctuation or spaces.
 
 `console.log(...values)`, `info`, `debug`, `warn` and `error` write to Results. Logging an error does not throw. Results show the source, phase, time and available line information. Per-source times measure guest work. Phase and total times include client overhead. An uncaught error stops subsequent sources. A pre-request exception prevents HTTP. A post-response exception keeps the response. A terminated worker can lose pending logs.
 

@@ -1,12 +1,11 @@
 import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
-import { methods, field, type Settings } from "../../../../common/api/rest";
+import { methods, field } from "../../../../common/api/rest";
 import { blankOAuth } from "../../../../common/api/oauth";
 import type { Unit, Example } from "../../../../common/api/interchange";
 import {
   append,
   unit,
-  uid,
   str,
   text,
   val,
@@ -21,8 +20,8 @@ import {
 } from "./data";
 import { addScript } from "./convert";
 
-function variables(v: unknown, b: Batch) {
-  const fields = Array.isArray(v)
+function variables(v: unknown) {
+  return Array.isArray(v)
     ? rows(v)
     : Object.entries(obj(v)).map(([key, entry]) => {
         const e = obj(entry);
@@ -40,17 +39,14 @@ function variables(v: unknown, b: Batch) {
           description: text(e.description),
         };
       });
-  return fields.map((f) => {
-    if (f.valueType === "secret") {
-      b.issues.push(
-        f.key + " · secret excluded. Configure a personal override.",
-      );
-      return { ...f, value: "", enabled: false };
-    }
-    return f;
-  });
 }
-function auth(u: Unit, input: unknown, b: Batch, opts: Options) {
+function auth(
+  u: Unit,
+  input: unknown,
+  b: Batch,
+  opts: Options,
+  uid: () => string,
+) {
   const raw = obj(input);
   const mode = str(raw.type, str(raw.currentAuthType))
     .toLowerCase()
@@ -277,22 +273,45 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
   const q = rq ? r.queryParams : url.query;
   if (Array.isArray(q)) {
     const params = rows(q);
+    // qryParams can be supplied independently of the address. A disabled
+    // row stays disabled even when an exporter also included it in the URL.
+    const pairs = d.params.filter((x) => x.raw !== "");
     const active = params.filter((x) => x.enabled);
+    const same = (
+      a: (typeof params)[number] | undefined,
+      b: (typeof params)[number],
+    ) => {
+      if (!a) return false;
+      if (a.key === b.key && a.value === b.value) return true;
+      // Requestly can repeat the URL's encoded pairs verbatim in qryParams.
+      // Only normalize when the URL corroborates the value. Keep the URL row
+      // (including its spelling) so the sender never escapes a percent twice.
+      if (a.raw === undefined) return false;
+      const at = a.raw.indexOf("=");
+      const key = at < 0 ? a.raw : a.raw.slice(0, at);
+      const value = at < 0 ? "" : a.raw.slice(at + 1);
+      return (
+        (a.key === b.key || key === b.key) &&
+        (a.value === b.value || value === b.value)
+      );
+    };
+    const complete =
+      pairs.length === params.length &&
+      params.every((x, i) => same(pairs[i], x));
     let idx = 0;
     const matched = params.map((x) => {
-      if (!x.enabled) return x;
-      const prev = d.params[idx++];
-      return prev &&
-        prev.key === x.key &&
-        prev.value === x.value &&
-        !!prev.bare === !!x.bare
-        ? { ...prev, description: x.description }
+      if (!complete && !x.enabled) return x;
+      const prev = pairs[idx++];
+      return prev && same(prev, x)
+        ? { ...prev, enabled: x.enabled, description: x.description }
         : x;
     });
     const structured = urlText({ ...d, params: matched });
     if (
-      raw &&
-      (d.params.length !== active.length || structured !== urlText(d))
+      pairs.length &&
+      active.length &&
+      !complete &&
+      (pairs.length !== active.length || structured !== urlText(d))
     ) {
       const rawRows = [...d.params];
       params.forEach((x, j) => {
@@ -307,7 +326,12 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
           rows: matched,
         });
       d.params = o.url === "Raw" ? rawRows : matched;
-    } else d.params = matched;
+    } else if (active.length || complete || !pairs.length) d.params = matched;
+    else
+      d.params = [
+        ...pairs.filter((p) => !params.some((x) => same(p, x))),
+        ...params,
+      ];
   }
   u.request = d;
   u.settings.headers =
@@ -327,37 +351,43 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
   body(u, r, rq, o, b);
   return true;
 }
-function scripts(
-  s: Settings,
-  events: unknown,
-  rq: boolean,
-  b: Batch,
-  o: Options,
-) {
+function scripts(u: Unit, events: unknown, rq: boolean, b: Batch) {
   for (const phase of ["pre", "post"] as const) {
-    const code = rq
-      ? str(obj(events)[phase === "pre" ? "preRequest" : "postResponse"])
-      : list(events)
-          .map(obj)
-          .filter((e) => e.listen === (phase === "pre" ? "prerequest" : "test"))
-          .map((e) => {
-            const v = obj(e.script).exec;
-            return str(
-              v,
-              list(v)
-                .map((l) => str(l))
-                .join("\n"),
-            );
-          })
-          .join("\n");
-    addScript(
-      s,
+    const key = phase === "pre" ? "preRequest" : "postResponse";
+    const entries = rq
+      ? [obj(events)[key]]
+      : list(events).filter(
+          (e) => obj(e).listen === (phase === "pre" ? "prerequest" : "test"),
+        );
+    const parts = entries
+      .map((entry) => {
+        const event = obj(entry),
+          script = obj(event.script);
+        const v = rq ? (event.code ?? entry) : script.exec;
+        return {
+          code: str(
+            v,
+            list(v)
+              .map((l) => str(l))
+              .join("\n"),
+          ),
+          enabled: ![event, script, ...(rq ? [obj(events)] : [])].some(
+            (x) =>
+              x.disabled === true ||
+              x.enabled === false ||
+              x.isEnabled === false,
+          ),
+        };
+      })
+      .filter((x) => x.code.trim());
+    const warnings = addScript(
+      u.settings,
       phase,
-      code,
       rq ? "Requestly" : "Postman",
-      b.issues,
-      o.privateWrites,
+      parts,
     );
+    for (const warning of warnings)
+      b.scriptIssues.push({ id: u.id, phase, ...warning });
   }
 }
 export function requestly11(input: Obj) {
@@ -445,7 +475,12 @@ function requestlyAuth(input: unknown) {
   }
 }
 
-export function collection(input: Obj, b: Batch, o: Options) {
+export function collection(
+  input: Obj,
+  b: Batch,
+  o: Options,
+  uid: () => string,
+) {
   const info = obj(input.info);
   if (
     input._postman_variable_scope === "environment" ||
@@ -463,7 +498,7 @@ export function collection(input: Obj, b: Batch, o: Options) {
         "postman:env:" + str(input.id, uid()),
       ),
     );
-    u.settings.variables = variables(input.values, b);
+    u.settings.variables = variables(input.values);
     return;
   }
   const modern = requestly11(input);
@@ -478,7 +513,7 @@ export function collection(input: Obj, b: Batch, o: Options) {
           "rq:" + str(env.id, uid()),
         ),
       );
-      u.settings.variables = variables(env.variables, b);
+      u.settings.variables = variables(env.variables);
     }
     const records = list(input.records)
       .map(obj)
@@ -519,7 +554,7 @@ export function collection(input: Obj, b: Batch, o: Options) {
           u.name + " · long description retained in internal Markdown.",
         );
       }
-      u.settings.variables = variables(data.variables, b);
+      u.settings.variables = variables(data.variables);
       u.settings.headers = rows(data.headers);
       if (u.kind === "request") {
         if (
@@ -534,8 +569,8 @@ export function collection(input: Obj, b: Batch, o: Options) {
           continue;
         requests.set(u.id, u);
       }
-      auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o);
-      scripts(u.settings, data.scripts, true, b, o);
+      auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o, uid);
+      scripts(u, data.scripts, true, b);
       append(b, u);
     }
     // Examples may precede their owning request in a bulk export.
@@ -596,10 +631,10 @@ export function collection(input: Obj, b: Batch, o: Options) {
     u.description = text(
       parent ? (r.description ?? obj(r.request).description) : info.description,
     );
-    u.settings.variables = variables(r.variable, b);
+    u.settings.variables = variables(r.variable);
     if (u.kind === "request" && !request(u, r.request, false, o, b)) return;
-    auth(u, r.auth ?? obj(r.request).auth, b, o);
-    scripts(u.settings, r.event, false, b, o);
+    auth(u, r.auth ?? obj(r.request).auth, b, o, uid);
+    scripts(u, r.event, false, b);
     for (const v of list(r.response).map(obj)) {
       const e: Example = {
         id: str(v.id, uid()),

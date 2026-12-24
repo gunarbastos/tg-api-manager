@@ -642,12 +642,12 @@ export async function smoke({
     sample.items[1].settings.scripts = {
       pre: {
         code: 'throw new Error("must stay disabled")',
-        enabled: true,
+        enabled: false,
         inheritance: {},
       },
     };
     const confirmExchange = async (label) => {
-      await click(".exchange footer input");
+      if (label !== "Apply import") await click(".exchange footer input");
       (
         await wait(() => {
           const b = button(label);
@@ -656,7 +656,204 @@ export async function smoke({
       ).click();
       await wait(() => !el(".exchange"), "finished " + label);
     };
+    // A long conversion log must never hide the selected conflict or URL decisions.
+    (await wait(() => button("Import"), "review import")).click();
+    const pasteSource = async () => {
+      const paste = await wait(
+        () => el(".exchange .paste-source"),
+        "paste source",
+      );
+      if (paste.open || el(".exchange .import-options").open)
+        throw Error("Source sections must start closed");
+      paste.querySelector("summary").click();
+      await wait(
+        () => button("Analyze") && paste.contains(button("Analyze")),
+        "Analyze inside paste",
+      );
+    };
+    await pasteSource();
+    const reviewInput = await wait(
+      () => el('.exchange [aria-label="Paste JSON or YAML"]'),
+      "review source",
+    );
+    replaceCode(
+      reviewInput,
+      JSON.stringify({
+        meta: { version: "1.1.0" },
+        records: [
+          { type: "collection", id: "first", name: "Duplicate" },
+          { type: "collection", id: "second", name: "Duplicate" },
+          {
+            type: "api",
+            id: "url",
+            parentId: "first",
+            name: "Query choice " + "x".repeat(120),
+            data: {
+              type: "http",
+              scripts: { postResponse: "setTimeout(() => {}, 1000)" },
+              request: {
+                method: "GET",
+                url: "https://example.test/?value=original",
+                headers: [{ key: "Authorization", value: "Bearer TEST-VALUE" }],
+                queryParams: [{ key: "value", value: "structured" }],
+              },
+            },
+          },
+          ...Array.from({ length: 100 }, (_, i) => ({
+            type: "unsupported",
+            name: "Notice " + i,
+          })),
+        ],
+      }),
+    );
+    (
+      await wait(
+        () => !button("Analyze")?.disabled && button("Analyze"),
+        "review analysis",
+      )
+    ).click();
+    const filter = ".exchange .list-tools select";
+    await wait(
+      () =>
+        el(filter)?.value === "Needs review" &&
+        el('.exchange [data-import-id="rq:first"][aria-pressed=true]'),
+      "first blocked item",
+    );
+    if (
+      el(".exchange .drop") ||
+      !el(".exchange footer").textContent.includes("3 unresolved")
+    )
+      throw Error("Incorrect initial review");
+    const longRow = el('.exchange [data-import-id="rq:url"]');
+    const listPane = longRow.closest(".grid > div");
+    if (
+      listPane.scrollWidth > listPane.clientWidth ||
+      longRow.scrollWidth > longRow.clientWidth ||
+      longRow.scrollHeight > longRow.clientHeight
+    )
+      throw Error("Long import name overflows its button or pane");
+    await click('.exchange [data-import-id="rq:second"]');
+    await wait(
+      () => el('.exchange [data-import-id="rq:second"][aria-pressed="true"]'),
+      "next blocked item",
+    );
+    button("Import log (101)").click();
+    await wait(
+      () => el(".review-pane")?.textContent.includes("Notice 99"),
+      "full warning log",
+    );
+    const pane = el(".review-pane");
+    pane.scrollTop = pane.scrollHeight;
+    if (!pane.scrollTop) throw Error("Expected a long import log");
+    await click('.exchange [data-import-id="rq:first"]');
+    const nameField = ".item-review label input";
+    const conflictInView = () => {
+      const item = el(".item-review");
+      const field = el(nameField);
+      return (
+        item?.innerText.includes("Name conflict") &&
+        field?.getClientRects().length &&
+        field.getBoundingClientRect().bottom <=
+          pane.getBoundingClientRect().bottom &&
+        pane.scrollTop === 0
+      );
+    };
+    await wait(conflictInView, "visible name conflict");
+    button("Import log (101)").click();
+    await wait(() => el(".item-review").hidden, "reopen log");
+    await click('.exchange [data-import-id="rq:first"]');
+    await wait(conflictInView, "reselect current item from log");
+    input(nameField, "Different");
+    (
+      await wait(
+        () => !button("Save name")?.disabled && button("Save name"),
+        "commit rename",
+      )
+    ).click();
+    await wait(
+      () =>
+        el('.exchange [data-import-id="rq:url"][aria-pressed=true]') &&
+        button("Use URL"),
+      "advance to URL choice",
+    );
+    if (
+      el(".exchange footer input") ||
+      !el(".exchange footer").textContent.includes("1 unresolved")
+    )
+      throw Error("Incorrect review count or unexpected acknowledgement");
+    if (!button("Apply import").disabled)
+      throw Error("Unresolved URL allowed import");
+    button("Use URL").click();
+    await wait(
+      () =>
+        el(filter).value === "All items" &&
+        el(".exchange footer").textContent.includes("0 unresolved") &&
+        !button("Apply import").disabled,
+      "review complete",
+    );
+    const selectFilter = (value) => {
+      const node = el(filter);
+      node.value = value;
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    selectFilter("Script warnings");
+    await wait(
+      () =>
+        el(".item-review .script-warning")?.textContent.includes(
+          "setTimeout",
+        ) && el(".item-list [aria-label='Script warnings']"),
+      "script warning on request",
+    );
+    if (
+      document.querySelectorAll(".item-list button").length !== 1 ||
+      button("Apply import").disabled
+    )
+      throw Error("Script warning filter");
+    selectFilter("All items");
+    input(".list-tools input", "Different");
+    await wait(
+      () => el(nameField)?.value === "Different",
+      "search renamed collection",
+    );
+    button("Change source").click();
+    await click(".import-options summary");
+    if (!el(".import-options button").disabled)
+      throw Error("Options already dirty");
+    const optional = [...document.querySelectorAll(".exchange label")]
+      .find((l) => l.textContent.includes("Review sensitive values"))
+      ?.querySelector("input");
+    if (!optional || optional.checked || button("Sensitive values"))
+      throw Error("Sensitive review must be opt-in");
+    optional.click();
+    (
+      await wait(
+        () =>
+          !el(".import-options button")?.disabled &&
+          el(".import-options button"),
+        "apply changed options",
+      )
+    ).click();
+    await wait(
+      () =>
+        button("Sensitive values") &&
+        !button("Apply import").disabled &&
+        el(nameField)?.value === "Different",
+      "retained URL decision and rename",
+    );
+    button("Sensitive values").click();
+    for (const label of ["Extract all to variables", "Clear all", "Keep all"]) {
+      (await wait(() => button(label), label)).click();
+      await wait(
+        () => button(label)?.getAttribute("aria-pressed") === "true",
+        label + " selected",
+      );
+    }
+    if (button("Apply import").disabled)
+      throw Error("Optional review blocked Apply");
+    await click(".exchange footer button");
+    await wait(() => !el(".exchange"), "cancel review");
     (await wait(() => button("Import"), "import action")).click();
+    await pasteSource();
     const area = await wait(
       () => el('.exchange [aria-label="Paste JSON or YAML"]'),
       "import dialog",
@@ -703,15 +900,50 @@ export async function smoke({
       )
     ).click();
     await wait(
-      () =>
-        el(".exchange footer")?.textContent.includes("2 changes") ||
-        el(".exchange .warning") ||
-        el(".exchange .tag"),
+      () => el(".exchange .item-list button") && button("Apply import"),
       "import preview",
     );
+    for (const api of ["North", "South"]) {
+      if (!el(".exchange .item-list").textContent.includes(api + " / Test"))
+        throw Error("Missing environment path in import list for " + api);
+    }
     if (el(".exchange .tag")?.textContent === "Unchanged") {
-      await click(".exchange header button");
+      await click(".exchange footer button");
     } else await confirmExchange("Apply import");
+    // Reimporting a changed collection prompts before committing. Back keeps the plan.
+    (await wait(() => button("Import"), "reimport action")).click();
+    await pasteSource();
+    const reimport = await wait(
+      () => el('.exchange [aria-label="Paste JSON or YAML"]'),
+      "reimport dialog",
+    );
+    packet.items.find((i) => i.kind === "collection").name += " changed";
+    replaceCode(reimport, JSON.stringify(packet));
+    (
+      await wait(
+        () =>
+          button("Analyze") && !button("Analyze").disabled && button("Analyze"),
+        "reimport analysis",
+      )
+    ).click();
+    (
+      await wait(
+        () =>
+          button("Apply import") &&
+          !button("Apply import").disabled &&
+          button("Apply import"),
+        "ready to update",
+      )
+    ).click();
+    (
+      await wait(() => button("Back to review"), "confirm existing changes")
+    ).click();
+    await wait(
+      () => !button("Confirm import") && button("Apply import"),
+      "back to unchanged plan",
+    );
+    await click(".exchange footer button");
+    await wait(() => !el(".exchange"), "cancel update");
     for (const api of ["North", "South"]) {
       await openLab("Probe " + api);
       const options = [...activeEnv().options].filter(
@@ -805,7 +1037,7 @@ export async function smoke({
       imported.body !== (lab ? '{"category":"books"}' : '{"lab":true}') ||
       (lab &&
         (!imported.url.includes("a%2Fb?tag=a&tag=b&flag&empty=") ||
-          imported.headers["x-lab"]))
+          imported.headers["x-lab"] !== "active"))
     )
       throw Error("Imported QUERY wire data");
     await click('[aria-label="Actions for ' + collection + '"]');

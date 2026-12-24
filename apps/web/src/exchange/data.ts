@@ -66,7 +66,6 @@ export interface Options {
   media: boolean;
   serverEnvironments: boolean;
   group: "Tags" | "Paths" | "Flat";
-  privateWrites: boolean;
   registration: string;
   url: "Ask" | "Raw" | "Structured";
   apiKey: string;
@@ -76,7 +75,6 @@ export const defaults: Options = {
   media: true,
   serverEnvironments: false,
   group: "Tags",
-  privateWrites: true,
   registration: "Both",
   url: "Ask",
   apiKey: "",
@@ -88,9 +86,16 @@ export interface Mismatch {
   rawRows: Field[];
   rows: Field[];
 }
+export interface ScriptIssue {
+  id: string;
+  phase: "pre" | "post";
+  expression: string;
+  message: string;
+}
 export interface Batch {
   items: Unit[];
   issues: string[];
+  scriptIssues: ScriptIssue[];
   mismatches: Mismatch[];
   source: string;
   complete: boolean;

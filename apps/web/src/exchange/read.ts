@@ -1,6 +1,7 @@
+import { validate } from "./convert";
 import { parseDocument } from "yaml";
 import { validTree, type Unit } from "../../../../common/api/interchange";
-import { definition, obj, str, type Batch, type Options } from "./data";
+import { definition, obj, str, uid, type Batch, type Options } from "./data";
 import { collection, requestly11 } from "./collections";
 import { openapi } from "./spec";
 
@@ -8,12 +9,17 @@ export interface Source {
   name: string;
   content: string;
 }
-export function read(sources: Source[], options: Options) {
+export function read(
+  sources: Source[],
+  options: Options,
+  generated = new Map<string, string>(),
+) {
   const b: Batch = {
     items: [],
     source: "external",
     complete: false,
     issues: [],
+    scriptIssues: [],
     mismatches: [],
     remote: [],
   };
@@ -45,8 +51,18 @@ export function read(sources: Source[], options: Options) {
   // An approved remote resource supplies references only. It is never a second import root.
   for (const [name, x] of docs) {
     if (/^https?:\/\//i.test(name)) continue;
-    const start = b.items.length;
+    const start = b.items.length,
+      mismatches = b.mismatches.length,
+      diagnostics = b.scriptIssues.length;
     const d = obj(x);
+    // Keep generated identities scoped to this analysis and its option refreshes.
+    let sequence = 0;
+    function id(identity?: string) {
+      const key = JSON.stringify([name, identity ?? sequence++]);
+      const value = generated.get(key) ?? uid();
+      generated.set(key, value);
+      return value;
+    }
     try {
       if (d.format === "TGAM") {
         if (
@@ -71,12 +87,18 @@ export function read(sources: Source[], options: Options) {
           )
             throw Error("Invalid native definition.");
           b.items.push(u);
+          for (const phase of ["pre", "post"] as const) {
+            const hook = u.settings.scripts?.[phase];
+            if (!hook) continue;
+            for (const warning of validate(hook.code, phase))
+              b.scriptIssues.push({ id: u.id, phase, ...warning });
+          }
         }
       } else if (d.openapi || d.swagger) {
         bundle(name, d, docs, b, used);
-        openapi(d, b, options);
+        openapi(d, b, options, id);
       } else if (d.info || d.schema_version || d.values || requestly11(d))
-        collection(d, b, options);
+        collection(d, b, options, id);
       else continue;
       if (d.format !== "TGAM") {
         const added = b.items.slice(start);
@@ -86,6 +108,8 @@ export function read(sources: Source[], options: Options) {
       used.add(name);
     } catch (e) {
       b.items.length = start;
+      b.mismatches.length = mismatches;
+      b.scriptIssues.length = diagnostics;
       b.issues.push(
         name + " · " + (e instanceof Error ? e.message : "Invalid definition"),
       );
@@ -110,6 +134,16 @@ export function read(sources: Source[], options: Options) {
   if (b.items.length > 10000)
     throw Error("Maximum 10,000 definitions per import.");
   if (b.issues.length) b.complete = false;
+  const names = new Map(b.items.map((i) => [i.id, i.name]));
+  for (const issue of b.scriptIssues)
+    b.issues.push(
+      [
+        names.get(issue.id),
+        issue.phase === "pre" ? "Pre-request script" : "Post-response script",
+        issue.expression,
+        issue.message,
+      ].join(" · "),
+    );
   if (!validTree(b) || JSON.stringify(b).length > 134217728)
     throw Error("Expanded document exceeds import limits.");
   for (const u of b.items) {
@@ -120,11 +154,6 @@ export function read(sources: Source[], options: Options) {
       )
     )
       throw Error("Invalid definition in " + u.name);
-    if (u.settings.scripts)
-      b.issues.push(
-        u.name +
-          " · imported scripts require review and are disabled by default.",
-      );
   }
   return b;
 }

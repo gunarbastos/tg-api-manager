@@ -6,14 +6,12 @@ profile for collaboration. In the standalone desktop app add the supplied
 web origin as a server. Leave the active environment unset initially.
 
 1. Import **01-lab.tgam.json**. Inspect Search and Find by category.
-   Cancel. No collection should appear. Analyze it again, leave script
-   activation off and apply. Six shared items include Lab OAuth.
+   Cancel. No collection should appear. Analyze it again and apply at zero unresolved. Six shared items include Lab OAuth.
 2. Open Find by category. Send QUERY. The result should include a JSON
    books filter and the URL `/products/a%2Fb?tag=a&tag=b&flag&empty=`.
-   The disabled debug row and X-Lab header should be absent. Expect
+   The disabled debug row should be absent. Expect X-Lab to be active. Expect
    `executionHost` to be `server` on web and `desktop` in the app. Send
-   the same saved item from the other client. Enable the reviewed pre
-   and post scripts and send again. Check X-Lab and the passing test.
+   the same saved item from the other client. Check X-Lab and the passing test.
 3. Inspect the two child examples and the Examples tab. Capture a response.
    Confirm publication defaults to None. Save. In Swagger UI review Full
    for Books and None for Private sample. Preview the collection. Expect
@@ -38,11 +36,18 @@ web origin as a server. Leave the active environment unset initially.
    appear. Resolve the conflict and apply, then use **Import history** to
    undo before any other save. Repeat and make a later save. Undo should
    now be unavailable.
-7. Inspect **03-postman.json**. Choose between raw and structured query
-   rows. Review the dummy bearer value, original source, conversion warning
-   and inactive script. Inspect the unsupported upload as raw text. No file
-   is read. Use **04-requestly.json** for a simple POST round trip.
-   **07-env.json** should exclude the marked secret.
+7. Check that **Paste JSON or YAML** and **Import options** start closed.
+   Select **03-postman.json**. Expect the preview to open automatically with
+   **Needs review** selected. Choose between URL and qryParams on the affected
+   request. Confirm the count drops to zero and **Apply import** becomes
+   available. Check the **Script warnings** filter and **Import log**. Inspect
+   the enabled script and original source. Open **Change source**, expand
+   **Import options**, enable **Review sensitive values** and click **Apply**.
+   Verify the URL choice survived. Try Extract all, Clear all and Keep all and
+   inspect the proposed changes. Confirm the bearer value and other request
+   fields survive Keep. Check that uploads never read local files. Use
+   **04-requestly.json** for a simple POST round trip. **07-env.json** should
+   retain the shared value marked secret.
 8. Choose **05-api.yaml** alone, then with **model.yaml**. The unresolved
    reference should disappear and a reusable model appear. Include
    **06-broken.yaml** for partial input diagnostics. Check that the bad file

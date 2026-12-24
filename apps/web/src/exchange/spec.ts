@@ -11,7 +11,6 @@ import type {
 import {
   append,
   unit,
-  uid,
   str,
   text,
   val,
@@ -36,7 +35,12 @@ export function infer(v: unknown): Obj {
     };
   return { type: Number.isInteger(v) ? "integer" : typeof v };
 }
-export function openapi(doc: Obj, b: Batch, o: Options) {
+export function openapi(
+  doc: Obj,
+  b: Batch,
+  o: Options,
+  uid: (identity?: string) => string,
+) {
   const v2 = doc.swagger === "2.0";
   if (!v2 && !/^3\.[012]\.\d+$/.test(str(doc.openapi)))
     throw Error("Unsupported OpenAPI version.");
@@ -86,7 +90,10 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
     const key = parent + "/" + name;
     let f = folders.get(key);
     if (!f) {
-      f = append(b, unit("folder", name, parent, o.apiKey ? key : uid()));
+      f = append(
+        b,
+        unit("folder", name, parent, o.apiKey ? key : uid("folder:" + key)),
+      );
       folders.set(key, f);
     }
     return f.id;
@@ -129,7 +136,9 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
           "request",
           str(op.summary) || id || path,
           parent,
-          o.apiKey && id ? c.id + "#" + id : uid(),
+          o.apiKey && id
+            ? c.id + "#" + id
+            : uid(JSON.stringify([method, path])),
         ),
       );
       const pub: Publication = {
@@ -332,7 +341,7 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
   }
   if (o.serverEnvironments) {
     const names = new Set<string>();
-    for (const s of servers.map(obj)) {
+    for (const [index, s] of servers.map(obj).entries()) {
       const url = str(s.url).replace(/\/$/, "");
       if (!url) continue;
       const label =
@@ -342,7 +351,10 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
         n = 1;
       while (names.has(name.toLowerCase())) name = label + " " + String(++n);
       names.add(name.toLowerCase());
-      const env = append(b, unit("environment", name, c.id));
+      const env = append(
+        b,
+        unit("environment", name, c.id, uid("server:" + String(index))),
+      );
       env.settings.variables = [field("baseUrl", url)];
       if (url.includes("{"))
         b.issues.push(
