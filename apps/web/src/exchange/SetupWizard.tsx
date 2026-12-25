@@ -15,10 +15,10 @@ import type { Client } from "../client";
 import { Icon } from "../icons";
 import { problem } from "../feedback";
 import { errorMessage } from "../platform";
-import { branch, configure, overlay, publicationDrafts } from "./publication";
+import { branch, configure, publicationDrafts } from "./publication";
 import {
   areas,
-  proposals,
+  setupData,
   publicPath,
   selectedChanges,
   setupChanges,
@@ -833,26 +833,7 @@ export function SetupWizard({ c, mode }: Props) {
       .then((snapshot) => {
         if (!live) return;
         const drafts = publicationDrafts(c, mode.root);
-        const base = overlay(
-          snapshot,
-          drafts.filter((t) => !t.example),
-        );
-        const scopeItem = base.items.find((x) => x.id === mode.scope);
-        if (!scopeItem)
-          throw Error("This folder or API is no longer available.");
-        const plans = proposals(base.items, mode.root, mode.scope);
-        for (const p of plans)
-          if (drafts.some((t) => t.example && t.item.id === p.unit.id)) {
-            p.changes = p.changes.filter(
-              (x) => !x.example && x.area !== "Responses",
-            );
-            p.kept.push({
-              area: "Examples",
-              detail:
-                "Save the open example before updating its publication and responses.",
-            });
-          }
-        load({ ...base, scopeItem, plans });
+        load(setupData(snapshot, drafts, mode.root, mode.scope));
       })
       .catch((e: unknown) => {
         if (!live) return;

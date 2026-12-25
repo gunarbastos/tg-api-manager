@@ -42,6 +42,7 @@ import {
   need,
   fields,
   validateArgs,
+  checkPlan,
   type Access,
   type Activity,
   type Args,
@@ -49,7 +50,26 @@ import {
   type WorkspaceAudit,
 } from "../../../../common/api/mcp";
 import { report, range, view, base64 } from "./results";
-import { prepareChanges, output, type Proposal } from "./exchange";
+import { preparePreview, presentPreview } from "../exchange/openPreview";
+import {
+  contextInfo,
+  configuration,
+  swaggerContext,
+  validateSwagger,
+} from "./swagger";
+import {
+  assertFresh,
+  draftStamp,
+  reviewSetup,
+  checkDraftPlan,
+} from "./swagger-setup";
+import {
+  storeProposal,
+  currentProposal,
+  prepareChanges,
+  output,
+  type Proposal,
+} from "./exchange";
 
 type Ask = (
   message: string,
@@ -564,30 +584,208 @@ export class Runtime {
           name === "preview_import",
           this.proposals,
         );
+      case "preview_swagger_setup": {
+        const key = String(args.proposal);
+        const previous =
+          args.proposal === undefined
+            ? undefined
+            : currentProposal(this.proposals, key, w, lib.version);
+        if (
+          previous &&
+          (!previous.setup ||
+            Object.keys(args).some(
+              (k) => !["workspace", "proposal", "choices"].includes(k),
+            ))
+        )
+          throw Error("Revise a Swagger setup with proposal and choices only.");
+        if (!previous && args.choices !== undefined)
+          throw Error("Preview before choosing suggestions.");
+        const prior = previous?.setup;
+        const input = prior
+          ? {
+              ...prior.args,
+              choices: {
+                ...object(prior.args.choices ?? {}),
+                ...object(args.choices ?? {}),
+              },
+            }
+          : args;
+        const ctx = await swaggerContext(c, clients, a, input, "draft");
+        if (
+          previous &&
+          (previous.plan.version !== ctx.saved.version ||
+            this.proposals.get(key) !== previous)
+        )
+          throw Error("Workspace changed. Preview again.");
+        const { plan, review, result } = reviewSetup(ctx, input, prior);
+        if (previous) this.proposals.delete(key);
+        const proposal = storeProposal(this.proposals, {
+          w,
+          plan,
+          review: false,
+          label: plan.label,
+          setup: review,
+        });
+        return safe({ ...result, proposal, expiresInSeconds: 300 });
+      }
+      case "open_swagger_preview": {
+        const ctx = await swaggerContext(c, clients, a, args);
+        const api = ctx.snapshot.items.find((i) => i.id === ctx.root);
+        if (!api) throw Error("API unavailable.");
+        const focus = ctx.snapshot.items.some(
+          (i) => i.id === ctx.scope && i.kind === "request",
+        )
+          ? ctx.scope
+          : "";
+        const saved = ctx.source === "saved" || ctx.drafts.length === 0;
+        let info;
+        try {
+          info = preparePreview(ctx.snapshot, ctx.root, api.name, focus, saved);
+        } catch {
+          return safe({ opened: false, ...validateSwagger(ctx) });
+        }
+        controller.signal.throwIfAborted();
+        if (session.locked || session.recovery || platform.locked)
+          throw Error("Unlock Desktop first.");
+        let target = ctx.client;
+        if (!target) {
+          session.open(w);
+          target = session.active;
+        }
+        if (
+          !target ||
+          target.workspace !== w ||
+          !session.clients.includes(target)
+        )
+          throw Error("Workspace unavailable.");
+        if (target.pendingPreview)
+          throw Error("Complete the pending image review first.");
+        const reused = target.tabs.some((t) => t.preview?.root === ctx.root);
+        session.focus(target);
+        const imageReview = presentPreview(target, info);
+        const included = info.operations.some((o) => o.id === focus);
+        return safe({
+          ...contextInfo(ctx),
+          opened: !imageReview,
+          imageReview,
+          reused: !imageReview && reused,
+          displayed: saved ? "saved" : "draft",
+          ...(focus
+            ? { focused: !imageReview && included, excluded: !included }
+            : {}),
+        });
+      }
+      case "validate_swagger":
+        return safe(
+          validateSwagger(
+            await swaggerContext(c, clients, a, args),
+            args.format,
+          ),
+        );
+      case "get_swagger_configuration":
+        return safe(
+          configuration(
+            await swaggerContext(c, clients, a, args),
+            args,
+            a.visibility,
+          ),
+        );
       case "export_definitions":
         return output(await c.call<Snapshot>("/exchange"), args);
+      case "stage_swagger_setup":
       case "apply_changes": {
         const key = String(args.proposal),
-          p = this.proposals.get(key);
-        if (
-          !p ||
-          p.w !== w ||
-          p.plan.version !== lib.version ||
-          p.expires < Date.now()
-        )
-          throw Error("Preview expired or workspace changed. Preview again.");
+          p = currentProposal(this.proposals, key, w, lib.version);
+        const setup = p.setup,
+          stage = name === "stage_swagger_setup";
+        if (stage !== (setup?.source === "draft"))
+          throw Error(
+            "Use stage_swagger_setup for draft proposals and apply_changes for saved changes.",
+          );
+        if (setup?.blocked || (!p.plan.changes.length && setup))
+          throw Error("Resolve conflicts and select changes before applying.");
+        const freshClients = () =>
+          session.clients.filter((x) => x.workspace === w);
+        const dirty = () =>
+          freshClients().some((x) =>
+            x.tabs.some(
+              (t) =>
+                (t.modified || t.saving || t.conflict) &&
+                p.plan.changes.some((u) => u.id === t.item.id),
+            ),
+          );
+        if (setup && stage) {
+          const ctx = await swaggerContext(c, clients, a, setup.args, "draft");
+          if (
+            p.plan.version !== ctx.saved.version ||
+            this.proposals.get(key) !== p
+          )
+            throw Error("Stale proposal. Preview again.");
+          assertFresh(ctx, setup);
+          const { items, books } = checkDraftPlan(ctx, p.plan, a);
+          this.proposals.delete(key);
+          await approve({
+            label: tr("Stage Swagger UI drafts"),
+            review: setup.summary,
+          });
+          let client = ctx.client;
+          if (!client) {
+            if (freshClients().length)
+              throw Error("Workspace opened. Preview again.");
+            session.open(w);
+            client = session.active;
+            if (!client || client.workspace !== w)
+              throw Error("Open the workspace first.");
+          }
+          await client.refresh();
+          const target = client;
+          const pending = await target.stagePublication(
+            items,
+            p.plan.version,
+            books,
+            () =>
+              !controller.signal.aborted &&
+              !session.locked &&
+              !session.recovery &&
+              p.expires >= Date.now() &&
+              session.clients.includes(target) &&
+              draftStamp({ ...ctx, client: target }) === setup.stamp,
+          );
+          return safe({
+            staged: pending.map(({ tab, before }) => {
+              this.undo.set(tab, { item: before, revision: revision(tab) });
+              return describe(tab, target);
+            }),
+          });
+        }
+        if (setup) {
+          const snapshot = await c.call<Snapshot>("/exchange");
+          if (
+            snapshot.version !== p.plan.version ||
+            this.proposals.get(key) !== p
+          )
+            throw Error("Workspace changed. Preview again.");
+          checkPlan(a, snapshot, p.plan);
+          if (dirty())
+            throw Error(
+              "Unsaved changes overlap this setup. Use a draft proposal or resolve them first.",
+            );
+        }
         this.proposals.delete(key);
         await approve(
-          {
-            label: p.label,
-            changes: p.plan.changes,
-            delete: p.plan.remove.map(
-              (id) => lib.entries.find((i) => i.id === id)?.name ?? id,
-            ),
-          },
+          setup
+            ? { label: tr("Save Swagger UI setup"), review: setup.summary }
+            : {
+                label: p.label,
+                changes: p.plan.changes,
+                delete: p.plan.remove.map(
+                  (id) => lib.entries.find((i) => i.id === id)?.name ?? id,
+                ),
+              },
           p.review,
         );
         if (p.expires < Date.now()) throw Error("Proposal expired.");
+        if (setup && dirty()) throw Error("Draft changed. Preview again.");
         const applied = await c.call<{ version: number }>("/exchange", p.plan);
         return {
           ...applied,

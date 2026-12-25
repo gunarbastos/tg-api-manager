@@ -329,10 +329,10 @@ export const messages = {
     "Atualização do Bridge disponível",
     "ブリッジの更新が利用可能です",
   ],
-  "Browse saved collection, folder, request, environment, workspace and OAuth IDs, names, revisions and workspace version.":
+  "Browse saved API (collection), folder, request, environment, workspace and OAuth IDs, names, revisions and workspace version.":
     [
-      "Navegue por coleções, pastas, requisições, ambientes, espaços de trabalho, IDs e nomes do OAuth, bem como por revisões e versões dos espaços de trabalho salvos.",
-      "保存されたコレクション、フォルダー、リクエスト、環境設定、ワークスペース、およびOAuth ID、名前、リビジョン、ワークスペースのバージョン情報を閲覧できます。",
+      "Consulte IDs, nomes e revisões de APIs (coleções), pastas, requisições, ambientes, espaços de trabalho e configurações OAuth salvos, além da versão do espaço de trabalho.",
+      "保存済みの API（コレクション）、フォルダー、リクエスト、環境、ワークスペース、OAuth 設定の ID、名前、リビジョンと、ワークスペースのバージョンを確認します。",
     ],
   "Bulleted list": ["Lista com itens numerados", "箇条書きリスト"],
   Bullets: ["Lista com marcadores", "箇条書き"],
@@ -698,10 +698,11 @@ export const messages = {
   "Column +": ["Coluna +", "列 +"],
   "Column −": ["Coluna −", "カラム"],
   Comment: ["Comentário", "コメント"],
-  "Commit the exact previewed batch or import by proposal ID.": [
-    "Comitete o lote exatamente visualizado ou importe pelo ID da proposta.",
-    "プレビューしたバッチをそのままコミットするか、提案IDに基づいてインポートします。",
-  ],
+  "Commit the exact previewed batch, import or saved Swagger setup by proposal ID. For live Swagger drafts use stage_swagger_setup.":
+    [
+      "Aplique pelo ID da proposta o lote, a importação ou a configuração do Swagger UI revisada para os dados salvos. Para rascunhos, use stage_swagger_setup.",
+      "提案 ID を指定して、確認済みの一括変更、インポート、または保存済みデータへの Swagger UI 設定を適用します。下書きには stage_swagger_setup を使います。",
+    ],
   "Common base": ["Base Comum", "共通ベース"],
   Compact: ["Compactar", "圧縮"],
   "Companion mismatch. Extract both files from the same verified TGAM archive.":
@@ -2850,10 +2851,11 @@ export const messages = {
   ],
   "Paste Markdown": ["Cole o Markdown", "Markdownを貼り付ける"],
   "Paste plain text": ["Cole o texto plano", "テキストを貼り付けます"],
-  "Patch a live draft using its local revision. Omitted fields are retained.": [
-    "Atualize um rascunho em produção usando sua revisão local. Os campos omitidos serão mantidos.",
-    "ローカルのリビジョンを使用してライブドラフトを修正します。省略されたフィールドはそのまま保持されます。",
-  ],
+  "Patch a live draft using its local revision. Omitted fields are retained. Use patch.swagger for public fields (summary, description, path, included, tags, servers, security, body), maps (responses by status, schemes and schemas by name, examples by ID to publication mode) and parameters [{in,name,type?,required?,description?,remove?}]. Only named entries change.":
+    [
+      "Atualize um rascunho aberto usando a revisão local. Os campos omitidos são mantidos. Use patch.swagger para campos públicos (summary, description, path, included, tags, servers, security, body), mapas (responses por status, schemes e schemas por nome, examples por ID com o modo de publicação) e parâmetros [{in,name,type?,required?,description?,remove?}]. Só as entradas indicadas mudam.",
+      "ローカルのリビジョンを指定して、開いている下書きを更新します。省略したフィールドは保持されます。 公開フィールド (summary, description, path, included, tags, servers, security, body)、マップ (ステータス別の responses、名前別の schemes と schemas、ID ごとの公開方法を指定する examples)、パラメーター [{in,name,type?,required?,description?,remove?}] には patch.swagger を使います。指定した項目だけが変わります。",
+    ],
   "Patch name, description, settings or request. Use move for parent changes.":
     [
       "Nome do patch, descrição, configurações ou requisito. Use “mover” para alterações no nível superior.",
@@ -2972,10 +2974,10 @@ export const messages = {
     "Pré-visualizar a interface Swagger UI para",
     "Swagger UIのプレビューを表示",
   ],
-  "Preview an atomic batch. changes entries: {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?}. Use $alias as parent. Patch item fields recursively. Arrays replace in order. Use get_item for shape. Creates need patch.name. Returns expiring proposal.":
+  "Preview an atomic batch. changes entries: {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?}. Use $alias as parent. Patch item fields recursively. Arrays replace in order. Use get_item for shape. Creates need patch.name. Returns expiring proposal. Use patch.swagger for public fields (summary, description, path, included, tags, servers, security, body), maps (responses by status, schemes and schemas by name, examples by ID to publication mode) and parameters [{in,name,type?,required?,description?,remove?}]. Only named entries change.":
     [
-      "Pré-visualizar um lote atômico. As alterações incluem: {op: criar|atualizar|mover|duplicar|excluir, tipo?, ID?, revisão?, pai?, antes?, alias?, patch?}. Use $alias como campo “pai”. Aplique as alterações nos campos dos itens de forma recursiva. Os arrays serão substituídos na ordem em que estiverem. Use a função get_item para obter informações sobre o formato dos itens. O sistema cria um nome para o patch necessário. Retorna a proposta que está prestes a expirar.",
-      "アトミックバッチをプレビューします。変更可能なエントリの種類は以下の通りです：{op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?}。親要素として$aliasを使用します。エントリのフィールドは再帰的にパッチされます。配列の場合は要素が順番通りに置き換えられます。形状を確認するにはget_itemを使用します。パッチ名が必要になる場合もあります。有効期限切れの提案内容も返されます。",
+      "Revise um lote atômico. Use {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?} em changes e $alias para indicar o pai. Os campos são atualizados recursivamente e as listas são substituídas na ordem indicada. Consulte o formato com get_item. Para criar um item, informe patch.name. A proposta tem prazo de validade. Use patch.swagger para campos públicos (summary, description, path, included, tags, servers, security, body), mapas (responses por status, schemes e schemas por nome, examples por ID com o modo de publicação) e parâmetros [{in,name,type?,required?,description?,remove?}]. Só as entradas indicadas mudam.",
+      "一括変更をプレビューします。changes の各要素は {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?} です。親は $alias で指定できます。各フィールドを再帰的に更新し、配列は指定した順序で置き換えます。形式は get_item で確認できます。新規作成には patch.name が必要です。有効期限付きの提案を返します。 公開フィールド (summary, description, path, included, tags, servers, security, body)、マップ (ステータス別の responses、名前別の schemes と schemas、ID ごとの公開方法を指定する examples)、パラメーター [{in,name,type?,required?,description?,remove?}] には patch.swagger を使います。指定した項目だけが変わります。",
     ],
   "Preview conversion to Form": [
     "Pré-visualizar conversão para Formulário",
@@ -3104,10 +3106,10 @@ export const messages = {
     "Leia um resultado histórico local.",
     "ローカルの履歴データを読み取る。",
   ],
-  "Read a saved definition, its inherited settings and revision. Internal Markdown lives in settings.book.docs.":
+  "Read a saved definition, its inherited settings and revision. Internal Markdown lives in settings.book.docs. For public documentation use get_swagger_configuration.":
     [
-      "Leia uma definição salva, suas configurações herdadas e sua revisão. O Markdown interno é armazenado em settings.book.docs.",
-      "保存された定義内容、その継承された設定情報、およびリビジョン番号を読み取る。内部で使用されるMarkdownデータは、settings.book.docs内に保存されている。",
+      "Leia a definição salva, as configurações herdadas e a revisão. O Markdown interno fica em settings.book.docs. Para a documentação pública, use get_swagger_configuration.",
+      "保存済みの定義、継承した設定、リビジョンを取得します。内部用 Markdown は settings.book.docs にあります。公開ドキュメントには get_swagger_configuration を使います。",
     ],
   "Read an enabled value": ["Lê um valor ativo", "有効な値を読み取る"],
   "Read failed.": ["Leitura falhou.", "読み取りに失敗しました。"],
@@ -4005,6 +4007,39 @@ export const messages = {
   ],
   Suppress: ["Suprimir", "抑制"],
   Suppressed: ["Suprimido", "抑制済み"],
+  "Inspect Swagger UI by API (collection), folder or request id. source: saved (default) or draft (optionally anchor a workspace tab with draft key and revision). detail: summary (coverage), effective (values and origins) or full (also local definitions and examples). Page descendants with offset/limit.":
+    [
+      "Consulte o Swagger UI pelo id da API (coleção), pasta ou requisição. Em source, use saved (padrão) ou draft. Para escolher a aba, informe draft e revision. Em detail, use summary (cobertura), effective (valores e origens) ou full (inclui definições locais e exemplos). Use offset e limit para paginar os itens aninhados.",
+      "API（コレクション）、フォルダー、リクエストの id で Swagger UI の設定を確認します。source は saved（既定）または draft です。draft と revision でタブを指定できます。detail は summary（公開範囲）、effective（有効な値と継承元）、full（ローカル定義と例を含む）から選びます。配下の項目は offset と limit でページ分けできます。",
+    ],
+  "Suggest Swagger UI changes for an API, folder or request id. source: draft (default, stage_swagger_setup) or saved (apply_changes). Optional ids select requests or whole folders. mode: initial or incremental (preserve exclusions). areas: inclusion, paths, pathParameters, queryParameters, requestBodies, responses, schemas, examples (opt-in). Revise with proposal and choices keyed by suggestion, e.g. {s1:false,s2:{value:'/products/{id}'},s3:{accept:true,schemaName:'Product'}}. Review indirect effects before applying.":
+    [
+      "Sugira alterações para o id de uma API, pasta ou requisição. Em source, use draft (padrão, stage_swagger_setup) ou saved (apply_changes). Use ids para selecionar requisições ou pastas inteiras. Em mode, escolha initial ou incremental (mantém exclusões). Opções de areas incluem inclusion, paths, pathParameters, queryParameters, requestBodies, responses, schemas e examples (opcional). Revise com proposal e choices por sugestão, por exemplo {s1:false,s2:{value:'/products/{id}'},s3:{accept:true,schemaName:'Product'}}. Confira os efeitos indiretos antes de aplicar.",
+      "API、フォルダー、リクエストの id から Swagger UI の変更を提案します。source は draft（既定、stage_swagger_setup）または saved（apply_changes）です。ids でリクエストやフォルダー全体を選べます。mode は initial または incremental（除外を維持）です。areas は inclusion、paths、pathParameters、queryParameters、requestBodies、responses、schemas、examples（明示的に選択）です。proposal と提案ごとの choices で修正できます。例 {s1:false,s2:{value:'/products/{id}'},s3:{accept:true,schemaName:'Product'}}。適用前に他の項目への影響を確認してください。",
+    ],
+  "Stage a draft preview_swagger_setup proposal across editor tabs. Returns draft keys and revisions. Does not save. Recheck with validate_swagger using source draft.":
+    [
+      "Aplique a proposta de preview_swagger_setup aos rascunhos nas abas do editor sem salvar. Retorna as chaves e revisões dos rascunhos. Confira o resultado com validate_swagger usando draft em source.",
+      "preview_swagger_setup の提案をエディターの各タブの下書きに適用し、下書きのキーとリビジョンを返します。保存はしません。source に draft を指定し、validate_swagger で確認してください。",
+    ],
+  "Open or refresh the owning API's in-app Swagger UI tab for human review, focusing a request id if included. source: saved (default) or draft. Available in Observer. Images may require human review. Never sends a request.":
+    [
+      "Abra ou atualize a aba do Swagger UI da API para revisão. Se a requisição estiver incluída, o id indica a operação a destacar. Em source, use saved (padrão) ou draft. Disponível no modo Observador. As imagens podem exigir aprovação. Nenhuma requisição é enviada.",
+      "確認用にアプリ内で対象 API の Swagger UI タブを開くか更新します。指定した id のリクエストが含まれる場合はその操作を表示します。source は saved（既定）または draft です。閲覧のみのモードでも使えます。画像の確認が必要な場合があります。リクエストは送信しません。",
+    ],
+  "Check the owning API using TGAM export rules without writing a file. Supply API, folder or request id. source: saved (default) or draft. format: OpenAPI 3.2.0 (default) or OpenAPI 3.1.0. Reports blockers, warnings and skipped operations.":
+    [
+      "Verifique a API com as regras de exportação do TGAM sem gerar arquivos. Informe o id da API, pasta ou requisição. Em source, use saved (padrão) ou draft. Em format, use OpenAPI 3.2.0 (padrão) ou OpenAPI 3.1.0. Informa impedimentos, avisos e operações ignoradas.",
+      "ファイルを作成せずに TGAM のエクスポート規則で対象 API を検証します。API、フォルダー、リクエストの id を指定します。source は saved（既定）または draft、format は OpenAPI 3.2.0（既定）または OpenAPI 3.1.0 です。公開を妨げる問題、警告、除外された操作を報告します。",
+    ],
+  "Stage Swagger UI drafts": [
+    "Aplicar as alterações do Swagger UI aos rascunhos",
+    "Swagger UI の変更を下書きに適用",
+  ],
+  "Save Swagger UI setup": [
+    "Salvar a configuração do Swagger UI",
+    "Swagger UI の設定を保存",
+  ],
   "Swagger UI": ["Swagger UI", "Swagger UI"],
   "Swagger UI ZIP": ["Swagger UI ZIP", "Swagger UI ZIPファイル"],
   "Swagger UI settings": ["Configurações da Swagger UI", "Swagger UI設定"],

@@ -1,4 +1,5 @@
 import {
+  type Snapshot,
   type Book,
   type Example,
   type Model,
@@ -11,7 +12,7 @@ import { field, type Field } from "../../../../common/api/rest";
 import { pathRows } from "../../../../common/api/prepare";
 import { obj, str, json, uid, type Obj } from "./data";
 import { fragment, hierarchy, infer } from "./spec";
-import { branch, includeParents } from "./publication";
+import { branch, includeParents, overlay } from "./publication";
 
 export const areas = [
   "Include in Swagger UI",
@@ -367,7 +368,7 @@ export function proposals(items: Unit[], root: string, scope: string) {
       }
     }
   }
-  const ids = new Set(branch(items, scope).map((r) => r.unit.id));
+  const ids = new Set([scope, ...branch(items, scope).map((r) => r.unit.id)]);
   return branch(items, root)
     .filter((r) => r.unit.kind === "request" && ids.has(r.unit.id))
     .map(({ unit, blocked, prefix }) => {
@@ -407,6 +408,32 @@ export function proposals(items: Unit[], root: string, scope: string) {
     });
 }
 
+// The wizard deliberately leaves independently edited examples out of setup.
+export function setupData(
+  snapshot: Snapshot,
+  drafts: Parameters<typeof overlay>[1],
+  root: string,
+  scope: string,
+) {
+  const base = overlay(
+    snapshot,
+    drafts.filter((t) => !t.example),
+  );
+  const scopeItem = base.items.find((x) => x.id === scope);
+  if (!scopeItem) throw Error("This folder or API is no longer available.");
+  const plans = proposals(base.items, root, scope);
+  for (const p of plans)
+    if (drafts.some((t) => t.example && t.item.id === p.unit.id)) {
+      p.changes = p.changes.filter((x) => !x.example && x.area !== "Responses");
+      p.kept.push({
+        area: "Examples",
+        detail:
+          "Save the open example before updating its publication and responses.",
+      });
+    }
+  return { ...base, scopeItem, plans };
+}
+
 export type Names = ReadonlyMap<Target, string>;
 export function selectedChanges(p: Proposal, sections: ReadonlySet<Area>) {
   return p.changes.filter(
@@ -428,7 +455,36 @@ export function setupError(
   const routes = new Map<string, { name: string; changed: boolean }>();
   const targets = new Set<Target>();
   const byId = new Map(plans.map((p) => [p.unit.id, p]));
-  for (const { unit, blocked, prefix } of branch(items, root)) {
+  // Enabling an ancestor can also expose previously blocked siblings.
+  const enabled = new Map<string, Book>();
+  for (const plan of plans)
+    if (
+      selectedChanges(plan, sections).some(
+        (c) => c.area === "Include in Swagger UI",
+      )
+    )
+      enabled.set(plan.unit.id, { publish: { included: true } });
+  includeParents(items, enabled);
+  const after = items.map((item) =>
+    enabled.has(item.id)
+      ? {
+          ...item,
+          settings: {
+            ...item.settings,
+            book: {
+              ...item.settings.book,
+              publish: { ...item.settings.book?.publish, included: true },
+            },
+          },
+        }
+      : item,
+  );
+  const previouslyBlocked = new Set(
+    branch(items, root)
+      .filter((r) => r.blocked)
+      .map((r) => r.unit.id),
+  );
+  for (const { unit, blocked, prefix } of branch(after, root)) {
     if (unit.kind !== "request") continue;
     const plan = byId.get(unit.id);
     const chosen = plan ? selectedChanges(plan, sections) : [];
@@ -455,16 +511,11 @@ export function setupError(
       (!path?.startsWith("/") || /[?#\s]/.test(path) || path.includes("{{"))
     )
       return "Enter a public path starting with / for " + unit.name + ".";
-    if (
-      !path ||
-      ((blocked || !unit.settings.book?.publish?.included) &&
-        !chosen.some((c) => c.area === "Include in Swagger UI"))
-    )
-      continue;
+    if (!path || blocked || !unit.settings.book?.publish?.included) continue;
     const route = unit.request.method + " " + prefix + path;
     const other = routes.get(route);
     const changed =
-      !!edit || chosen.some((c) => c.area === "Include in Swagger UI");
+      !!edit || enabled.has(unit.id) || previouslyBlocked.has(unit.id);
     if (other && (changed || other.changed))
       return (
         "Duplicate operation · " +

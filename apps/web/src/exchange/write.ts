@@ -14,7 +14,7 @@ import {
   type Settings,
 } from "../../../../common/api/rest";
 import type { Snapshot, Unit } from "../../../../common/api/interchange";
-import { hierarchy, publish } from "./spec";
+import { hierarchy, publish, type PublicationReporter } from "./spec";
 import { json, type Obj } from "./data";
 
 import { formats } from "../../../../common/api/preferences";
@@ -534,11 +534,12 @@ function foreign(
     throw Error("Select one collection per Postman file.");
   return node(cols[0]);
 }
-export function generate(
+export function compileDocument(
   s: Snapshot,
   selected: Set<string>,
   opts: ExportOptions,
   review: (items: Unit[]) => Unit[] = (items) => items,
+  report?: PublicationReporter,
 ) {
   const issues: string[] = [],
     items = review(selectItems(s, selected, opts, issues));
@@ -553,6 +554,7 @@ export function generate(
       items,
       opts.format.includes("3.1") ? "3.1.0" : "3.2.0",
       issues,
+      report,
     );
     data = publication.doc;
     operations = publication.operations;
@@ -641,7 +643,6 @@ export function generate(
     impacts,
     embedded: spec ? embeddedImages(data) : [],
     yaml,
-    source: yaml ? stringify(data) : json(data),
     issues: [...new Set(issues)],
     extension:
       opts.format === "Swagger UI ZIP" || (spec && opts.assetZip)
@@ -653,6 +654,19 @@ export function generate(
             : "json",
   };
 }
+export function generate(
+  s: Snapshot,
+  selected: Set<string>,
+  opts: ExportOptions,
+  review?: (items: Unit[]) => Unit[],
+) {
+  const result = compileDocument(s, selected, opts, review);
+  return {
+    ...result,
+    source: result.yaml ? stringify(result.data) : json(result.data),
+  };
+}
+
 export async function portable(
   source: string,
   assets: Record<string, Picture> = {},

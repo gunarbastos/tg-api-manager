@@ -74,3 +74,96 @@ Use `read_response` for a JSON pointer in the preview or a bounded text, hex or 
 Use `get_language_preferences` without a workspace to read the signed-in account's supported, configured and effective languages. Use `preferredContentLanguage` as a hint for descriptions and documentation unless the user specifies another language. The conversation language is up to the user and agent.
 
 Use `set_language_preferences` with either or both fields. Set `applicationLanguage` to `system`, `en-US`, `pt-BR` or `ja-JP`. Set `scriptingLanguage` to `application` or a supported language. For example, use `{"applicationLanguage":"ja-JP","scriptingLanguage":"en-US"}` for a Japanese interface with English scripting help. These account tools have separate permission switches. Observer can only read. Assisted asks before saving.
+
+## Document an API with Swagger UI
+
+In **Settings → MCP → Access → Advanced permissions**, check the **Swagger UI** group. Existing saved tool selections stay unchanged on upgrade. Enable the new tools you want, save settings and refresh discovery. Use `list_items` to find a collection (API), folder or request ID. Every call below takes a workspace ID.
+
+| Tool                        | Use                                                      | Default source      |
+| --------------------------- | -------------------------------------------------------- | ------------------- |
+| `get_swagger_configuration` | Inspect inclusion, inheritance, definitions and examples | Saved               |
+| `preview_swagger_setup`     | Suggest changes or revise a proposal                     | Draft               |
+| `stage_swagger_setup`       | Apply a reviewed proposal to live tabs without saving    | Draft proposal only |
+| `validate_swagger`          | Check the owning API with TGAM's publication rules       | Saved               |
+| `open_swagger_preview`      | Show the API in Desktop for human review                 | Saved               |
+
+Set `source` to `"draft"` to include unsaved changes in the active workspace tab. A `draft` key from `list_drafts` picks a specific workspace tab and implies draft source. Supply its local `revision` to detect stale reads. By itself the key targets that item. Include `id` too to target another item in the same workspace context. Resolve ambiguous or conflicting drafts first. Draft access requires `get_draft`. Saved reads ignore tabs.
+
+Observer can inspect, suggest, validate and open the preview. Opening may focus another tab. It never sends an API request. Image review and the human confirmation for each Try it out request remain in effect. Assisted reviews a batch once when staging or applying. Full access performs allowed edits automatically. All modes respect workspace and method restrictions. The documentation permission covers publication fields. The examples permission covers models and example publication. An edit that creates a model and links it needs both.
+
+### Set up, check and present a draft
+
+1. Call `get_swagger_configuration` with `{"workspace":"<workspace>","id":"<api>"}`. The default summary for APIs and folders includes coverage and a page of descendants. Use `offset` and `limit` (up to 200). For one request, the default is `detail: "effective"`. Inspect `blockedBy`, the combined public path, parameters, body, responses, schemas, servers, security schemes and requirements. `origins` maps fields and entries such as `response:404` to their defining item IDs. Use `detail: "full"` for local fields and example bodies. Metadata only omits sample bodies. Public copies take precedence and returned definitions are masked.
+2. Call `preview_swagger_setup`. For example, to set up a folder and another request in the same API, use the following input.
+
+```json
+{
+  "workspace": "<workspace>",
+  "id": "<api>",
+  "ids": ["<folder>", "<request>"],
+  "source": "draft",
+  "mode": "initial",
+  "areas": [
+    "inclusion",
+    "paths",
+    "pathParameters",
+    "queryParameters",
+    "requestBodies",
+    "responses"
+  ]
+}
+```
+
+Omit `ids` for the whole scope. Selecting a folder includes its descendants. The wizard infers fields from templates, JSON bodies and example responses. Request bodies and responses include linked schema changes. Use `schemas` alone to update existing linked models. New example publication is off by default. Include `examples` to review choices and select the exact sides to publish. A modified standalone example tab postpones example and response setup on that request until you resolve the edit.
+
+Use `incremental` for maintenance. This is the default when any selected request already has publication settings. New inclusion suggestions then start unchecked. Initial setup preselects inclusion. Both modes keep existing paths and types unless selected, preserve missing fields and avoid rewriting shared or inline schemas.
+
+3. Review `targets` including ancestors, `indirect` requests exposed by those ancestors, `suggestions`, `preserved`, `unchanged`, `conflicts`, `errors` and `warnings`. A wizard conflict blocks application. Export errors can remain during partial setup. Revise by calling `preview_swagger_setup` again with the returned proposal and actual suggestion keys. The example rejects one suggestion, changes a path, edits a field type and publishes a response.
+
+```json
+{
+  "workspace": "<workspace>",
+  "proposal": "<proposal>",
+  "choices": {
+    "s1": false,
+    "s2": { "value": "/products/{sku}" },
+    "s3": { "value": "integer", "schemaName": "Product" },
+    "s4": { "value": "Response Only" }
+  }
+}
+```
+
+Use `true` to accept a proposed value. A path edit recalculates path parameters. Use the latest proposal and review new suggestions. Revisions supersede earlier proposals. The five-minute expiry, session limits and workspace version checks also apply here.
+
+4. Pass `{"workspace":"<workspace>","proposal":"<latest-proposal>"}` to `stage_swagger_setup`. Staging requires `update_draft` and, for new tabs, `create_draft`. Each affected tab has a new revision and supports `undo_draft`. Review any intervening edits and preview again if the source changed.
+5. Call `validate_swagger` with `{"workspace":"<workspace>","id":"<api>","source":"draft"}`. Validation checks the entire owning API so sibling collisions are visible. Exclusions in the requested scope are informational. Check `valid`, `diagnostics` and `imageReview`. The default format is `OpenAPI 3.2.0`. Pass `"format":"OpenAPI 3.1.0"` to check that target. Passing means TGAM can compile the publication. Coverage is limited to exporter checks. Some invalid OpenAPI definitions can still pass.
+6. Call `open_swagger_preview` with the same workspace, source and a request ID to focus its operation. The API tab is reused. Check `opened`, `reused`, `focused`, `excluded` and `imageReview`. Pending image review requires human action. When no edits exist the displayed version is saved. Reopen to refresh. Save reviewed drafts explicitly with `save_draft` or in Desktop.
+
+For a direct atomic update, start with `source: "saved"` and pass the proposal to `apply_changes`. It requires definition update permission, rejects overlapping unsaved edits and supports the existing `undo_changes` flow. A draft proposal cannot be committed this way.
+
+### Edit documentation without replacing a whole definition
+
+Use `patch.swagger` in `preview_changes` entries or `update_draft`. For example, after staging, use a returned draft key and revision with `update_draft`.
+
+```json
+{
+  "workspace": "<workspace>",
+  "draft": "<draft>",
+  "revision": 1,
+  "patch": {
+    "swagger": {
+      "summary": "Find a product",
+      "description": "Returns the product matching the supplied SKU.",
+      "parameters": [
+        { "in": "path", "name": "sku", "description": "Product SKU" }
+      ],
+      "responses": { "404": { "description": "Unknown SKU" } },
+      "examples": { "<example-id>": "Response Only" }
+    }
+  }
+}
+```
+
+Supply JSON directly. `body` takes a request body object. `servers`, `security` and `tagDefinitions` take arrays. `schemes` and `schemas` take definitions keyed by name. These maps and `responses` replace only the named entries. A null schema or scheme removes that local entry. A null response status suppresses the inherited response. Clear a local publication field with null to restore inheritance. Use `parameters` entries keyed by `in` and `name` with optional `type`, `schema`, `description`, `required`, `enabled` or `remove: true`. Example choices are `None`, `Request Only`, `Response Only` and `Full` where the corresponding samples exist.
+
+Swagger-only update batches return a compact preview. Other patches retain their existing representation. Keep internal Markdown in `settings.book.docs`. Use separate patches for `swagger` and raw `settings.book`.

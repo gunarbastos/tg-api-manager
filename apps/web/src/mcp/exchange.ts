@@ -1,3 +1,4 @@
+import type { SetupReview } from "./swagger-setup";
 import { safe } from "../../../../common/api/mcp-mask";
 import Reader from "../exchange/reader.worker?worker&inline";
 import { defaults, type Batch } from "../exchange/data";
@@ -9,6 +10,7 @@ import {
 } from "../../../../common/api/interchange";
 import {
   batch,
+  object,
   checkPlan,
   type Access,
   type Args,
@@ -81,6 +83,7 @@ export async function output(snapshot: Snapshot, args: Args) {
   };
 }
 export interface Proposal {
+  setup?: SetupReview;
   w: string;
   plan: ImportPlan;
   expires: number;
@@ -135,16 +138,23 @@ export async function prepareChanges(
     .map((i) => ({ id: i.id, name: i.name }));
   if (!changes.changes.length && !removed.length && !changes.links.length)
     return { issues: safe(issues), details, unchanged: true };
-  const proposal = crypto.randomUUID();
-  for (const [id, p] of proposals)
-    if (p.expires < Date.now() || proposals.size >= 6) proposals.delete(id);
-  proposals.set(proposal, {
+  const proposal = storeProposal(proposals, {
     w: c.workspace,
     plan: changes,
-    expires: Date.now() + 300000,
     review: importing || !!removed.length,
     label,
   });
+  // Only the new, Swagger-only form opts into a compact preview.
+  const updates =
+    !importing && Array.isArray(args.changes) ? args.changes.map(object) : [];
+  const compact =
+    updates.length > 0 &&
+    updates.every(
+      (u) =>
+        u.op === "update" &&
+        u.patch !== undefined &&
+        Object.keys(object(u.patch)).join(",") === "swagger",
+    );
   return {
     proposal,
     expiresInSeconds: 300,
@@ -153,10 +163,44 @@ export async function prepareChanges(
     details,
     removed: safe(removed),
     changes: safe(
-      changes.changes.map((after) => ({
-        before: snapshot.items.find((i) => i.id === after.id),
-        after,
-      })),
+      compact
+        ? updates.map((u) => ({
+            id: u.id,
+            revision: u.revision,
+            swagger: object(u.patch).swagger,
+          }))
+        : changes.changes.map((after) => ({
+            before: snapshot.items.find((i) => i.id === after.id),
+            after,
+          })),
     ),
   };
+}
+
+export function storeProposal(
+  proposals: Map<string, Proposal>,
+  entry: Omit<Proposal, "expires">,
+) {
+  const proposal = crypto.randomUUID();
+  for (const [id, p] of proposals)
+    if (p.expires < Date.now() || proposals.size >= 6) proposals.delete(id);
+
+  proposals.set(proposal, { ...entry, expires: Date.now() + 300000 });
+  return proposal;
+}
+export function currentProposal(
+  proposals: Map<string, Proposal>,
+  key: string,
+  w: string,
+  version: number,
+) {
+  const proposal = proposals.get(key);
+  if (
+    !proposal ||
+    proposal.w !== w ||
+    proposal.plan.version !== version ||
+    proposal.expires < Date.now()
+  )
+    throw Error("Preview expired or workspace changed. Preview again.");
+  return proposal;
 }

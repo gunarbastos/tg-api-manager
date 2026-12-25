@@ -121,6 +121,14 @@ try {
     console.log("TGAM MCP original range across the preview limit passed.");
   } else if (process.env.TGAM_MCP_TEST === "observer") {
     assert.ok(!tools.some((t) => t.name === "send_request"));
+    assert.ok(!tools.some((t) => t.name === "stage_swagger_setup"));
+    for (const name of [
+      "get_swagger_configuration",
+      "validate_swagger",
+      "open_swagger_preview",
+      "preview_swagger_setup",
+    ])
+      assert.ok(tools.some((t) => t.name === name));
     assert.deepEqual(await call("list_workspaces"), []);
     assert.match(
       (await call("send_request", { workspace: "x" }, true)).error,
@@ -353,6 +361,109 @@ try {
     assert.ok(parsed.details || parsed.page);
     assert.ok(
       (await call("list_history")).items.some((h) => h.mcp === run.run),
+    );
+    const config = await call("get_swagger_configuration", { id: parent });
+    assert.equal(config.coverage.included, 0);
+    const manual = await call("preview_changes", {
+      version: config.version,
+      changes: [
+        {
+          op: "update",
+          id,
+          revision: config.items.find((i) => i.id === id).revision,
+          patch: { swagger: { summary: "Find products" } },
+        },
+      ],
+    });
+    assert.equal(manual.changes[0].swagger.summary, "Find products");
+    const savedSetup = await call("preview_swagger_setup", {
+      id: parent,
+      source: "saved",
+    });
+    assert.equal(savedSetup.blocked, false);
+    await call("stage_swagger_setup", { proposal: savedSetup.proposal }, true);
+    const committed = await call("apply_changes", {
+      proposal: savedSetup.proposal,
+    });
+    assert.equal((await call("validate_swagger", { id })).operations, 4);
+    assert.equal(
+      (await call("validate_swagger", { id, format: "OpenAPI 3.1.0" })).valid,
+      false,
+    );
+    assert.equal(
+      (await call("preview_swagger_setup", { id: parent, source: "saved" }))
+        .selected,
+      0,
+    );
+    await call("undo_changes", { version: committed.version });
+    const firstSetup = await call("preview_swagger_setup", { id });
+    const path = firstSetup.suggestions.find((s) => s.area === "paths");
+    const next = await call("preview_swagger_setup", {
+      proposal: firstSetup.proposal,
+      choices: { [path.key]: { value: "/items/{id}" } },
+    });
+    await call("stage_swagger_setup", { proposal: firstSetup.proposal }, true);
+    await call("apply_changes", { proposal: next.proposal }, true);
+    const staged = await call("stage_swagger_setup", {
+      proposal: next.proposal,
+    });
+    const local = staged.staged.find((t) => t.id === id);
+    assert.equal(staged.staged.length, 2);
+    assert.equal((await call("validate_swagger", { id })).valid, false);
+    assert.equal(
+      (await call("validate_swagger", { id, source: "draft" })).valid,
+      true,
+    );
+    const current = await call("get_swagger_configuration", {
+      draft: local.draft,
+      revision: local.revision,
+    });
+    assert.equal(current.item.publicPath, "/items/{id}");
+    const unchanged = await call("preview_swagger_setup", {
+      draft: local.draft,
+    });
+    const stale = await call("preview_swagger_setup", {
+      proposal: unchanged.proposal,
+      choices: {
+        [unchanged.suggestions.find((s) => s.area === "paths").key]: true,
+      },
+    });
+    assert.ok(stale.selected > 0);
+    const adjusted = await call("update_draft", {
+      draft: local.draft,
+      revision: local.revision,
+      patch: { swagger: { summary: "Find products" } },
+    });
+    assert.equal(
+      (await call("get_swagger_configuration", { draft: local.draft })).item
+        .effective.summary,
+      "Find products",
+    );
+    assert.match(
+      (await call("stage_swagger_setup", { proposal: stale.proposal }, true))
+        .error,
+      /changed/,
+    );
+    const beforeHistory = (await call("list_history")).total;
+    for (const reused of [false, true]) {
+      const preview = await call("open_swagger_preview", {
+        draft: local.draft,
+        revision: adjusted.revision,
+      });
+      assert.equal(preview.focused, true);
+      assert.equal(preview.reused, reused);
+    }
+    assert.equal((await call("list_history")).total, beforeHistory);
+    for (const t of staged.staged)
+      await call("discard_draft", {
+        draft: t.draft,
+        revision: t.id === id ? adjusted.revision : t.revision,
+      });
+    const images = await call("open_swagger_preview", { id: commented.id });
+    assert.equal(images.imageReview, true);
+    assert.equal(images.opened, false);
+    console.log(
+      "TGAM MCP Swagger saved and draft setup, validation, focused preview and image review passed.",
     );
     console.log(
       "TGAM MCP tools, isolation, revisions, atomic undo, drafts, scripts, file bytes, masking, history and interchange passed.",

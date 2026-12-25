@@ -6,10 +6,10 @@ import { errorMessage } from "../platform";
 import { forPreview } from "./assets";
 import { branch, configure, overlay, publicationDrafts } from "./publication";
 import { OperationError } from "./spec";
-import { generate, initial } from "./write";
+import { compileDocument, initial } from "./write";
 
 export interface SwaggerPreview extends Pick<
-  ReturnType<typeof generate>,
+  ReturnType<typeof compileDocument>,
   "assets" | "embedded" | "operations" | "issues"
 > {
   root: string;
@@ -18,6 +18,41 @@ export interface SwaggerPreview extends Pick<
   key: string;
   data: unknown;
   saved: boolean;
+}
+
+export function preparePreview(
+  s: Snapshot,
+  root: string,
+  title: string,
+  focus: string,
+  saved: boolean,
+): SwaggerPreview {
+  const rows = branch(s.items, root);
+  const out = compileDocument(
+    s,
+    new Set([root, ...rows.map((r) => r.unit.id)]),
+    { ...initial, format: "OpenAPI 3.2.0" },
+  );
+  const { data, assets, embedded, operations, issues } = out;
+  return {
+    root,
+    focus,
+    title: title + " · Swagger UI",
+    key: crypto.randomUUID(),
+    data: forPreview(data, assets),
+    saved,
+    assets,
+    embedded,
+    operations,
+    issues,
+  };
+}
+
+export function presentPreview(c: Client, info: SwaggerPreview) {
+  const review = !!(info.embedded.length || Object.keys(info.assets).length);
+  if (review) c.reviewPreview(info);
+  else c.preview(info);
+  return review;
 }
 
 export function openPreview(
@@ -40,12 +75,9 @@ export function openPreview(
       return;
     }
     const rows = branch(s.items, root);
-    let out: ReturnType<typeof generate>;
+    let info: SwaggerPreview;
     try {
-      out = generate(s, new Set([root, ...rows.map((r) => r.unit.id)]), {
-        ...initial,
-        format: "OpenAPI 3.2.0",
-      });
+      info = preparePreview(s, root, api.name, focus, saved || !drafts.length);
     } catch (e) {
       const message = e instanceof Error ? e.message : errorMessage(e);
       const target = e instanceof OperationError ? e : undefined;
@@ -87,21 +119,6 @@ export function openPreview(
       }
       return;
     }
-    const { data, assets, embedded, operations, issues } = out;
-    const info = {
-      root,
-      focus,
-      title: api.name + " · Swagger UI",
-      key: crypto.randomUUID(),
-      data: forPreview(data, assets),
-      saved: saved || !drafts.length,
-      assets,
-      embedded,
-      operations,
-      issues,
-    };
-    if (embedded.length || Object.keys(assets).length) {
-      c.reviewPreview(info);
-    } else c.preview(info);
+    presentPreview(c, info);
   });
 }

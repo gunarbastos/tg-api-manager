@@ -425,6 +425,10 @@ test("cascading Swagger changes stage together and preserve siblings and unrelat
     c.stagePublication(items, 3, change),
     /selection changed/,
   );
+  await assert.rejects(
+    c.stagePublication(items, 4, change, () => false),
+    /selection changed/,
+  );
   assert.equal(t1.modified, false);
   assert.equal(c.tabs.length, 1);
   await c.stagePublication(items, 4, change);
@@ -446,6 +450,43 @@ test("cascading Swagger changes stage together and preserve siblings and unrelat
     /selection changed/,
   );
   assert.equal(t1.item.settings.book.publish.included, true);
+});
+
+test("Swagger preview reuses an API tab and waits for image review without sending", async (t) => {
+  globalThis.history = { replaceState() {} };
+  t.after(() => {
+    delete globalThis.history;
+  });
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { Client } = await load("../client");
+  const { preparePreview, presentPreview } = await load(
+    "../exchange/openPreview",
+  );
+  const { newItem } = await import("../dist/api/common/api/rest.js");
+  const c = new Client("ws", "u");
+  c.call = () => assert.fail("unexpected server request");
+  const items = ["collection", "request"].map((kind, i) => ({
+    ...newItem(kind, i ? "0" : null, "Example"),
+    id: String(i),
+    position: i,
+  }));
+  for (const item of items)
+    item.settings.book = {
+      publish: { included: true, path: "/products", tryIt: true },
+    };
+  const info = preparePreview({ items }, "0", "Example", "1", true);
+  assert.equal(info.operations[0].id, "1");
+  assert.equal(presentPreview(c, info), false);
+  const tab = c.active;
+  assert.equal(presentPreview(c, { ...info, saved: false }), false);
+  assert.equal(c.tabs.length, 1);
+  assert.equal(c.active, tab);
+  assert.equal(c.active.preview.saved, false);
+  assert.equal(presentPreview(c, { ...info, embedded: ["review"] }), true);
+  assert.equal(c.pendingPreview.root, "0");
+  assert.equal(c.active.preview.saved, false);
 });
 
 test("Japanese UI with English scripting assistance, then follow app", async () => {

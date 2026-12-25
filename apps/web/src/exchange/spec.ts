@@ -383,7 +383,8 @@ export function hierarchy(items: Unit[], u: Unit) {
   if (ws && ws !== u) chain.unshift(ws);
   return chain;
 }
-export function publication(chain: Unit[]) {
+// Keep provenance alongside the same merge that determines the exported values.
+export function publication(chain: Unit[], origins?: Map<string, string>) {
   const p: Publication = {},
     params = new Map<string, Parameter>(),
     responses: Obj = {},
@@ -392,21 +393,34 @@ export function publication(chain: Unit[]) {
   for (const i of chain) {
     const q = i.settings.book?.publish ?? {};
     Object.assign(p, q);
+    if (origins)
+      for (const key of Object.keys(q))
+        if (!["params", "responses", "schemes", "tags"].includes(key))
+          origins.set(key, i.id);
     for (const tag of q.tags?.split(",") ?? [])
-      if (tag.trim()) tags.add(tag.trim());
+      if (tag.trim()) {
+        if (!tags.has(tag.trim())) origins?.set("tag:" + tag.trim(), i.id);
+        tags.add(tag.trim());
+      }
     for (const f of q.params ?? []) {
       const k =
         f.location +
         ":" +
         (f.location === "header" ? f.key.toLowerCase() : f.key);
+      origins?.set("parameter:" + k, i.id);
       if (f.enabled) params.set(k, f);
       else params.delete(k);
     }
     for (const [k, x] of Object.entries(obj(fragment(q.responses)))) {
+      origins?.set("response:" + k, i.id);
       if (x === null) Reflect.deleteProperty(responses, k);
       else responses[k] = x;
     }
-    Object.assign(schemes, obj(fragment(q.schemes)));
+    const securitySchemes = obj(fragment(q.schemes));
+    if (origins)
+      for (const key of Object.keys(securitySchemes))
+        origins.set("scheme:" + key, i.id);
+    Object.assign(schemes, securitySchemes);
   }
   return {
     p,
@@ -461,7 +475,17 @@ export class OperationError extends Error {
     this.section = section;
   }
 }
-export function publish(items: Unit[], version: string, issues: string[]) {
+export type PublicationReporter = (
+  error: unknown,
+  id: string,
+  section: string,
+) => void;
+export function publish(
+  items: Unit[],
+  version: string,
+  issues: string[],
+  report?: PublicationReporter,
+) {
   const collections = items.filter((i) => i.kind === "collection");
   const c = collections[0];
   if (!c || collections.length !== 1)
@@ -474,8 +498,11 @@ export function publish(items: Unit[], version: string, issues: string[]) {
   const operations: { id: string; method: string; path: string }[] = [];
   const included = new Set([c.id]);
   let interactive = false;
-  for (const i of items) {
-    if (i.kind !== "request") continue;
+  // Export still fails fast. Inspection can collect independent operation errors.
+  const owners = new WeakMap<object, string>();
+  let section = "Publication";
+  const add = (i: Unit) => {
+    section = "Publication";
     const chain = hierarchy(items, i);
     if (
       !chain.includes(c) ||
@@ -483,7 +510,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         (x) => x.kind !== "workspace" && !x.settings.book?.publish?.included,
       )
     )
-      continue;
+      return;
     const {
       p,
       params,
@@ -519,6 +546,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     for (const item of chain)
       if (item.kind !== "workspace") included.add(item.id);
     if (p.tryIt) interactive = true;
+    section = "Security";
     const op: Obj = {
       summary: p.summary || undefined,
       description: i.settings.book?.publish?.description || undefined,
@@ -528,8 +556,10 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       security: fragment(p.security),
       responses,
     };
+    section = "Servers";
     if (p.servers !== cp.servers) op.servers = fragment(p.servers);
     op["x-tgam-try-it"] = !!p.tryIt;
+    section = "Request body";
     const body = obj(fragment(p.body));
     if (i.request.mode === "Binary" || i.request.mode === "Multipart") {
       if (!body.content) Object.assign(body, schemaFor(i.request, version));
@@ -570,6 +600,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         );
       }
     }
+    section = "Parameters";
     op.parameters = params
       .filter(
         (f) =>
@@ -594,6 +625,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
           i.id,
           "Parameters",
         );
+    section = "Examples";
     for (const e of i.settings.book?.examples ?? []) {
       const input = e.publicInput ?? e.input,
         output = e.publicOutput ?? e.output;
@@ -620,6 +652,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     if (Object.keys(body).length) op.requestBody = body;
     if (!Object.keys(responses).length)
       responses.default = { description: "Response" };
+    section = "Schemas";
     for (const a of chain)
       for (const model of a.settings.book?.schemas ?? []) {
         if (Object.hasOwn(Object.prototype, model.name))
@@ -628,10 +661,22 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       }
     Object.assign(schemes, securitySchemes);
     operations.push({ id: i.id, method, path });
+    owners.set(op, i.id);
     group[method] = op;
     paths[path] = group;
+  };
+  let failed = false;
+  for (const item of items) {
+    if (item.kind !== "request") continue;
+    try {
+      add(item);
+    } catch (error) {
+      if (!report) throw error;
+      failed = true;
+      report(error, item.id, section);
+    }
   }
-  if (!Object.keys(paths).length)
+  if (!failed && !Object.keys(paths).length)
     throw Error(
       "Enable publication on the collection, folders and requests first.",
     );
@@ -648,22 +693,34 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     components: { schemas: {}, securitySchemes: schemes },
   };
   const publicSchemas = obj(obj(doc.components).schemas);
-  function refs(v: unknown) {
+  function refs(v: unknown, owner: string) {
     if (!v || typeof v !== "object") return;
+    owner = owners.get(v) ?? owner;
     const ref = str(obj(v).$ref);
     if (ref) {
-      if (!ref.startsWith("#/components/schemas/"))
-        throw Error("Resolve external reference before publication: " + ref);
+      if (!ref.startsWith("#/components/schemas/")) {
+        const error = Error(
+          "Resolve external reference before publication: " + ref,
+        );
+        if (!report) throw error;
+        report(error, owner, "Schemas");
+        return;
+      }
       const key = ref.slice(21);
       if (!Object.hasOwn(publicSchemas, key)) {
-        if (!Object.hasOwn(schemas, key)) throw Error("Missing schema: " + key);
+        if (!Object.hasOwn(schemas, key)) {
+          const error = Error("Missing schema: " + key);
+          if (!report) throw error;
+          report(error, owner, "Schemas");
+          return;
+        }
         publicSchemas[key] = schemas[key];
-        refs(schemas[key]);
+        refs(schemas[key], owner);
       }
     }
-    for (const value of Object.values(v)) refs(value);
+    for (const value of Object.values(v)) refs(value, owner);
   }
-  refs(doc);
+  refs(doc, c.id);
   if (!validTree(doc))
     throw Error("Publication is too large or contains unsafe keys.");
 

@@ -27,6 +27,7 @@ export function publicationDrafts(c: Client, id: string) {
       !t.item.personal &&
       t.item.kind !== "environment" &&
       (t.item.kind === "workspace" ||
+        (t.item.kind === "collection" && !t.item.id && t.key === id) ||
         rootOf(c, t.item) === id ||
         (t.saved && rootOf(c, t.saved) === id)),
   );

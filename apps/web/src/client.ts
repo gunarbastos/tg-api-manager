@@ -837,6 +837,7 @@ export class Client {
     items: Unit[],
     version: number,
     changes: Map<string, Book>,
+    guard?: () => boolean,
   ) {
     const find = (id: string) =>
       this.tabs.find(
@@ -854,7 +855,7 @@ export class Client {
       Reflect.deleteProperty(item, "oauth");
       const prior = find(item.id);
       const tab = prior ?? makeTab(item, false);
-      pending.push({ tab, prior, item, book });
+      pending.push({ tab, prior, item, book, before: tab.item });
     }
     try {
       for (const { prior, tab } of pending)
@@ -869,11 +870,13 @@ export class Client {
     if (
       this.locked() ||
       this.library.version !== version ||
+      (guard && !guard()) ||
       missing.size ||
       pending.some(
         ({ item, prior, tab }) =>
           find(item.id) !== prior ||
           tab.saving ||
+          (guard && tab.running) ||
           tab.conflict ||
           (tab.item.id && revisions.get(item.id) !== item.revision) ||
           !equal({ ...tab.item, id: item.id }, item),
@@ -892,6 +895,7 @@ export class Client {
       }
       this.editPublication(tab, book);
     }
+    return pending;
   }
   publicationSaves(t: Tab) {
     if (

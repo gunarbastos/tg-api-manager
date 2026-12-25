@@ -1,3 +1,4 @@
+import { editSwagger } from "./mcp-swagger.js";
 import { languageChoices } from "./languages.js";
 import {
   equal,
@@ -51,6 +52,9 @@ export interface WorkspaceAudit {
 const pagination = "offset limit";
 const target = "id draft revision environment";
 const operations = "changes";
+const swaggerEdit =
+  " Use patch.swagger for public fields (summary, description, path, included, tags, servers, security, body), maps (responses by status, schemes and schemas by name, examples by ID to publication mode) and parameters [{in,name,type?,required?,description?,remove?}]. Only named entries change.";
+const swaggerTarget = "id draft revision source";
 const list = [
   [
     "Account",
@@ -76,14 +80,14 @@ const list = [
   [
     "Discovery",
     "list_items",
-    "Browse saved collection, folder, request, environment, workspace and OAuth IDs, names, revisions and workspace version.",
+    "Browse saved API (collection), folder, request, environment, workspace and OAuth IDs, names, revisions and workspace version.",
     "kind parent search " + pagination,
     false,
   ],
   [
     "Discovery",
     "get_item",
-    "Read a saved definition, its inherited settings and revision. Internal Markdown lives in settings.book.docs.",
+    "Read a saved definition, its inherited settings and revision. Internal Markdown lives in settings.book.docs. For public documentation use get_swagger_configuration.",
     "id!",
     false,
   ],
@@ -105,14 +109,15 @@ const list = [
   [
     "Editing",
     "preview_changes",
-    "Preview an atomic batch. changes entries: {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?}. Use $alias as parent. Patch item fields recursively. Arrays replace in order. Use get_item for shape. Creates need patch.name. Returns expiring proposal.",
+    "Preview an atomic batch. changes entries: {op: create|update|move|duplicate|delete, kind?, id?, revision?, parent?, before?, alias?, patch?}. Use $alias as parent. Patch item fields recursively. Arrays replace in order. Use get_item for shape. Creates need patch.name. Returns expiring proposal." +
+      swaggerEdit,
     "version! " + operations + "!",
     false,
   ],
   [
     "Editing",
     "apply_changes",
-    "Commit the exact previewed batch or import by proposal ID.",
+    "Commit the exact previewed batch, import or saved Swagger setup by proposal ID. For live Swagger drafts use stage_swagger_setup.",
     "proposal!",
     true,
   ],
@@ -147,7 +152,8 @@ const list = [
   [
     "Drafts",
     "update_draft",
-    "Patch a live draft using its local revision. Omitted fields are retained.",
+    "Patch a live draft using its local revision. Omitted fields are retained." +
+      swaggerEdit,
     "draft! revision! patch!",
     true,
   ],
@@ -237,6 +243,41 @@ const list = [
     true,
   ],
   [
+    "Swagger UI",
+    "get_swagger_configuration",
+    "Inspect Swagger UI by API (collection), folder or request id. source: saved (default) or draft (optionally anchor a workspace tab with draft key and revision). detail: summary (coverage), effective (values and origins) or full (also local definitions and examples). Page descendants with offset/limit.",
+    swaggerTarget + " detail " + pagination,
+    false,
+  ],
+  [
+    "Swagger UI",
+    "preview_swagger_setup",
+    "Suggest Swagger UI changes for an API, folder or request id. source: draft (default, stage_swagger_setup) or saved (apply_changes). Optional ids select requests or whole folders. mode: initial or incremental (preserve exclusions). areas: inclusion, paths, pathParameters, queryParameters, requestBodies, responses, schemas, examples (opt-in). Revise with proposal and choices keyed by suggestion, e.g. {s1:false,s2:{value:'/products/{id}'},s3:{accept:true,schemaName:'Product'}}. Review indirect effects before applying.",
+    swaggerTarget + " mode ids areas proposal choices",
+    false,
+  ],
+  [
+    "Swagger UI",
+    "stage_swagger_setup",
+    "Stage a draft preview_swagger_setup proposal across editor tabs. Returns draft keys and revisions. Does not save. Recheck with validate_swagger using source draft.",
+    "proposal!",
+    true,
+  ],
+  [
+    "Swagger UI",
+    "open_swagger_preview",
+    "Open or refresh the owning API's in-app Swagger UI tab for human review, focusing a request id if included. source: saved (default) or draft. Available in Observer. Images may require human review. Never sends a request.",
+    swaggerTarget,
+    false,
+  ],
+  [
+    "Swagger UI",
+    "validate_swagger",
+    "Check the owning API using TGAM export rules without writing a file. Supply API, folder or request id. source: saved (default) or draft. format: OpenAPI 3.2.0 (default) or OpenAPI 3.1.0. Reports blockers, warnings and skipped operations.",
+    swaggerTarget + " format",
+    false,
+  ],
+  [
     "Interchange",
     "preview_import",
     "Parse supplied sources [{name,content}] locally. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
@@ -303,10 +344,12 @@ export const tools = list.map(([group, name, description, fields, write]) => {
         ? { type: "boolean" }
         : ["patch", "choices", "options"].includes(k)
           ? { type: "object" }
-          : ["attachments", "changes", "sources", "ids"].includes(k)
+          : ["attachments", "changes", "sources", "ids", "areas"].includes(k)
             ? {
                 type: "array",
-                items: { type: k === "ids" ? "string" : "object" },
+                items: {
+                  type: k === "ids" || k === "areas" ? "string" : "object",
+                },
               }
             : k === "environment"
               ? { type: ["string", "null"] }
@@ -324,7 +367,7 @@ export const tools = list.map(([group, name, description, fields, write]) => {
       additionalProperties: false,
     },
     annotations: {
-      readOnlyHint: !write,
+      readOnlyHint: !write && name !== "open_swagger_preview",
       openWorldHint: name === "send_request" || name === "oauth_grant",
       destructiveHint: write,
     },
@@ -409,6 +452,20 @@ function merge(x: unknown, y: unknown): unknown {
 }
 export function patch<T extends Unit | Item>(item: T, changes: unknown): T {
   if (changes === undefined) return item;
+  if (validTree(changes) && Object.hasOwn(object(changes), "swagger")) {
+    const { swagger, ...other } = object(changes);
+    if (
+      !["collection", "folder", "request", "workspace"].includes(item.kind) ||
+      (other.settings !== undefined &&
+        Object.hasOwn(object(other.settings), "book"))
+    )
+      throw Error(
+        "Use Swagger fields on a documentation item without settings.book.",
+      );
+    const next = patch(item, other);
+    const book = editSwagger(next.settings.book, merge(undefined, swagger));
+    return { ...next, settings: { ...next.settings, book } };
+  }
   if (
     !validTree(changes) ||
     Object.keys(object(changes)).some(

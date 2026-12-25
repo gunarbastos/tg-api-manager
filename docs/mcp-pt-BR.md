@@ -74,3 +74,96 @@ Use `read_response` para um ponteiro JSON na pré-visualização ou para um inte
 Use `get_language_preferences` sem especificar um espaço de trabalho para ler os idiomas suportados, configurados e efetivamente utilizados pela conta conectada. Utilize `preferredContentLanguage` como referência para descrições e documentação, a menos que o usuário especifique outro idioma. O idioma da conversa é escolhido pelo usuário e pelo agente responsável pela interação.
 
 Use `set_language_preferences` com um ou ambos os campos. Defina `applicationLanguage` como `system`, `en-US`, `pt-BR` ou `ja-JP`. Defina `scriptingLanguage` como `application` ou um idioma suportado. Por exemplo, use `{"applicationLanguage":"ja-JP","scriptingLanguage":"en-US"}` para uma interface em japonês com ajuda de script em inglês. Esses ferramentas de conta possuem opções separadas de permissões: o “Observador” só pode ler os dados; o “Assistido” solicita confirmação antes de salvar qualquer alteração.
+
+## Documentar uma API com o Swagger UI
+
+Em **Configurações → MCP → Acesso → Permissões avançadas**, veja o grupo **Swagger UI**. A atualização mantém a seleção de ferramentas já salva. Ative as novas ferramentas que deseja usar, salve as configurações e atualize a lista de ferramentas no agente. Use `list_items` para encontrar o ID de uma coleção (API), pasta ou requisição. Todas as chamadas a seguir precisam do ID do espaço de trabalho.
+
+| Ferramenta                  | Função                                                 | Origem padrão                   |
+| --------------------------- | ------------------------------------------------------ | ------------------------------- |
+| `get_swagger_configuration` | Consultar inclusão, herança, definições e exemplos     | Versão salva                    |
+| `preview_swagger_setup`     | Sugerir alterações ou revisar uma proposta             | Rascunho                        |
+| `stage_swagger_setup`       | Aplicar a proposta revisada às abas abertas sem salvar | Apenas propostas para rascunhos |
+| `validate_swagger`          | Verificar a API com as regras de publicação do TGAM    | Versão salva                    |
+| `open_swagger_preview`      | Mostrar a API no Desktop para revisão                  | Versão salva                    |
+
+Defina `source` como `"draft"` para incluir as alterações não salvas na aba ativa do espaço de trabalho. A chave `draft` retornada por `list_drafts` seleciona uma aba específica e indica que a origem é o rascunho. Informe a `revision` local para detectar se o rascunho mudou. A chave por si só seleciona esse item. Inclua também `id` para escolher outro item na mesma aba do espaço de trabalho. Resolva primeiro as ambiguidades ou os conflitos entre rascunhos. O acesso a rascunhos exige `get_draft`. A leitura da versão salva ignora as abas.
+
+O modo Observador permite consultar, sugerir, validar e abrir a pré-visualização. Ao abrir, o foco pode mudar para outra aba. Nenhuma requisição é enviada à API. A revisão das imagens e a confirmação de cada envio pelo botão Try it out continuam obrigatórias. O modo Assistido pede uma confirmação por lote ao aplicar as mudanças aos rascunhos ou às definições salvas. O modo Acesso total executa automaticamente as edições permitidas. Todos os modos respeitam as restrições por espaço de trabalho e método. A permissão de documentação cobre os campos de publicação. A de exemplos cobre os modelos e a publicação de exemplos. Para criar um modelo e vinculá-lo, são necessárias as duas permissões.
+
+### Configurar, verificar e apresentar um rascunho
+
+1. Chame `get_swagger_configuration` com `{"workspace":"<workspace>","id":"<api>"}`. Para APIs e pastas, o resumo padrão mostra a cobertura e uma página dos itens abaixo delas. Use `offset` e `limit` (até 200). Para uma requisição, o padrão é `detail: "effective"`. Confira `blockedBy`, o caminho público com o prefixo, os parâmetros, o corpo, as respostas, os esquemas, os servidores e os esquemas e requisitos de segurança. O campo `origins` associa cada campo ou entrada, como `response:404`, ao ID do item que o define. Use `detail: "full"` para incluir os campos locais e os corpos dos exemplos. A opção Apenas metadados omite esses corpos. As cópias públicas têm prioridade e o TGAM mascara os dados sensíveis nas definições retornadas.
+2. Chame `preview_swagger_setup`. Por exemplo, use a entrada abaixo para configurar uma pasta e outra requisição da mesma API.
+
+```json
+{
+  "workspace": "<workspace>",
+  "id": "<api>",
+  "ids": ["<folder>", "<request>"],
+  "source": "draft",
+  "mode": "initial",
+  "areas": [
+    "inclusion",
+    "paths",
+    "pathParameters",
+    "queryParameters",
+    "requestBodies",
+    "responses"
+  ]
+}
+```
+
+Omita `ids` para incluir todo o escopo. Selecionar uma pasta inclui os itens dentro dela e de suas subpastas. O assistente infere campos a partir dos modelos de URL, dos corpos JSON e das respostas de exemplo. As alterações em corpos de requisição e respostas incluem os esquemas vinculados. Use apenas `schemas` para atualizar os modelos vinculados já existentes. A publicação de novos exemplos vem desativada. Inclua `examples` para escolher se deseja publicar a requisição, a resposta ou ambas. Se houver um exemplo em edição em uma aba separada, resolva a edição para configurar os exemplos e as respostas daquela requisição.
+
+Use `incremental` para manutenção. É o padrão quando alguma requisição selecionada já tem configurações de publicação. Nesse modo, as novas sugestões de inclusão começam desmarcadas. A configuração inicial já as seleciona. Nos dois modos, os caminhos e tipos existentes só mudam se você os selecionar. Campos ausentes nas amostras são preservados, assim como os esquemas compartilhados ou definidos diretamente no documento.
+
+3. Confira os destinos em `targets`, inclusive os itens superiores, e as requisições que passam a ficar visíveis por causa deles em `indirect`. Revise também `suggestions`, `preserved`, `unchanged`, `conflicts`, `errors` e `warnings`. Um conflito no assistente impede a aplicação da proposta. Ainda pode haver erros de exportação durante uma configuração parcial. Para ajustar a proposta, chame `preview_swagger_setup` novamente com o ID retornado e as chaves reais das sugestões. O exemplo rejeita uma sugestão, altera um caminho, muda o tipo de um campo e publica uma resposta.
+
+```json
+{
+  "workspace": "<workspace>",
+  "proposal": "<proposal>",
+  "choices": {
+    "s1": false,
+    "s2": { "value": "/products/{sku}" },
+    "s3": { "value": "integer", "schemaName": "Product" },
+    "s4": { "value": "Response Only" }
+  }
+}
+```
+
+Use `true` para aceitar o valor sugerido. Ao editar um caminho, o TGAM recalcula os parâmetros correspondentes. Use a proposta mais recente e confira as novas sugestões. Cada revisão substitui a proposta anterior. Também se aplicam aqui o prazo de cinco minutos, os limites da sessão e as verificações de versão do espaço de trabalho.
+
+4. Passe `{"workspace":"<workspace>","proposal":"<latest-proposal>"}` para `stage_swagger_setup`. Aplicar aos rascunhos exige `update_draft` e, para abrir novas abas, `create_draft`. Cada aba afetada recebe uma nova revisão e permite usar `undo_draft`. Se a origem tiver mudado, confira as edições feitas nesse intervalo e gere outra proposta.
+5. Chame `validate_swagger` com `{"workspace":"<workspace>","id":"<api>","source":"draft"}`. A validação verifica a API inteira para identificar conflitos entre operações. As exclusões no escopo solicitado são informativas. Confira `valid`, `diagnostics` e `imageReview`. O formato padrão é `OpenAPI 3.2.0`. Use `"format":"OpenAPI 3.1.0"` para verificar a outra versão. Um resultado válido indica que o TGAM consegue gerar a publicação. A validação segue as mesmas regras do exportador e pode deixar passar definições OpenAPI inválidas.
+6. Chame `open_swagger_preview` com o mesmo espaço de trabalho, a mesma origem e o ID de uma requisição para destacar a operação. O TGAM reutiliza a aba da API. Confira `opened`, `reused`, `focused`, `excluded` e `imageReview`. Se houver imagens pendentes, uma pessoa precisa revisá-las. Quando não há alterações, a pré-visualização mostra a versão salva. Abra novamente para atualizar. Salve os rascunhos revisados explicitamente com `save_draft` ou no Desktop.
+
+Para atualizar os dados salvos em uma única transação, comece com `source: "saved"` e passe a proposta para `apply_changes`. A operação exige permissão para atualizar definições, rejeita alterações que se sobreponham a edições não salvas e permite desfazer o lote com `undo_changes`. Esse fluxo aceita apenas propostas geradas a partir da versão salva.
+
+### Editar a documentação sem substituir toda a definição
+
+Use `patch.swagger` nas entradas de `preview_changes` ou em `update_draft`. Por exemplo, após aplicar uma proposta aos rascunhos, passe a chave e a revisão retornadas para `update_draft`.
+
+```json
+{
+  "workspace": "<workspace>",
+  "draft": "<draft>",
+  "revision": 1,
+  "patch": {
+    "swagger": {
+      "summary": "Find a product",
+      "description": "Returns the product matching the supplied SKU.",
+      "parameters": [
+        { "in": "path", "name": "sku", "description": "Product SKU" }
+      ],
+      "responses": { "404": { "description": "Unknown SKU" } },
+      "examples": { "<example-id>": "Response Only" }
+    }
+  }
+}
+```
+
+Informe os valores diretamente em JSON. O campo `body` recebe um objeto de corpo de requisição. Os campos `servers`, `security` e `tagDefinitions` recebem listas. Em `schemes` e `schemas`, use o nome de cada definição como chave. Esses mapas e `responses` substituem apenas as entradas indicadas. O valor null remove a definição local de um esquema de dados ou de segurança. Usar null para um código de resposta suprime a resposta herdada. Para restaurar a herança, defina o campo de publicação local como null. Em `parameters`, identifique o parâmetro por `in` e `name` e, se quiser, informe `type`, `schema`, `description`, `required`, `enabled` ou `remove: true`. Para exemplos, escolha `None`, `Request Only`, `Response Only` ou `Full`, conforme as amostras disponíveis.
+
+Lotes que atualizam apenas o Swagger UI retornam uma pré-visualização compacta. As demais alterações mantêm a representação habitual. Guarde o Markdown interno em `settings.book.docs`. Use alterações separadas para `swagger` e para os dados brutos de `settings.book`.

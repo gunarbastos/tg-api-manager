@@ -21,6 +21,11 @@ const { translate, validate } = await load("convert");
 const { scan, applyReview } = await load("review");
 globalThis.window = {};
 const { generate, initial, download } = await load("write");
+const setup = await load("setup");
+const swagger = await load("../mcp/swagger");
+const { reviewSetup, assertFresh, checkDraftPlan } = await load(
+  "../mcp/swagger-setup",
+);
 test("export prompts before packaging and never downloads after cancellation or write failure", async (t) => {
   t.after(() => {
     delete globalThis.window.showSaveFilePicker;
@@ -1292,7 +1297,6 @@ test("one export reports every affected phase, without script bodies or explicit
   );
 });
 
-const setup = await load("setup");
 function setupFixture() {
   const [api, folder, request] = ["collection", "folder", "request"].map(
     (kind, i) => ({
@@ -1458,4 +1462,297 @@ test("edited public paths suggest matching required parameters and keep manual c
   );
   path.value = "/orders/{orderId}";
   assert(!setup.syncPath(edited, true).changes.some((c) => c.name === "sku"));
+});
+
+test("single-request setup checks siblings exposed by its ancestors", () => {
+  const items = setupFixture();
+  const sibling = structuredClone(items[2]);
+  sibling.id = "3";
+  sibling.settings.book.publish = { included: true, path: "/products/{sku}" };
+  items.push(sibling);
+  const plans = setup.proposals(items, "0", "2");
+  assert.deepEqual(
+    plans.map((p) => p.unit.id),
+    ["2"],
+  );
+  assert.match(
+    setup.setupError(items, "0", plans, new Set(setup.areas), new Map()),
+    /Duplicate operation/,
+  );
+  sibling.settings.book.publish.included = false;
+  assert.equal(
+    setup.setupError(items, "0", plans, new Set(setup.areas), new Map()),
+    "",
+  );
+});
+
+function swaggerContext(items, scope = "2") {
+  const snapshot = { items, version: 1, links: [] };
+  return {
+    snapshot,
+    saved: snapshot,
+    root: "0",
+    scope,
+    source: "saved",
+    drafts: [],
+  };
+}
+test("Swagger inspection traces inheritance, blockers, overrides and example sources", () => {
+  const items = setupFixture();
+  const [api, folder, request] = items;
+  api.settings.book.publish = {
+    included: true,
+    prefix: "/v1",
+    responses: '{"400":{"description":"Bad"}}',
+    schemes: '{"auth":{"type":"http"}}',
+    tags: "store",
+  };
+  folder.settings.book = {
+    publish: { tags: "items", security: '[{"auth":[]}]' },
+  };
+  request.settings.book.publish = { included: true, path: "/products/{sku}" };
+  const ctx = swaggerContext(items);
+  const inspect = (visibility) =>
+    swagger.configuration(ctx, { detail: "full" }, visibility).item;
+  const item = inspect("Metadata only");
+  assert.equal(item.effectiveInclusion, false);
+  assert.equal(item.blockedBy[0].id, "1");
+  assert.equal(item.publicPath, "/v1/products/{sku}");
+  assert.equal(item.origins["response:400"], "0");
+  assert.equal(item.origins.security, "1");
+  assert.deepEqual(item.effective.tags, ["store", "items"]);
+  assert.equal(item.examples[0].response.source, "public");
+  assert.equal(item.examples[0].response.body, undefined);
+  assert.equal(
+    inspect("Masked content").examples[0].response.body,
+    '{"total":4}',
+  );
+  assert.equal(
+    swagger.configuration(
+      swaggerContext(items, "0"),
+      { limit: 1 },
+      "Masked content",
+    ).items.length,
+    1,
+  );
+});
+
+test("Swagger validation uses exporter rules, including omissions and version differences", () => {
+  const seed = setupFixture();
+  const items = stage(seed, setup.proposals(seed, "0", "0"));
+  const ctx = swaggerContext(items);
+  const pub = items[2].settings.book.publish;
+  const run = (format = "OpenAPI 3.2.0") => {
+    const result = swagger.validateSwagger(ctx, format);
+    const output = () =>
+      generate(ctx.snapshot, new Set(["0", "1", "2"]), { ...initial, format });
+    if (result.valid) assert.doesNotThrow(output);
+    else assert.throws(output);
+    return result;
+  };
+  assert.equal(run().valid, true);
+  assert.equal(run("OpenAPI 3.1.0").diagnostics[0].code, "unsupported_method");
+  pub.body =
+    '{"content":{"application/json":{"schema":{"type":"unrecognized"}}}}';
+  pub.security = '[{"missing":[]}]';
+  assert.equal(run().valid, true);
+  pub.body = '{"$ref":"#/components/schemas/Missing"}';
+  assert.equal(run().diagnostics[0].id, "2");
+  pub.path = "/products/{missing}";
+  assert.equal(run().diagnostics[0].code, "missing_path_parameter");
+  delete pub.path;
+  assert.equal(run().diagnostics[0].code, "invalid_path");
+  pub.included = false;
+  assert.equal(run().diagnostics[0].code, "no_operations");
+});
+test("Swagger validation collects independent errors across the owning API", () => {
+  const items = setupFixture();
+  for (const i of items) (i.settings.book ??= {}).publish = { included: true };
+  const extra = structuredClone(items[2]);
+  extra.id = "3";
+  extra.settings.book.publish.path = "/other/{id}";
+  items.push(extra);
+  const result = swagger.validateSwagger(swaggerContext(items));
+  assert.deepEqual(
+    result.diagnostics.map((d) => d.id),
+    ["2", "3"],
+  );
+  assert.equal(result.errors, 2);
+});
+
+test("Swagger setup revisions preserve manual paths, resync parameters and require explicit example choices", () => {
+  const items = setupFixture();
+  const ctx = swaggerContext(items, "0");
+  const before = structuredClone(items);
+  const args = {
+    ids: ["1"],
+    areas: ["paths", "inclusion", "pathParameters", "examples"],
+  };
+  const first = reviewSetup(ctx, args);
+  assert.deepEqual(items, before);
+  assert.equal(first.plan.changes.length, 3);
+  const rows = first.result.suggestions;
+  const sample = rows.find((s) => s.example),
+    path = rows.find((s) => s.area === "paths");
+  assert.equal(sample.selected, false);
+  assert.throws(() =>
+    reviewSetup(
+      ctx,
+      { ...args, choices: { [sample.key]: true } },
+      first.review,
+    ),
+  );
+  const next = reviewSetup(
+    ctx,
+    {
+      ...args,
+      choices: {
+        [sample.key]: { value: "Response Only" },
+        [path.key]: { value: "/items/{item}" },
+      },
+    },
+    first.review,
+  );
+  const book = next.plan.changes.find((u) => u.id === "2").settings.book;
+  assert.equal(book.examples[0].publication, "Response Only");
+  assert.deepEqual(
+    book.publish.params.map((p) => p.key),
+    ["item"],
+  );
+  assert.equal(book.publish.path, "/items/{item}");
+  assert.throws(() => reviewSetup(ctx, { ids: ["outside"] }));
+  assert.throws(() => assertFresh({ ...ctx, source: "draft" }, first.review));
+  assert.equal(JSON.stringify(next.result).includes("never"), false);
+});
+test("Swagger incremental setup keeps exclusions and shows conflicts with indirectly included siblings", () => {
+  const items = setupFixture();
+  const sibling = structuredClone(items[2]);
+  sibling.id = "3";
+  sibling.settings.book.publish = { included: true, path: "/products/{sku}" };
+  items.push(sibling);
+  const ctx = swaggerContext(items);
+  const review = reviewSetup(ctx, { mode: "initial" });
+  assert.equal(review.result.blocked, true);
+  assert.equal(review.result.indirect[0].id, "3");
+  const incremental = reviewSetup(ctx, { mode: "incremental" });
+  assert.equal(incremental.plan.changes.length, 1);
+  assert.equal(
+    incremental.plan.changes[0].settings.book.publish.included,
+    undefined,
+  );
+  sibling.settings.book.publish.path = "/other";
+  assert.equal(
+    reviewSetup(ctx, { mode: "initial" }).result.indirect[0].id,
+    "3",
+  );
+});
+
+test("Swagger draft staging enforces field and tab permissions and rejects stale reviews", () => {
+  const ctx = {
+    ...swaggerContext(setupFixture()),
+    source: "draft",
+    client: { tabs: [] },
+  };
+  const { plan, review } = reviewSetup(ctx, {});
+  const required = [
+    "get_draft",
+    "create_draft",
+    "update_draft",
+    "documentation",
+    "examples",
+  ];
+  for (const k of required)
+    assert.throws(
+      () =>
+        checkDraftPlan(ctx, plan, { methods: required.filter((x) => x !== k) }),
+      new RegExp(k),
+    );
+  assert.equal(checkDraftPlan(ctx, plan, { methods: required }).books.size, 3);
+  ctx.client.tabs.push({
+    item: ctx.saved.items[2],
+    key: "request-draft",
+    generation: 0,
+  });
+  assert.throws(() => assertFresh(ctx, review), /changed/);
+  const next = reviewSetup(ctx, {}).review;
+  ctx.client.tabs[0].generation++;
+  assert.throws(() => assertFresh(ctx, next), /changed/);
+});
+
+test("revising a path retires obsolete choices and a renamed model stays consistent", () => {
+  const ctx = swaggerContext(setupFixture());
+  const first = reviewSetup(ctx, {});
+  const path = first.result.suggestions.find((s) => s.area === "paths");
+  const sku = first.result.suggestions.find((s) => s.name === "sku");
+  const quantity = first.result.suggestions.find((s) => s.name === "quantity");
+  const choices = {
+    [sku.key]: { value: "integer" },
+    [quantity.key]: { schemaName: "Product" },
+  };
+  const second = reviewSetup(ctx, { choices }, first.review);
+  const third = reviewSetup(
+    ctx,
+    { choices: { ...choices, [path.key]: { value: "/items/{id}" } } },
+    second.review,
+  );
+  assert.equal(third.review.args.choices[sku.key], undefined);
+  assert.equal(
+    third.result.suggestions.find((s) => s.name === "name").schemaName,
+    "Product",
+  );
+  assert.equal(
+    third.plan.changes
+      .find((i) => i.id === "2")
+      .settings.book.publish.params.find((p) => p.location === "path").key,
+    "id",
+  );
+  assert.throws(() =>
+    reviewSetup(ctx, { choices: { unknown: true } }, first.review),
+  );
+});
+
+test("Swagger draft reads select one workspace context and include live example edits", async () => {
+  const items = setupFixture(),
+    api = { call: async () => ({ items, version: 2, links: [] }) };
+  const example = structuredClone(items[2]);
+  example.settings.book.examples[0].publication = "Response Only";
+  const client = {
+    library: { entries: items },
+    visible: true,
+    tabs: [
+      {
+        key: "local",
+        generation: 3,
+        item: example,
+        modified: true,
+        example: "demo",
+      },
+    ],
+  };
+  const a = { methods: ["get_draft"] };
+  const read = (args, access = a) =>
+    swagger.swaggerContext(api, [client], access, args);
+  await assert.rejects(
+    read({ id: "2", source: "draft" }, { methods: [] }),
+    /get_draft/,
+  );
+  await assert.rejects(read({ draft: "local", revision: 2 }), /changed/);
+  const draft = await read({ draft: "local", revision: 3 });
+  assert.equal(
+    draft.snapshot.items[2].settings.book.examples[0].publication,
+    "Response Only",
+  );
+  assert.equal(
+    (await read({ id: "2" })).snapshot.items[2].settings.book.examples[0]
+      .publication,
+    "None",
+  );
+  const { review, result } = reviewSetup(draft, {});
+  assert.ok(result.preserved.some((s) => s.reason.includes("open example")));
+  client.tabs.push({
+    key: "new",
+    item: { ...items[2], id: "" },
+    modified: true,
+  });
+  assert.throws(() => assertFresh(draft, review), /changed/);
 });
