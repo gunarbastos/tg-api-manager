@@ -1,3 +1,4 @@
+import { labelText, tr } from "../i18n";
 import { useLayoutEffect, useRef } from "react";
 import type { Example } from "../../../../common/api/interchange";
 import { Icon } from "../icons";
@@ -65,7 +66,7 @@ export function PublicationChoice<T extends string>({
             <span aria-hidden="true" className="publish-marker" ref={marker} />
           )}
           {eyes && <Icon name={choice === "Include" ? "eye" : "eyeOff"} />}
-          {choice}
+          {labelText(choice)}
         </button>
       ))}
     </div>
@@ -81,7 +82,7 @@ export function ExampleChoice({
 }) {
   return (
     <PublicationChoice
-      label={"Publish " + e.name}
+      label={tr("Publish") + " " + e.name}
       choices={["None", "Request Only", "Response Only", "Full"] as const}
       selected={e.publication}
       disabled={(choice) =>

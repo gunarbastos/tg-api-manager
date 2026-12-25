@@ -6,7 +6,7 @@ the **same web URL** and sign in. Open **Shared Workspace** in each. The
 services, examples and provider are already available. Start with **No
 environment**. For collaboration use Bob in a separate browser profile.
 
-[English reference](scripting-en-US.md) · [Referência em português](scripting-pt-BR.md)
+[English reference](scripting-en-US.md) · [Referência em português](scripting-pt-BR.md) · [日本語](scripting-ja-JP.md)
 · [Review decisions 51–70](scripting-decisions.md)
 
 ## First pass in each client

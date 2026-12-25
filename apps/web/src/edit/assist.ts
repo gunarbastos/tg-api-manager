@@ -1,3 +1,4 @@
+import { labelText, tr, scriptLocale, locale, type Message } from "../i18n";
 import { members } from "./members";
 export { members };
 import {
@@ -7,9 +8,8 @@ import {
 } from "@codemirror/autocomplete";
 import { lineage, type Phase } from "../../../../common/api/rest";
 import type { Client, Tab } from "../client";
-import { options } from "./options";
 
-export function variables(c: Client, t: Tab) {
+export function variables(c: Client, t: Tab, language = locale()) {
   const result: {
     key: string;
     scope: string;
@@ -24,7 +24,7 @@ export function variables(c: Client, t: Tab) {
     result.push({
       key,
       scope: "session",
-      label: "Session",
+      label: tr("Session", language),
       id: "",
       value: JSON.stringify(v),
       disabled: false,
@@ -35,9 +35,9 @@ export function variables(c: Client, t: Tab) {
     result.push({
       key: p.key,
       scope: "personal",
-      label: "Personal override",
+      label: tr("Personal override", language),
       id: "",
-      value: "Private",
+      value: tr("Private", language),
       disabled: false,
     });
   const parent = t.item.parent;
@@ -58,9 +58,9 @@ export function variables(c: Client, t: Tab) {
         result.push({
           key: f.key,
           scope: e.kind,
-          label: e.kind + " · " + e.name,
+          label: labelText(e.kind, language) + " · " + e.name,
           id: e.id,
-          value: e.personal ? "Private" : f.value.slice(0, 256),
+          value: e.personal ? tr("Private", language) : f.value.slice(0, 256),
           disabled: !f.enabled,
         });
   }
@@ -89,34 +89,31 @@ export function help(path: string) {
   if (!Object.hasOwn(members, obj)) return "";
   const sig = members[obj]?.split(" ").find((s) => s.split("(")[0] === key);
   if (!sig) return "";
-  const pt = options.language === "pt-BR";
+  const language = scriptLocale();
   const kind =
     path.startsWith("tgam.response") || /request\.(pass|fail|retry)/.test(path)
-      ? pt
-        ? "Após a resposta"
-        : "Post-response"
+      ? "Post-response"
       : path.startsWith("tgam.request")
-        ? pt
-          ? "Alterações apenas antes do envio"
-          : "Changes only in pre-request"
-        : pt
-          ? "Ambas as fases"
-          : "Both phases";
-  const desc: Record<string, string[]> = {
-    setJson: ["Serialize a JSON value", "Serializa um valor JSON"],
-    setRaw: [
-      "Preserve source, use resolve: false for literal braces",
-      "Preserva o texto, use resolve: false para chaves literais",
-    ],
-    json: ["Parse JSON or throw", "Interpreta JSON ou lança um erro"],
-    get: ["Read an enabled value", "Lê um valor ativo"],
-    set: ["Set or replace a value", "Define ou substitui um valor"],
-    retry: ["Request one retry", "Solicita uma nova tentativa"],
-    hex: ["Hexadecimal preview", "Prévia hexadecimal"],
-    test: ["Run a named test", "Executa um teste nomeado"],
+        ? "Changes only in pre-request"
+        : "Both phases";
+  const desc: Record<string, Message> = {
+    setJson: "Serialize a JSON value",
+    setRaw: "Preserve source, use resolve: false for literal braces",
+    json: "Parse JSON or throw",
+    get: "Read an enabled value",
+    set: "Set or replace a value",
+    retry: "Request one retry",
+    hex: "Hexadecimal preview",
+    test: "Run a named test",
   };
+  const text = desc[key ?? ""];
   return (
-    obj + "." + sig + " · " + kind + " " + (desc[key ?? ""]?.[pt ? 1 : 0] ?? "")
+    obj +
+    "." +
+    sig +
+    " · " +
+    tr(kind, language) +
+    (text ? " " + tr(text, language) : "")
   );
 }
 export function suggestions(
@@ -262,9 +259,12 @@ export function suggestions(
         )
         .map(([label, s]) =>
           snippetCompletion(s, {
-            label,
+            label: labelText(label, scriptLocale()),
             type: "snippet",
-            detail: phase,
+            detail: tr(
+              phase === "pre" ? "Pre-request" : "Post-response",
+              scriptLocale(),
+            ),
             info: s,
           }),
         ),

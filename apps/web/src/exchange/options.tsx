@@ -1,3 +1,4 @@
+import { labelText, tr, quantity } from "../i18n";
 import {
   decision,
   type Finding,
@@ -18,7 +19,9 @@ export function select(
       }}
     >
       {options.map((x) => (
-        <option key={x}>{x}</option>
+        <option key={x} value={x}>
+          {labelText(x)}
+        </option>
       ))}
     </select>
   );
@@ -37,7 +40,7 @@ export function check(
           change(e.target.checked);
         }}
       />
-      {label}
+      {labelText(label)}
     </label>
   );
 }
@@ -71,7 +74,8 @@ export function Sensitive({
             hidden={!list.some((f) => eligible(f, action))}
             title={
               String(list.filter((f) => eligible(f, action)).length) +
-              " eligible"
+              " " +
+              tr("eligible")
             }
             aria-pressed={
               list.some((f) => eligible(f, action)) &&
@@ -84,10 +88,12 @@ export function Sensitive({
             }}
           >
             {bulk && action === "Extract to variable"
-              ? "Extract all to shared variables"
+              ? tr("Extract all to shared variables")
               : action === "Extract to variable"
-                ? "Extract to shared variable"
-                : action + (bulk ? " all" : "")}
+                ? tr("Extract to shared variable")
+                : bulk
+                  ? tr(action === "Keep" ? "Keep all" : "Clear all")
+                  : tr(action)}
           </button>
         ))}
       </div>
@@ -96,11 +102,9 @@ export function Sensitive({
   return (
     <section className="sensitive">
       <h3>
-        {groups.size === 1
-          ? "1 possible credential"
-          : String(groups.size) + " possible credentials"}
+        {quantity("credentials", groups.size)}
         {findings.length > groups.size &&
-          " · " + String(findings.length) + " occurrences"}
+          " · " + quantity("occurrences", findings.length)}
       </h3>
 
       {actions(findings, true)}
@@ -110,7 +114,7 @@ export function Sensitive({
         const occurrence = (f: Finding) => (
           <div key={f.id}>
             {f.label}
-            {f.manual ? <p>Manual</p> : <>{actions([f])}</>}
+            {f.manual ? <p>{tr("Manual")}</p> : <>{actions([f])}</>}
           </div>
         );
         return (
@@ -120,17 +124,17 @@ export function Sensitive({
             ) : (
               <>
                 <strong>
-                  {first.key} · {list.length} occurrences
+                  {first.key} · {quantity("occurrences", list.length)}
                 </strong>
                 {actions(list)}
                 <details>
-                  <summary>Review occurrences</summary>
+                  <summary>{tr("Review occurrences")}</summary>
                   {list.map(occurrence)}
                 </details>
               </>
             )}
             <details>
-              <summary>Reveal original value</summary>
+              <summary>{tr("Reveal original value")}</summary>
               <pre>{first.value}</pre>
             </details>
           </article>

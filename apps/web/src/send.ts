@@ -1,3 +1,4 @@
+import { tr, formatMessage } from "./i18n";
 import { decide, toast } from "./feedback";
 import {
   available,
@@ -135,11 +136,13 @@ async function run(
       "No environment";
     if (
       !(await decide({
-        title: "Environment changed",
-        message:
-          "The selection changed from " + prior + " to " + next.name + ".",
-        accept: "Send using " + next.name,
-        cancel: "Abort",
+        title: tr("Environment changed"),
+        message: formatMessage("The selection changed from {old} to {next}.", {
+          old: prior,
+          next: next.name,
+        }),
+        accept: formatMessage("Send using {name}", { name: next.name }),
+        cancel: tr("Abort"),
         signal,
       }))
     )
@@ -534,7 +537,7 @@ async function run(
         if (out.changes.length)
           void c.refresh().catch(() => {
             if (!c.automation)
-              toast("Variables saved. Couldn’t reload them.", {
+              toast(tr("Variables saved. Couldn’t reload them."), {
                 label: "Reload",
                 run: () => {
                   c.run(() => c.refresh());

@@ -1,3 +1,4 @@
+import { notice, tr, labelText } from "./i18n";
 import { muteWarning } from "./feedback";
 import { Compare } from "./edit/Compare";
 import { Code } from "./edit/Code";
@@ -71,7 +72,7 @@ export function Destination({
   );
   return (
     <select
-      aria-label="Destination"
+      aria-label={tr("Destination")}
       value={value ?? ""}
       onChange={(e) => {
         change(e.target.value || null);
@@ -79,8 +80,8 @@ export function Destination({
     >
       <option value="">
         {item.kind === "environment"
-          ? "Workspace"
-          : "Select collection or folder"}
+          ? tr("Workspace")
+          : tr("Select collection or folder")}
       </option>
       {entries
         .filter(
@@ -119,7 +120,8 @@ export function Editor({
     environment === null
       ? "All environments"
       : target
-        ? (target.personal ? "Personal · " : "") + pathName(entries, target.id)
+        ? (target.personal ? tr("Personal ·") + " " : "") +
+          pathName(entries, target.id)
         : "Unavailable environment";
   const override = (key: string) => {
     const saved = c.library.personal.some(
@@ -133,22 +135,22 @@ export function Editor({
       <input
         type="password"
         className="private-cell"
-        aria-label={"My override for " + key}
+        aria-label={tr("My override for") + " " + key}
         autoComplete="new-password"
         spellCheck={false}
         disabled={!key.trim() || key !== key.trim()}
         maxLength={65536}
         placeholder={
-          saved ? "••••••••" : inherited ? "Inherited" : "Set override"
+          saved ? "••••••••" : inherited ? tr("Inherited") : tr("Set override")
         }
         title={
           saved
-            ? "Replace saved private value"
+            ? tr("Replace saved private value")
             : inherited
-              ? "Override the private value inherited from All environments"
+              ? tr("Override the private value inherited from All environments")
               : environment === null
-                ? "Set a private value for all environments"
-                : "Set a private value for this environment"
+                ? tr("Set a private value for all environments")
+                : tr("Set a private value for this environment")
         }
         value={value}
         onChange={(ev) => {
@@ -167,14 +169,15 @@ export function Editor({
     <label
       className={verify ? "" : "tls-off"}
       title={
-        "Inherited from " +
+        tr("Inherited from") +
+        " " +
         inherited.source +
-        (verify ? "" : ". Certificate verification disabled")
+        (verify ? "" : tr(". Certificate verification disabled"))
       }
     >
-      {container ? "Certificate verification" : "TLS"}{" "}
+      {container ? tr("Certificate verification") : "TLS"}{" "}
       <select
-        aria-label="TLS verification"
+        aria-label={tr("TLS verification")}
         value={String(explicit ?? "")}
         disabled={container && !item.id}
         onChange={(e) => {
@@ -189,10 +192,11 @@ export function Editor({
         }}
       >
         <option value="">
-          Inherit · {inherited.verify ? "Verify" : "Ignore"}
+          {tr("Inherit ·") + " "}
+          {inherited.verify ? tr("Verify") : tr("Ignore")}
         </option>
-        <option value="true">Verify</option>
-        <option value="false">Ignore</option>
+        <option value="true">{tr("Verify")}</option>
+        <option value="false">{tr("Ignore")}</option>
       </select>
       {!verify && "⚠"}
     </label>
@@ -206,21 +210,21 @@ export function Editor({
           <b>{tabLabel(t)}</b>
           {t.conflict && (
             <>
-              <span>Changed elsewhere. Draft preserved.</span>
+              <span>{tr("Changed elsewhere. Draft preserved.")}</span>
               <Compare c={c} t={t} />
               <button
                 onClick={() => {
                   c.run(() => c.reload(t));
                 }}
               >
-                Reload
+                {tr("Reload")}
               </button>
               <button
                 onClick={() => {
                   c.copy(t);
                 }}
               >
-                Save as copy
+                {tr("Save as copy")}
               </button>
             </>
           )}
@@ -231,7 +235,7 @@ export function Editor({
               c.requestSave(t);
             }}
           >
-            Save
+            {tr("Save")}
           </button>
         </div>
         <div className="configuration direct-example">
@@ -245,14 +249,17 @@ export function Editor({
     return (
       <div className="history-detail">
         <div className="line">
-          <h2>History · {item.name || "Untitled"}</h2>
+          <h2>
+            {tr("History ·") + " "}
+            {item.name || tr("Untitled")}
+          </h2>
           {entries.some((e) => e.id === item.id) && (
             <button
               onClick={() => {
                 c.run(() => c.open(item.id));
               }}
             >
-              Open original
+              {tr("Open original")}
             </button>
           )}
           <button
@@ -261,16 +268,16 @@ export function Editor({
               if (c.active) c.edit(c.active, { ...item, id: "", revision: 0 });
             }}
           >
-            Open as new draft
+            {tr("Open as new draft")}
           </button>
         </div>
         <p>
           {d.method} {urlText(d)}
         </p>
         <details>
-          <summary>Request settings</summary>
+          <summary>{tr("Request settings")}</summary>
           <Code
-            label="Historical settings"
+            label={tr("Historical settings")}
             lang="JSON"
             value={JSON.stringify(item.settings, null, 2)}
           />
@@ -279,7 +286,7 @@ export function Editor({
           <Hex value={d.payload.hex} />
         ) : (
           <Code
-            label="Historical request"
+            label={tr("Historical request")}
             lang={
               ["Form", "Multipart", "Binary"].includes(d.mode) ? "JSON" : d.mode
             }
@@ -292,7 +299,7 @@ export function Editor({
             }
           />
         )}
-        {t.failure && <p className="request-outcome">{t.failure}</p>}
+        {t.failure && <p className="request-outcome">{notice(t.failure)}</p>}
         {t.report && <ReportView report={t.report} />}
         {t.result && <ResponseView result={t.result} />}
       </div>
@@ -325,25 +332,27 @@ export function Editor({
         <Modal close={() => t.filePrompt?.finish(0)}>
           <h2>
             {t.filePrompt.accept === "Send original"
-              ? "Review JSON comments"
-              : "Review local files"}
+              ? tr("Review JSON comments")
+              : tr("Review local files")}
           </h2>
-          <p>{t.filePrompt.message}</p>
+          <p>{notice(t.filePrompt.message)}</p>
           {t.filePrompt.optOut && (
             <label className="check">
               <input type="checkbox" name="mute-file-warning" />
-              Don’t ask again for this warning
+              {tr("Don’t ask again for this warning")}
             </label>
           )}
           <footer>
-            <button onClick={() => t.filePrompt?.finish(0)}>Cancel</button>
+            <button onClick={() => t.filePrompt?.finish(0)}>
+              {tr("Cancel")}
+            </button>
             <button
               className="primary"
               onClick={(e) => {
                 finishFile(e.currentTarget, t, 1);
               }}
             >
-              {t.filePrompt.accept}
+              {labelText(t.filePrompt.accept)}
             </button>
             {t.filePrompt.other && (
               <button
@@ -351,7 +360,7 @@ export function Editor({
                   finishFile(e.currentTarget, t, 2);
                 }}
               >
-                {t.filePrompt.other}
+                {labelText(t.filePrompt.other)}
               </button>
             )}
           </footer>
@@ -359,12 +368,14 @@ export function Editor({
       )}
       {t.confirm && (
         <Modal close={() => t.confirm?.finish(false)}>
-          <h2>Confirm OAuth request</h2>
-          <p>{t.confirm.message}</p>
+          <h2>{tr("Confirm OAuth request")}</h2>
+          <p>{notice(t.confirm.message)}</p>
           <footer>
-            <button onClick={() => t.confirm?.finish(false)}>Cancel</button>
+            <button onClick={() => t.confirm?.finish(false)}>
+              {tr("Cancel")}
+            </button>
             <button className="primary" onClick={() => t.confirm?.finish(true)}>
-              Send
+              {tr("Send")}
             </button>
           </footer>
         </Modal>
@@ -380,33 +391,34 @@ export function Editor({
             c.patch(t, { editing: !t.editing });
           }}
         >
-          {item.name || "New " + item.kind} {!workspace && <Icon name="edit" />}
+          {item.name || tr("New") + " " + labelText(item.kind)}{" "}
+          {!workspace && <Icon name="edit" />}
         </button>
         {item.kind === "environment" && (
           <small className="visibility-label">
             <Icon name={item.personal ? "key" : "users"} />
-            {item.personal ? "Personal" : "Shared"}
+            {item.personal ? tr("Personal") : tr("Shared")}
           </small>
         )}
-        {t.modified && <small>Unsaved</small>}
+        {t.modified && <small>{tr("Unsaved")}</small>}
         {root && !request && item.id && (
           <button
             className="setup-api"
-            title="Set up Swagger UI"
-            aria-label="Set up Swagger UI"
+            title={tr("Set up Swagger UI")}
+            aria-label={tr("Set up Swagger UI")}
             onClick={() => {
               c.setupSwagger(root, item.id);
             }}
           >
             <Icon name="wand" />
-            <span>Set up</span>
+            <span>{tr("Set up")}</span>
           </button>
         )}
         {root && (
           <button
             className="preview-api"
-            title="Preview Swagger UI"
-            aria-label="Preview Swagger UI"
+            title={tr("Preview Swagger UI")}
+            aria-label={tr("Preview Swagger UI")}
             onClick={() => {
               openPreview(
                 c,
@@ -418,7 +430,7 @@ export function Editor({
             }}
           >
             <Icon name="swagger" />
-            <span>Preview Swagger UI</span>
+            <span>{tr("Preview Swagger UI")}</span>
           </button>
         )}
         {!request && (
@@ -431,7 +443,8 @@ export function Editor({
             }
             title={
               related.length
-                ? "Save Swagger UI changes · " +
+                ? tr("Save Swagger UI changes ·") +
+                  " " +
                   related.map((x) => x.item.name).join(", ")
                 : undefined
             }
@@ -440,14 +453,16 @@ export function Editor({
             }}
           >
             {related.length
-              ? "Save all (" + String(related.length + Number(t.modified)) + ")"
-              : "Save"}
+              ? tr("Save all (") +
+                String(related.length + Number(t.modified)) +
+                ")"
+              : tr("Save")}
           </button>
         )}
       </div>
       {t.conflict && (
         <div className="conflict" role="alert">
-          Changed or deleted elsewhere.
+          {tr("Changed or deleted elsewhere.")}
           <Compare t={t} c={c} />
           <button
             disabled={t.saving}
@@ -455,7 +470,7 @@ export function Editor({
               c.run(() => c.reload(t));
             }}
           >
-            Reload
+            {tr("Reload")}
           </button>
           {!workspace && (
             <button
@@ -464,7 +479,7 @@ export function Editor({
                 c.copy(t);
               }}
             >
-              Save as copy
+              {tr("Save as copy")}
             </button>
           )}
         </div>
@@ -473,7 +488,7 @@ export function Editor({
         {t.editing && !workspace && (
           <div className="metadata">
             <label>
-              Name
+              {tr("Name")}
               <input
                 value={item.name}
                 maxLength={150}
@@ -486,7 +501,7 @@ export function Editor({
               item.kind === "folder" ||
               item.kind === "environment") && (
               <label>
-                Location
+                {tr("Location")}
                 <Destination
                   entries={entries}
                   item={item}
@@ -499,7 +514,7 @@ export function Editor({
             )}
             {item.kind === "environment" && !item.id && (
               <label>
-                Visibility
+                {tr("Visibility")}
                 <select
                   value={item.personal ? "personal" : "shared"}
                   onChange={(ev) => {
@@ -509,13 +524,13 @@ export function Editor({
                     c.patch(t, { item: next, modified: true });
                   }}
                 >
-                  <option value="shared">Shared</option>
-                  <option value="personal">Personal</option>
+                  <option value="shared">{tr("Shared")}</option>
+                  <option value="personal">{tr("Personal")}</option>
                 </select>
               </label>
             )}
             <label>
-              Description
+              {tr("Description")}
               <Description
                 id={"description"}
                 value={item.description}
@@ -549,7 +564,7 @@ export function Editor({
                   void c.cancel(t);
                 }}
               >
-                Cancel
+                {tr("Cancel")}
               </button>
             ) : (
               <SendControls c={c} t={t} />
@@ -560,7 +575,7 @@ export function Editor({
                 c.requestSave(t);
               }}
             >
-              Save
+              {tr("Save")}
             </button>
           </div>
         )}
@@ -585,7 +600,7 @@ export function Editor({
                     }}
                   >
                     <PaneIcon label={key} />
-                    {key}
+                    {labelText(key)}
                   </button>
                 ))}
               </div>
@@ -600,7 +615,7 @@ export function Editor({
               {t.pane === "Params" && (
                 <>
                   <Paths d={d} change={change} />
-                  <h3>Query parameters</h3>
+                  <h3>{tr("Query parameters")}</h3>
                   <Rows
                     rows={d.params}
                     params
@@ -642,7 +657,7 @@ export function Editor({
               )}
               {t.pane === "Settings" && (
                 <CategoryPane
-                  label="Execution settings"
+                  label={tr("Execution settings")}
                   sections={[
                     {
                       name: "TLS",
@@ -652,11 +667,16 @@ export function Editor({
                           {tls}
                           <small>
                             {item.id
-                              ? "Only me · " +
+                              ? tr("Only me ·") +
+                                " " +
                                 (explicit === undefined
-                                  ? "Inherited from " + inherited.source
-                                  : "Override for " + item.name)
-                              : "Save this item before setting an override."}
+                                  ? tr("Inherited from") +
+                                    " " +
+                                    inherited.source
+                                  : tr("Override for") + " " + item.name)
+                              : tr(
+                                  "Save this item before setting an override.",
+                                )}
                           </small>
                         </>
                       ),
@@ -674,8 +694,8 @@ export function Editor({
                   <div className="variable-heading">
                     <h3>
                       {item.personal
-                        ? "Personal variables"
-                        : "Shared variables"}
+                        ? tr("Personal variables")
+                        : tr("Shared variables")}
                     </h3>
                     <button
                       className="mini"
@@ -687,9 +707,11 @@ export function Editor({
                       }}
                     >
                       <Icon name="key" />
-                      Personal overrides
+                      {tr("Personal overrides")}
                       {item.kind !== "environment" && (
-                        <span title={overrideScope}>· {overrideScope}</span>
+                        <span title={overrideScope}>
+                          · {labelText(overrideScope)}
+                        </span>
                       )}
                     </button>
                   </div>
@@ -718,7 +740,9 @@ export function Editor({
               />
             ) : t.report || t.failure ? (
               <section className="response">
-                {t.failure && <p className="request-outcome">{t.failure}</p>}
+                {t.failure && (
+                  <p className="request-outcome">{notice(t.failure)}</p>
+                )}
                 {t.report && <ReportView report={t.report} />}
               </section>
             ) : null)}
@@ -726,10 +750,10 @@ export function Editor({
         {request && (
           <div className="execution">
             <small>
-              <Icon name="server" /> {desktop ? "Desktop" : "Server"}
+              <Icon name="server" /> {desktop ? tr("Desktop") : tr("Server")}
             </small>
             <label>
-              Timeout (s)
+              {tr("Timeout (s)")}
               <input
                 type="number"
                 min="1"
@@ -743,7 +767,7 @@ export function Editor({
             {tls}
             <span role="status">
               {t.running
-                ? (t.progress || t.report?.phase || "Sending") + "…"
+                ? (t.progress || labelText(t.report?.phase || "Sending")) + "…"
                 : ""}
             </span>
           </div>

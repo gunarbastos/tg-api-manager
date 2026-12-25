@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { toast, copyText, invalid } from "../feedback";
 import { useContext, useMemo, useRef, useState } from "react";
 import { Code } from "./Code";
@@ -88,10 +89,10 @@ export function Hex({
             toggle(!source);
           }}
         >
-          {raw ? "Grid" : "Hex source"}
+          {raw ? tr("Grid") : tr("Hex source")}
         </button>
         {bytes === null
-          ? "Incomplete hex · source retained"
+          ? tr("Incomplete hex · source retained")
           : String(length) +
             " B · 0x" +
             offset.toString(16) +
@@ -114,12 +115,12 @@ export function Hex({
                   replace(!overwrite);
                 }}
               >
-                {overwrite ? "Overwrite" : "Insert"}
+                {overwrite ? tr("Overwrite") : tr("Insert")}
               </button>
             )}
             <input
-              aria-label="Byte offset or search"
-              placeholder="0x10 or search"
+              aria-label={tr("Byte offset or search")}
+              placeholder={tr("0x10 or search")}
               value={query}
               onChange={(e) => {
                 find(e.target.value);
@@ -130,10 +131,10 @@ export function Hex({
               onClick={() => {
                 const n = Number(query);
                 if (Number.isInteger(n) && n >= 0 && n <= length) go(n);
-                else toast("Invalid offset");
+                else toast(tr("Invalid offset"));
               }}
             >
-              Go
+              {tr("Go")}
             </button>
             <button
               type="button"
@@ -151,26 +152,28 @@ export function Hex({
                       }
                     }
                   }
-                  toast("No match");
+                  toast(tr("No match"));
                 } catch {
-                  toast("Enter complete byte pairs");
+                  toast(tr("Enter complete byte pairs"));
                 }
               }}
             >
-              Find
+              {tr("Find")}
             </button>
             <button
               type="button"
-              onClick={() => void copyText(bytes, "Couldn’t copy the bytes.")}
+              onClick={() =>
+                void copyText(bytes, tr("Couldn’t copy the bytes."))
+              }
             >
-              Copy hex
+              {tr("Copy hex")}
             </button>
           </>
         )}
       </div>
       {raw ? (
         <Code
-          label="Hex bytes"
+          label={tr("Hex bytes")}
           lang="Hex"
           fixed
           doc={doc}
@@ -183,7 +186,7 @@ export function Hex({
           ref={grid}
           tabIndex={0}
           role="grid"
-          aria-label="Byte grid"
+          aria-label={tr("Byte grid")}
           aria-readonly={!set}
           onScroll={(e) => {
             scroll(e.currentTarget.scrollTop);
@@ -198,7 +201,7 @@ export function Hex({
                 : compactHex(s);
               write(hex, overwrite ? hex.length / 2 : 0);
             } catch {
-              invalid("Enter complete hex bytes.", ".hex-grid");
+              invalid(tr("Enter complete hex bytes."), ".hex-grid");
             }
           }}
           onKeyDown={(e) => {

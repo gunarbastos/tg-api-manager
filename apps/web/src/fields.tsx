@@ -1,3 +1,4 @@
+import { tr, labelText, formatNumber } from "./i18n";
 import { account } from "./account-preferences";
 import { copyText } from "./feedback";
 import { Template } from "./edit/Template";
@@ -47,16 +48,16 @@ export function Rows({
       <div className="pairs" data-personal-column={personal ? true : undefined}>
         <div className="pair heading">
           <span />
-          <span>Key</span>
-          <span>Value</span>
-          <span>Description</span>
-          {personal && <span>My override</span>}
+          <span>{tr("Key")}</span>
+          <span>{tr("Value")}</span>
+          <span>{tr("Description")}</span>
+          {personal && <span>{tr("My override")}</span>}
           <span />
         </div>
         {rows.map((r, i) => (
           <div key={i} className={"pair" + (!r.enabled ? " muted" : "")}>
             <input
-              aria-label={"Enabled " + String(i + 1)}
+              aria-label={tr("Enabled") + " " + String(i + 1)}
               type="checkbox"
               checked={r.enabled}
               onChange={(e) => {
@@ -64,20 +65,21 @@ export function Rows({
               }}
             />
             <input
-              aria-label={"Key " + String(i + 1)}
-              placeholder="Key"
+              data-key-row={i}
+              aria-label={tr("Key") + " " + String(i + 1)}
+              placeholder={tr("Key")}
               value={r.key}
               onChange={(e) => {
                 update(i, { key: e.target.value });
               }}
             />
             {r.suppress ? (
-              <small>Suppressed</small>
+              <small>{tr("Suppressed")}</small>
             ) : (
               <div className="value-cell">
                 <Template
-                  aria-label={"Value " + String(i + 1)}
-                  placeholder={r.bare ? "Bare flag" : "Value"}
+                  aria-label={tr("Value") + " " + String(i + 1)}
+                  placeholder={r.bare ? tr("Bare flag") : tr("Value")}
                   value={r.value}
                   onChange={(e) => {
                     update(i, {
@@ -89,12 +91,12 @@ export function Rows({
                 {params && !r.value && (
                   <button
                     className="mini"
-                    title="Toggle bare flag or empty value"
+                    title={tr("Toggle bare flag or empty value")}
                     onClick={() => {
                       update(i, { bare: !r.bare });
                     }}
                   >
-                    {r.bare ? "flag" : "="}
+                    {r.bare ? tr("flag") : "="}
                   </button>
                 )}
               </div>
@@ -110,7 +112,9 @@ export function Rows({
             <button
               className="icon"
               title={
-                reorder ? "Remove row · Alt+Up or Alt+Down to move" : undefined
+                reorder
+                  ? tr("Remove row · Alt+Up or Alt+Down to move")
+                  : undefined
               }
               onKeyDown={(e) => {
                 const action = shortcut(e.nativeEvent, "Row");
@@ -126,7 +130,7 @@ export function Rows({
                   change(next);
                 }
               }}
-              aria-label={"Remove row " + String(i + 1)}
+              aria-label={tr("Remove row") + " " + String(i + 1)}
               onClick={() => {
                 change(rows.filter((_, j) => i !== j));
               }}
@@ -141,7 +145,9 @@ export function Rows({
             change([...rows, field()]);
           }}
         >
-          <Icon name="add" /> Add {variables ? "variable" : "row"}
+          <Icon name="add" />
+          {" " + tr("Add") + " "}
+          {variables ? tr("variable") : tr("row")}
         </button>
       </div>
     </>
@@ -186,12 +192,12 @@ export function Headers({
   );
   return (
     <>
-      <h3>Effective headers</h3>
+      <h3>{tr("Effective headers")}</h3>
       <div className="pairs">
         <div className="effective heading">
-          <span>Key</span>
-          <span>Value</span>
-          <span>Source</span>
+          <span>{tr("Key")}</span>
+          <span>{tr("Value")}</span>
+          <span>{tr("Source")}</span>
           <span />
         </div>
         {headers
@@ -224,7 +230,7 @@ export function Headers({
                       ]);
                     }}
                   >
-                    Override
+                    {tr("Override")}
                   </button>
                   <button
                     className="mini"
@@ -232,7 +238,7 @@ export function Headers({
                       set([...local, { ...field(row.key), suppress: true }]);
                     }}
                   >
-                    Suppress
+                    {tr("Suppress")}
                   </button>
                 </div>
               ) : (
@@ -249,9 +255,11 @@ export function Headers({
                 {d.mode === "Binary"
                   ? "application/octet-stream"
                   : "multipart/form-data; boundary=" +
-                    (payload.custom ? payload.boundary : "(generated on Send)")}
+                    (payload.custom
+                      ? payload.boundary
+                      : tr("(generated on Send)"))}
               </code>
-              <small>Body</small>
+              <small>{tr("Body")}</small>
               <button
                 className="mini"
                 onClick={() => {
@@ -266,7 +274,7 @@ export function Headers({
                   ]);
                 }}
               >
-                Override
+                {tr("Override")}
               </button>
             </div>
           )}
@@ -279,14 +287,17 @@ export function Headers({
                 : ""}
               ••••••
             </code>
-            <small>{auth?.source} · Auth</small>
+            <small>
+              {auth?.source}
+              {" " + tr("· Auth")}
+            </small>
             <button className="mini" onClick={viewAuth}>
-              View auth
+              {tr("View auth")}
             </button>
           </div>
         )}
       </div>
-      <h3>Local headers</h3>
+      <h3>{tr("Local headers")}</h3>
       <Rows rows={local} change={set} />
     </>
   );
@@ -310,7 +321,7 @@ export function Auth({
   return (
     <div className="narrow">
       <label>
-        Auth type
+        {tr("Auth type")}
         <select
           value={a.mode}
           onChange={(e) => {
@@ -325,34 +336,36 @@ export function Auth({
           {authModes
             .filter((m) => !collection || m !== "Inherit")
             .map((mode) => (
-              <option key={mode}>{mode}</option>
+              <option key={mode} value={mode}>
+                {labelText(mode)}
+              </option>
             ))}
         </select>
       </label>
       {a.mode === "Inherit" && (
         <p className="note">
           {inherited
-            ? inherited.config.mode + " from " + inherited.source
-            : "No authentication inherited."}
+            ? inherited.config.mode + " " + tr("from") + " " + inherited.source
+            : tr("No authentication inherited.")}
         </p>
       )}
       {a.mode === "API key" && (
         <label>
-          Add to
+          {tr("Add to")}
           <select
             value={a.query ? "Query" : "Header"}
             onChange={(e) => {
               patch({ query: e.target.value === "Query" });
             }}
           >
-            <option>Header</option>
-            <option>Query</option>
+            <option value="Header">{tr("Header")}</option>
+            <option value="Query">{tr("Query")}</option>
           </select>
         </label>
       )}
       {(a.mode === "Basic" || a.mode === "API key") && (
         <label>
-          {a.mode === "Basic" ? "Username" : "Key"}
+          {a.mode === "Basic" ? tr("Username") : tr("Key")}
           <input
             value={a.key}
             onChange={(e) => {
@@ -367,10 +380,10 @@ export function Auth({
           <>
             <label>
               {a.mode === "Basic"
-                ? "Password"
+                ? tr("Password")
                 : a.mode === "API key"
-                  ? "Value"
-                  : "Token"}
+                  ? tr("Value")
+                  : tr("Token")}
               <input
                 type={a.value.startsWith("{{") ? "text" : "password"}
                 value={a.value}
@@ -404,7 +417,7 @@ export function RequestAddress({
   return (
     <div className="address">
       <select
-        aria-label={example ? "Example method" : "HTTP method"}
+        aria-label={example ? tr("Example method") : tr("HTTP method")}
         className={d.method}
         value={d.method}
         onChange={(e) => {
@@ -413,14 +426,14 @@ export function RequestAddress({
         }}
       >
         {methods.map((m) => (
-          <option className={m} key={m}>
+          <option className={m} key={m} value={m}>
             {m}
           </option>
         ))}
       </select>
       <Template
-        aria-label={example ? "Example URL" : "Request URL"}
-        placeholder="Enter URL"
+        aria-label={example ? tr("Example URL") : tr("Request URL")}
+        placeholder={tr("Enter URL")}
         spellCheck={false}
         value={urlText(d)}
         onChange={(e) => {
@@ -445,7 +458,7 @@ export function Body({
     <>
       <div className="line body-mode">
         <select
-          aria-label="Body type"
+          aria-label={tr("Body type")}
           value={d.mode}
           onChange={(e) => {
             const mode = e.target.value as Definition["mode"];
@@ -468,7 +481,7 @@ export function Body({
                 ? "multipart/form-data"
                 : mode === "Form"
                   ? "x-www-form-urlencoded"
-                  : mode}
+                  : labelText(mode)}
             </option>
           ))}
         </select>
@@ -481,7 +494,7 @@ export function Body({
                 change({ stripComments: e.target.checked });
               }}
             />
-            Strip JSON comments before sending
+            {tr("Strip JSON comments before sending")}
           </label>
         )}
       </div>
@@ -493,7 +506,7 @@ export function Body({
           context={context}
         />
       ) : d.mode === "None" ? (
-        <p className="note">This request has no active body.</p>
+        <p className="note">{tr("This request has no active body.")}</p>
       ) : d.mode === "Form" ? (
         <Rows
           rows={d.form}
@@ -503,7 +516,7 @@ export function Body({
         />
       ) : (
         <Code
-          label="Request body"
+          label={tr("Request body")}
           id={editorId}
           value={d.body}
           set={(body) => {
@@ -578,16 +591,21 @@ export function ResponseView({
           {report?.verdict && (
             <span title={report.verdict.reason}>
               {" "}
-              · {report.verdict.status === "success" ? "Success" : "Failure"}
+              ·{" "}
+              {report.verdict.status === "success"
+                ? tr("Success")
+                : tr("Failure")}
             </span>
           )}
         </b>
         <small>
-          {result.elapsed} ms · {result.bytes} B{" "}
+          {formatNumber(result.elapsed)}
+          {" " + tr("ms ·") + " "}
+          {formatNumber(result.bytes)} B{" "}
           {result.incomplete
-            ? " · Incomplete (limit exceeded)"
+            ? " " + tr("· Incomplete (limit exceeded)")
             : result.truncated
-              ? " · Preview only"
+              ? " " + tr("· Preview only")
               : ""}
         </small>
         <span className="pane-actions">
@@ -598,12 +616,14 @@ export function ResponseView({
                 client.run(() => download(client, result));
               }}
             >
-              <Icon name="import" /> Download
+              <Icon name="import" />
+              {" " + tr("Download")}
             </button>
           )}
           {capture && (
             <button className="mini" onClick={capture}>
-              <Icon name="bookmark" /> Save as example
+              <Icon name="bookmark" />
+              {" " + tr("Save as example")}
             </button>
           )}
         </span>
@@ -618,7 +638,7 @@ export function ResponseView({
             }}
           >
             <PaneIcon label={label} />
-            {label}
+            {labelText(label)}
           </button>
         ))}
         {report && (
@@ -629,7 +649,7 @@ export function ResponseView({
             }}
           >
             <PaneIcon label="Results" />
-            Results
+            {tr("Results")}
             {report.verdict?.status === "failure" ||
             report.events.some((e) => e.kind === "fail" || e.kind === "error")
               ? " ⚠"
@@ -647,13 +667,13 @@ export function ResponseView({
               }}
             >
               <PaneIcon label={k} />
-              {k}
+              {labelText(k)}
             </button>
           ))}
         <span className="pane-actions">
           <button
             className="mini"
-            title="Copy displayed content"
+            title={tr("Copy displayed content")}
             onClick={() => {
               void copyText(
                 report && tab === "Scripts"
@@ -663,16 +683,17 @@ export function ResponseView({
             }}
           >
             <Icon name="copy" />
-            {result.truncated ? "Copy preview" : "Copy"}
+            {result.truncated ? tr("Copy preview") : tr("Copy")}
           </button>
           {tab === "Body" && language !== "Hex" && (
             <button
               className="mini"
-              title="Copy the original response text"
+              title={tr("Copy the original response text")}
               onClick={() => void copyText(result.body)}
             >
               <Icon name="copyRaw" />
-              Copy raw{result.truncated ? " preview" : ""}
+              {tr("Copy raw")}
+              {result.truncated ? " " + tr("preview") : ""}
             </button>
           )}
         </span>
@@ -684,7 +705,7 @@ export function ResponseView({
       ) : (
         <Code
           key={tab}
-          label={"Response " + tab}
+          label={tr("Response") + " " + tab}
           value={text}
           lang={
             tab === "Headers"

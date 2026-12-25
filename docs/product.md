@@ -108,8 +108,8 @@ when the displayed copy masks credentials. They can classify a request as
 successful or failed independently of its HTTP status and explicitly retry
 the same request once with updated variables. Session values stay in the workspace tab for the
 selected environment. Changes to shared variables are visible to collaborators.
-Read the library in [English](scripting-en-US.md) or
-[Português do Brasil](scripting-pt-BR.md) and try the [local examples](scripting-qa.md).
+Read the library in [English](scripting-en-US.md),
+[Português do Brasil](scripting-pt-BR.md) or [日本語](scripting-ja-JP.md) and try the [local examples](scripting-qa.md).
 
 ## OAuth for target APIs
 

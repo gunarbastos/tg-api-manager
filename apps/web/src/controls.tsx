@@ -1,3 +1,4 @@
+import { formatMessage, tr, locale } from "./i18n";
 import { invalid, problem } from "./feedback";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { errorMessage } from "./api";
@@ -61,7 +62,9 @@ export function Servers({
           )
         )
           invalid(
-            message === "Invalid URL." ? "Enter a valid server URL." : message,
+            message === "Invalid URL."
+              ? tr("Enter a valid server URL.")
+              : message,
             "#server-url",
           );
         else if (message === "Enter a server name.")
@@ -103,14 +106,14 @@ export function Servers({
     <>
       <h2>
         {open
-          ? "Open " + open.name
+          ? tr("Open") + " " + open.name
           : list?.servers.length
-            ? "Manage servers"
-            : "Connect to a server"}
+            ? tr("Manage servers")
+            : tr("Connect to a server")}
       </h2>
       {open ? (
         <>
-          <p>Where would you like to open this server?</p>
+          <p>{tr("Where would you like to open this server?")}</p>
           <label className="check">
             <input
               type="checkbox"
@@ -119,7 +122,7 @@ export function Servers({
                 setRemember(e.target.checked);
               }}
             />
-            Remember my choice
+            {tr("Remember my choice")}
           </label>
           <footer>
             <button
@@ -127,14 +130,14 @@ export function Servers({
                 choose(undefined);
               }}
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               onClick={() => {
                 connect(open);
               }}
             >
-              This window
+              {tr("This window")}
             </button>
             <button
               className="primary"
@@ -142,7 +145,7 @@ export function Servers({
                 connect(open, true);
               }}
             >
-              New window
+              {tr("New window")}
             </button>
           </footer>
         </>
@@ -165,16 +168,17 @@ export function Servers({
                   setEdit(p);
                 }}
               >
-                Edit
+                {tr("Edit")}
               </button>
               <button
                 className="danger"
                 onClick={() => {
                   if (
                     !window.confirm(
-                      "Remove " +
-                        p.name +
-                        " and all its local profiles, drafts and history?",
+                      formatMessage(
+                        "Remove {name} and all its local profiles, drafts and history?",
+                        { name: p.name },
+                      ),
                     )
                   )
                     return;
@@ -189,7 +193,7 @@ export function Servers({
                   else remove();
                 }}
               >
-                Remove
+                {tr("Remove")}
               </button>
             </div>
           ))}
@@ -202,7 +206,9 @@ export function Servers({
                 if (
                   changed &&
                   !window.confirm(
-                    "Changing this address removes the previous local session, drafts and history. Continue?",
+                    tr(
+                      "Changing this address removes the previous local session, drafts and history. Continue?",
+                    ),
                   )
                 )
                   return;
@@ -236,19 +242,19 @@ export function Servers({
             }}
           >
             <label>
-              Server name
+              {tr("Server name")}
               <input
                 id="server-name"
                 value={edit.name}
                 maxLength={150}
-                placeholder="Home"
+                placeholder={tr("Home")}
                 onChange={(e) => {
                   setEdit({ ...edit, name: e.target.value });
                 }}
               />
             </label>
             <label>
-              Server URL
+              {tr("Server URL")}
               <input
                 id="server-url"
                 value={edit.url}
@@ -261,11 +267,11 @@ export function Servers({
             <footer>
               {close && (
                 <button type="button" onClick={close}>
-                  Cancel
+                  {tr("Cancel")}
                 </button>
               )}
               <button className="primary" disabled={busy}>
-                {edit.id ? "Save changes" : "Connect"}
+                {edit.id ? tr("Save changes") : tr("Connect")}
               </button>
             </footer>
           </form>
@@ -311,7 +317,7 @@ export function History({ c }: { c: Client }) {
   }, [c, version]);
   function remove(id = "") {
     c.run(async () => {
-      if (!id && !confirm("Clear this workspace’s local history?")) return;
+      if (!id && !confirm(tr("Clear this workspace’s local history?"))) return;
       await local("clear", null, c.workspace, id);
       c.historyVersion++;
       c.notify();
@@ -320,7 +326,7 @@ export function History({ c }: { c: Client }) {
   return (
     <>
       <input
-        placeholder="Search history…"
+        placeholder={tr("Search history…")}
         value={search}
         onChange={(e) => {
           filter(e.target.value);
@@ -350,17 +356,19 @@ export function History({ c }: { c: Client }) {
                 }}
               >
                 <span>
-                  {r.mcp && <small>MCP · </small>}
+                  {r.mcp && <small>{tr("MCP ·") + " "}</small>}
                   <strong className={r.method}>{r.method}</strong>{" "}
-                  {r.name || "Untitled"} ·{" "}
-                  {r.cancelled ? "Cancelled" : (r.status ?? "Failed")}
-                  {r.executionFailed && r.status ? " · Execution failed" : ""}
+                  {r.name || tr("Untitled")} ·{" "}
+                  {r.cancelled ? tr("Cancelled") : (r.status ?? tr("Failed"))}
+                  {r.executionFailed && r.status
+                    ? " " + tr("· Execution failed")
+                    : ""}
                 </span>
-                <small>{new Date(r.time).toLocaleString()}</small>
+                <small>{new Date(r.time).toLocaleString(locale())}</small>
               </button>
               <button
                 className="icon"
-                aria-label="Delete history entry"
+                aria-label={tr("Delete history entry")}
                 onClick={() => {
                   remove(r.id);
                 }}
@@ -369,7 +377,7 @@ export function History({ c }: { c: Client }) {
               </button>
             </div>
           ))}
-        {!records.length && <p className="note">No local history</p>}
+        {!records.length && <p className="note">{tr("No local history")}</p>}
       </div>
       <button
         className="mini"
@@ -377,7 +385,7 @@ export function History({ c }: { c: Client }) {
           remove();
         }}
       >
-        Clear workspace history
+        {tr("Clear workspace history")}
       </button>
     </>
   );

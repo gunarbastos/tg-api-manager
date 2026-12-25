@@ -1,3 +1,12 @@
+import {
+  notice,
+  tr,
+  labelText,
+  applyLanguages,
+  languageState,
+  useLanguages,
+} from "./i18n";
+import { LanguagePicker } from "./LanguagePicker";
 import { decide, problem } from "./feedback";
 import { Access, Help } from "./accounts";
 import { Mcp, type McpDraft } from "./mcp/panel";
@@ -73,19 +82,19 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
       );
       if (response?.revoked === false)
         await decide({
-          title: "Signed out locally",
-          message: "Couldn’t confirm sign-out on the server.",
+          title: tr("Signed out locally"),
+          message: tr("Couldn’t confirm sign-out on the server."),
         });
       if (!desktop) window.history.replaceState(null, "", prefix + "/");
       authChanged();
     } catch (err) {
-      problem(errorMessage(err), "Sign out failed");
+      problem(errorMessage(err), tr("Sign out failed"));
     }
   }
   const createButton = (
     <button className="primary" onClick={create}>
       <Icon name="add" />
-      Create workspace
+      {tr("Create workspace")}
     </button>
   );
   return (
@@ -146,7 +155,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
       )}
       <div hidden={session.locked} inert={session.locked}>
         <header>
-          <a href={prefix + "/"} aria-label="TG API Manager home">
+          <a href={prefix + "/"} aria-label={tr("TG API Manager home")}>
             <Brand />
           </a>
           <span className="divider" />
@@ -165,16 +174,16 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           <button
             className="switch"
             popoverTarget="switcher"
-            aria-label="Switch workspace"
+            aria-label={tr("Switch workspace")}
           >
             <Icon name="grid" />
-            <span>{current?.name ?? "Workspaces"}</span>
+            <span>{current?.name ?? tr("Workspaces")}</span>
             <Icon name="down" />
           </button>
           <div popover="auto" className="menu" ref={switcher} id="switcher">
             <a href={prefix + "/"}>
               <Icon name="grid" />
-              All workspaces
+              {tr("All workspaces")}
             </a>
             {workspaces.length > 0 && (
               <div className="choices">
@@ -192,7 +201,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             )}
             <button onClick={create}>
               <Icon name="add" />
-              Create workspace
+              {tr("Create workspace")}
             </button>
           </div>
           {desktop && !session.locked && (
@@ -210,11 +219,12 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             />
           )}
 
+          <LanguagePicker signedIn locked={session.locked} />
           <SkinPicker saved={skin} setSaved={setSkin} locked={session.locked} />
           <button
             className="account"
             popoverTarget="account"
-            aria-label="Account menu"
+            aria-label={tr("Account menu")}
           >
             <span className="avatar">
               {Array.from(user.displayName)[0]?.toUpperCase()}
@@ -231,26 +241,26 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                 show("settings");
               }}
             >
-              Settings
+              {tr("Settings")}
             </button>
             <button
               onClick={() => {
                 openAccess("Account security");
               }}
             >
-              Account security &amp; administration
+              {tr("Account security & administration")}
             </button>
             <button
               onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
             >
-              Scripting reference
+              {tr("Scripting reference")}
             </button>
             <button
               onClick={() => {
                 openAccess("About TGAM");
               }}
             >
-              About TGAM
+              {tr("About TGAM")}
             </button>
             {desktop && (
               <button
@@ -258,7 +268,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                   show("servers");
                 }}
               >
-                Manage servers
+                {tr("Manage servers")}
               </button>
             )}
             <button
@@ -269,12 +279,12 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               }}
             >
               <Icon name="exit" />
-              Sign out
+              {tr("Sign out")}
             </button>
           </div>
         </header>
         {desktop && (
-          <nav className="desktop-tabs" aria-label="Workspace tabs">
+          <nav className="desktop-tabs" aria-label={tr("Workspace tabs")}>
             {session.clients.map((c) => {
               const label = workspaces.find((w) => w.id === c.workspace)?.name;
               const collection = c.library.entries.find(
@@ -297,7 +307,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                     </span>
                   </button>
                   <button
-                    aria-label={"Close workspace " + (label ?? "")}
+                    aria-label={tr("Close workspace") + " " + (label ?? "")}
                     onClick={() => {
                       session.close(c);
                     }}
@@ -308,7 +318,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               );
             })}
             <button
-              aria-label="New workspace tab"
+              aria-label={tr("New workspace tab")}
               onClick={() => {
                 session.focus();
               }}
@@ -321,16 +331,16 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           {home ? (
             <>
               <div className="line">
-                <h1>Workspaces</h1>
+                <h1>{tr("Workspaces")}</h1>
                 {desktop && !platform.access && (
                   <button
                     disabled={session.retrying}
-                    title={session.storageError}
+                    title={notice(session.storageError)}
                     onClick={() => {
                       void session.retryStorage();
                     }}
                   >
-                    Retry local storage
+                    {tr("Retry local storage")}
                   </button>
                 )}
                 {workspaces.length > 0 && createButton}
@@ -338,15 +348,15 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               {workspaces.length === 0 ? (
                 <section className="empty">
                   <Icon name="box" />
-                  <h2>Create your first workspace</h2>
+                  <h2>{tr("Create your first workspace")}</h2>
                   {createButton}
                 </section>
               ) : (
-                <section className="list" aria-label="Workspaces">
+                <section className="list" aria-label={tr("Workspaces")}>
                   <div className="columns labels">
-                    <span>Workspace</span>
-                    <span>Owner</span>
-                    <span>Your role</span>
+                    <span>{tr("Workspace")}</span>
+                    <span>{tr("Owner")}</span>
+                    <span>{tr("Your role")}</span>
                   </div>
                   {workspaces.map((w) => (
                     <a
@@ -359,7 +369,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                         {w.name}
                       </span>
                       <span className="owner">@{w.owner.username}</span>
-                      <span className="role">{w.role}</span>
+                      <span className="role">{labelText(w.role)}</span>
                       <Icon name="next" />
                     </a>
                   ))}
@@ -371,10 +381,10 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               {!current && (
                 <a className="back" href={prefix + "/"}>
                   <Icon name="back" />
-                  All workspaces
+                  {tr("All workspaces")}
                 </a>
               )}
-              {!current && <h1>Workspace unavailable</h1>}
+              {!current && <h1>{tr("Workspace unavailable")}</h1>}
             </>
           )}
         </div>
@@ -401,7 +411,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                           }}
                         >
                           <Icon name="edit" />
-                          Edit workspace
+                          {tr("Edit workspace")}
                         </button>
                       )}
                     </div>
@@ -411,16 +421,16 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                           openAccess("Members");
                         }}
                       >
-                        Manage members
+                        {tr("Manage members")}
                       </button>
                     )}
                     {current.description && <p>{current.description}</p>}
                     <dl>
-                      <dt>Owner</dt>
+                      <dt>{tr("Owner")}</dt>
                       <dd>@{current.owner.username}</dd>
-                      <dt>Your role</dt>
+                      <dt>{tr("Your role")}</dt>
                       <dd>
-                        <span className="role">{current.role}</span>
+                        <span className="role">{labelText(current.role)}</span>
                       </dd>
                     </dl>
                   </section>
@@ -464,7 +474,7 @@ function Recovery({ session }: { session: Session }) {
         session.recover(selected);
       }}
     >
-      <h2>Recover unsaved changes</h2>
+      <h2>{tr("Recover unsaved changes")}</h2>
       {drafts.map((d) => (
         <label className="check" key={d.id}>
           <input
@@ -486,7 +496,7 @@ function Recovery({ session }: { session: Session }) {
             session.recover(new Set());
           }}
         >
-          Discard all
+          {tr("Discard all")}
         </button>
         <button
           className="primary"
@@ -494,7 +504,7 @@ function Recovery({ session }: { session: Session }) {
             session.recover(selected);
           }}
         >
-          Restore selected
+          {tr("Restore selected")}
         </button>
       </footer>
     </Modal>
@@ -514,7 +524,7 @@ function Login({ setup }: { setup: boolean }) {
               show(true);
             }}
           >
-            Switch server
+            {tr("Switch server")}
           </button>
           {manage && (
             <Servers
@@ -531,47 +541,64 @@ function Login({ setup }: { setup: boolean }) {
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) window.location.reload();
 });
-app.render(<main className="center">Loading…</main>);
+applyLanguages(languageState().configured);
+window.addEventListener("languagechange", () => {
+  applyLanguages(languageState().configured);
+});
+function Application({ page, error }: { page?: Page; error?: unknown }) {
+  useLanguages();
+  if (page?.view === "signedIn") return <Workspaces page={page} />;
+  return (
+    <>
+      <LanguagePicker />
+      {page?.view === "servers" ? (
+        <>
+          <Servers />
+          <Mcp />
+        </>
+      ) : page ? (
+        <Login setup={page.view === "setup"} />
+      ) : error ? (
+        <Failure error={error} />
+      ) : (
+        <main className="center">{tr("Loading…")}</main>
+      )}
+    </>
+  );
+}
+app.render(<Application />);
 (location.hash.startsWith("#reset=")
   ? Promise.resolve({ view: "login" } as const)
   : load()
 )
   .then((page) => {
-    app.render(
-      page.view === "signedIn" ? (
-        <Workspaces page={page} />
-      ) : page.view === "servers" ? (
-        <>
-          <Servers />
-          <Mcp />
-        </>
-      ) : (
-        <Login setup={page.view === "setup"} />
-      ),
-    );
+    app.render(<Application page={page} />);
   })
   .catch((error: unknown) => {
-    app.render(
-      <main className="center">
-        <section className="card">
-          <h2>{errorMessage(error)}</h2>
-          {desktop && (
-            <button
-              onClick={() => {
-                app.render(<Servers />);
-              }}
-            >
-              Manage servers
-            </button>
-          )}
+    app.render(<Application error={error} />);
+  });
+function Failure({ error }: { error: unknown }) {
+  return (
+    <main className="center">
+      <section className="card">
+        <h2>{notice(errorMessage(error))}</h2>
+        {desktop && (
           <button
             onClick={() => {
-              window.location.reload();
+              app.render(<Application page={{ view: "servers" }} />);
             }}
           >
-            Retry
+            {tr("Manage servers")}
           </button>
-        </section>
-      </main>,
-    );
-  });
+        )}
+        <button
+          onClick={() => {
+            window.location.reload();
+          }}
+        >
+          {tr("Retry")}
+        </button>
+      </section>
+    </main>
+  );
+}

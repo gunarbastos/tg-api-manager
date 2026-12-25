@@ -1,3 +1,4 @@
+import { languages, type Language } from "../../common/api/languages.ts";
 import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
 import { Marked } from "marked";
 import hl from "highlight.js/lib/core";
@@ -25,15 +26,66 @@ const escape = (s: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+
+const labels = {
+  "en-US": {
+    name: "English (US)",
+    guides: "Guides",
+    copy: "Copy",
+    search: "Search",
+    licenses: "Licenses",
+  },
+  "pt-BR": {
+    name: "Português (Brasil)",
+    guides: "Guias",
+    copy: "Copiar",
+    search: "Pesquisar",
+    licenses: "Licenças",
+  },
+  "ja-JP": {
+    name: "日本語",
+    guides: "ガイド",
+    copy: "コピー",
+    search: "検索",
+    licenses: "ライセンス",
+  },
+};
+function shell(
+  language: Language,
+  base: string,
+  name: string,
+  title: string,
+  content: string,
+  nav = "",
+) {
+  const text = labels[language];
+  const links = languages
+    .map((lang) =>
+      lang === language
+        ? '<strong lang="' + lang + '">' + labels[lang].name + "</strong>"
+        : '<a lang="' +
+          lang +
+          '" hreflang="' +
+          lang +
+          '" href="' +
+          base +
+          lang +
+          "/" +
+          name +
+          '.html">' +
+          labels[lang].name +
+          "</a>",
+    )
+    .join(" · ");
+  return `<!doctype html><html lang="${language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · TGAM</title><link rel="stylesheet" href="${base}guide.css"><script defer src="${base}guide.js"></script><body><aside><b>TGAM · ${escape(build.version)}</b><a href="index.html">${text.guides}</a><div id="language">${links}</div><input type="search" aria-label="${text.search}" placeholder="${text.search}"><output></output><nav>${nav}</nav></aside><main>${content}</main></body></html>`;
+}
 async function page(
   file: string,
-  path: string,
-  language = "en-US",
-  script = false,
+  name: string,
+  language: Language,
+  base: string,
 ) {
-  const pt = language === "pt-BR",
-    other = pt ? "en-US" : "pt-BR",
-    base = script ? "../" : "./";
+  const script = name === "scripting";
   let index = 0,
     title = "";
   const nav: string[] = [];
@@ -44,7 +96,9 @@ async function page(
       },
       heading({ depth, text }) {
         if (depth === 1) title = text;
-        const id = depth === 1 ? "top" : (keys[index++] ?? "s" + String(index));
+        const id =
+          depth === 1 ? "top" : script ? keys[index++] : "s" + String(++index);
+        if (!id) throw Error("Missing section key for " + file);
         if (depth !== 1)
           nav.push('<a href="#' + id + '">' + escape(text) + "</a>");
         const h = "h" + String(depth);
@@ -53,7 +107,7 @@ async function page(
       code({ text, lang }) {
         return (
           '<pre><button type="button">' +
-          (pt ? "Copiar" : "Copy") +
+          labels[language].copy +
           "</button><code>" +
           (lang === "js"
             ? hl.highlight(text, { language: "js" }).value
@@ -62,7 +116,14 @@ async function page(
         );
       },
       link({ text, href }) {
-        if (href.startsWith("scripting-")) return escape(text);
+        if (/^(desktop|maintenance|installation|mcp)\.md$/.test(href))
+          return (
+            '<a href="' +
+            href.replace(".md", ".html") +
+            '">' +
+            escape(text) +
+            "</a>"
+          );
         return /^https?:/.test(href)
           ? '<a target="_blank" rel="noreferrer" href="' +
               escape(href) +
@@ -79,64 +140,83 @@ async function page(
   );
   const content = md.parse(source, { async: false });
   if (script && keys.length !== index)
-    throw Error("Update bilingual section keys");
-  await writeFile(
-    out + path,
-    `<!doctype html><html lang="${language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · TGAM</title><link rel="stylesheet" href="${base}guide.css"><script defer src="${base}guide.js"></script><body><aside><b>TGAM · ${escape(build.version)}</b><a href="${base}index.html">${pt ? "Guias" : "Guides"}</a>${script ? '<a id="language" href="../' + other + '/scripting.html">' + (pt ? "English" : "Português") + "</a>" : ""}<input type="search" aria-label="Search" placeholder="${pt ? "Pesquisar" : "Search"}"><output></output><nav>${nav.join("")}</nav></aside><main>${content}</main></body></html>`,
-  );
+    throw Error("Update scripting section keys in " + file);
+  return {
+    title,
+    html: shell(language, base, name, title, content, nav.join("")),
+  };
 }
 await mkdir(out, { recursive: true });
-for (const lang of ["en-US", "pt-BR"]) {
-  await mkdir(out + lang, { recursive: true });
-  await page(
-    "docs/scripting-" + lang + ".md",
-    lang + "/scripting.html",
-    lang,
-    true,
-  );
-}
 await copyFile("tools/release/guide.css", out + "guide.css");
 const { stripTypeScriptTypes } = await import("node:module");
 await writeFile(
   out + "guide.js",
   stripTypeScriptTypes(await readFile("tools/release/guide.ts", "utf8")),
 );
-await page("CHANGELOG.md", "release.html");
-await page("docs/installation.md", "installation.html");
-await page("docs/maintenance.md", "maintenance.html");
-await page("docs/desktop.md", "desktop.html");
-await writeFile(
-  out + "licenses.html",
-  '<meta charset="utf-8"><title>Licenses</title><pre>' +
-    escape(
-      (
-        await Promise.all(
-          [
-            "LICENSE",
-            "common/engine/NOTICES.txt",
-            "apps/web/public/editor-licenses.txt",
-            "apps/web/public/swagger/LICENSE",
-            "apps/web/public/swagger/NOTICE",
-          ].map((f) => readFile(f, "utf8")),
-        )
-      ).join("\n"),
-    ) +
-    "</pre>",
-);
-await writeFile(
-  out + "index.html",
-  `<!doctype html><html lang="en"><meta charset="utf-8"><title>TGAM guides</title><link rel="stylesheet" href="guide.css"><main><h1>TG API Manager · ${escape(build.version)}</h1>${[
-    ["en-US/scripting", "Scripting reference"],
-    ["pt-BR/scripting", "Referência de scripts"],
-    ["installation", "Server installation"],
-    ["maintenance", "Maintenance and recovery"],
-    ["desktop", "Desktop and MCP"],
-    ["release", "Release notes"],
-    ["licenses", "Licenses"],
-  ]
-    .map(
-      ([p, t]) =>
-        '<p><a href="' + String(p) + '.html">' + String(t) + "</a></p>",
-    )
-    .join("")}</main></html>`,
-);
+
+const licenses = (
+  await Promise.all(
+    [
+      "LICENSE",
+      "common/engine/NOTICES.txt",
+      "apps/web/public/editor-licenses.txt",
+      "apps/web/public/swagger/LICENSE",
+      "apps/web/public/swagger/NOTICE",
+    ].map((f) => readFile(f, "utf8")),
+  )
+).join("\n");
+for (const language of languages) {
+  // Retain existing unqualified links in installers and previous bookmarks.
+  for (const base of language === "en-US" ? ["../", "./"] : ["../"]) {
+    const dir = base === "./" ? out : out + language + "/";
+    await mkdir(dir, { recursive: true });
+    const entries: string[] = [];
+    for (const name of [
+      "scripting",
+      "installation",
+      "maintenance",
+      "desktop",
+      "mcp",
+      "release",
+      "licenses",
+    ]) {
+      const file =
+        name === "release" && language === "en-US"
+          ? "CHANGELOG.md"
+          : "docs/" +
+            name +
+            (name === "scripting" || language !== "en-US"
+              ? "-" + language
+              : "") +
+            ".md";
+      const { title, html } =
+        name === "licenses"
+          ? {
+              title: labels[language].licenses,
+              html: shell(
+                language,
+                base,
+                name,
+                labels[language].licenses,
+                "<pre>" + escape(licenses) + "</pre>",
+              ),
+            }
+          : await page(file, name, language, base);
+      entries.push(
+        '<p><a href="' + name + '.html">' + escape(title) + "</a></p>",
+      );
+      await writeFile(dir + name + ".html", html);
+    }
+    const title = "TG API Manager · " + labels[language].guides;
+    await writeFile(
+      dir + "index.html",
+      shell(
+        language,
+        base,
+        "index",
+        title,
+        "<h1>" + title + "</h1>" + entries.join(""),
+      ),
+    );
+  }
+}

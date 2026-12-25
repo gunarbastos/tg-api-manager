@@ -1,3 +1,4 @@
+import { tr, labelText, locale, formatNumber } from "../i18n";
 import { decide, invalid, toast, problem } from "../feedback";
 import { createPortal } from "react-dom";
 import { useEffect, useState, useImperativeHandle, type Ref } from "react";
@@ -126,9 +127,10 @@ function AccessForm({
             (a.scope === "All" ||
               a.selected.some((id) => !initial.selected.includes(id))))) &&
         !(await decide({
-          title: "Allow unmasked responses?",
-          message:
+          title: tr("Allow unmasked responses?"),
+          message: tr(
             "All local agents can read original responses, including files and credentials returned by targets.",
+          ),
           groups: [
             {
               title: "Workspaces",
@@ -140,7 +142,7 @@ function AccessForm({
                       .map((w) => w.name),
             },
           ],
-          accept: "Allow",
+          accept: tr("Allow"),
         }))
       )
         return false as const;
@@ -150,7 +152,9 @@ function AccessForm({
     } catch {
       reveal();
       invalid(
-        "Enter one HTTP or HTTPS origin per line, without paths or credentials.",
+        tr(
+          "Enter one HTTP or HTTPS origin per line, without paths or credentials.",
+        ),
         "#mcp-origins",
       );
       return false as const;
@@ -162,14 +166,14 @@ function AccessForm({
     <div className="mcp-access">
       <label className="check">
         <input
-          aria-label="Enable MCP"
+          aria-label={tr("Enable MCP")}
           type="checkbox"
           checked={a.enabled}
           onChange={(e) => {
             update({ ...a, enabled: e.target.checked });
           }}
         />
-        Enable MCP
+        {tr("Enable MCP")}
       </label>
       <div className="mcp-modes">
         {(["Observer", "Assisted", "Full access"] as const).map((mode, i) => (
@@ -181,13 +185,13 @@ function AccessForm({
               update({ ...a, mode });
             }}
           >
-            {mode}
+            {labelText(mode)}
             <small>
               {
                 [
-                  "Inspect and preview",
-                  "Review before acting",
-                  "Automate permitted actions",
+                  tr("Inspect and preview"),
+                  tr("Review before acting"),
+                  tr("Automate permitted actions"),
                 ][i]
               }
             </small>
@@ -196,20 +200,20 @@ function AccessForm({
       </div>
       <div className="mcp-grid">
         <label>
-          Workspaces for all local agents
+          {tr("Workspaces for all local agents")}
           <select
             value={a.scope}
             onChange={(e) => {
               update({ ...a, scope: e.target.value as Access["scope"] });
             }}
           >
-            <option>All</option>
-            <option>None</option>
-            <option>Selected</option>
+            <option value="All">{tr("All")}</option>
+            <option value="None">{tr("None")}</option>
+            <option value="Selected">{tr("Selected")}</option>
           </select>
         </label>
         <label>
-          Response visibility
+          {tr("Response visibility")}
           <select
             value={a.visibility}
             onChange={(e) => {
@@ -219,9 +223,9 @@ function AccessForm({
               });
             }}
           >
-            <option>Metadata only</option>
-            <option>Masked content</option>
-            <option>Original content</option>
+            <option value="Metadata only">{tr("Metadata only")}</option>
+            <option value="Masked content">{tr("Masked content")}</option>
+            <option value="Original content">{tr("Original content")}</option>
           </select>
         </label>
       </div>
@@ -239,7 +243,7 @@ function AccessForm({
           </label>
         ))}
       <details>
-        <summary>Advanced permissions</summary>
+        <summary>{tr("Advanced permissions")}</summary>
         <label className="check">
           <input
             type="checkbox"
@@ -248,7 +252,7 @@ function AccessForm({
               update({ ...a, restricted: !a.restricted });
             }}
           />
-          Require approval outside trusted destinations
+          {tr("Require approval outside trusted destinations")}
         </label>
         {a.restricted && (
           <textarea
@@ -265,9 +269,9 @@ function AccessForm({
             <label key={k}>
               {
                 [
-                  "MCP calls / minute",
-                  "HTTP requests / minute",
-                  "Activity entries",
+                  tr("MCP calls / minute"),
+                  tr("HTTP requests / minute"),
+                  tr("Activity entries"),
                 ][i]
               }
               <input
@@ -284,7 +288,9 @@ function AccessForm({
           ))}
         </div>
         <small>
-          Zero means unlimited for either rate. Each redirect and retry counts.
+          {tr(
+            "Zero means unlimited for either rate. Each redirect and retry counts.",
+          )}
         </small>
         {groups.map((g) => {
           const items =
@@ -298,7 +304,7 @@ function AccessForm({
           return (
             <details key={g}>
               <summary>
-                {g} · {on.length}/{ids.length}
+                {labelText(g)} · {on.length}/{ids.length}
               </summary>
               <button
                 type="button"
@@ -312,7 +318,8 @@ function AccessForm({
                   });
                 }}
               >
-                {on.length === ids.length ? "Clear" : "Select"} category
+                {on.length === ids.length ? tr("Clear") : tr("Select")}
+                {" " + tr("category")}
               </button>
               {items.map(([k, v]) => (
                 <label className="check" key={k}>
@@ -325,7 +332,7 @@ function AccessForm({
                   />
                   <span>
                     {k}
-                    <small>{v}</small>
+                    <small>{labelText(v)}</small>
                   </span>
                 </label>
               ))}
@@ -433,7 +440,7 @@ export function Mcp({
         if (controller.runtime === runtime) set(true);
       })
       .catch((e: unknown) => {
-        problem(String(e), "MCP action failed");
+        problem(String(e), tr("MCP action failed"));
         show("Access");
         onOpen?.();
       });
@@ -462,7 +469,7 @@ export function Mcp({
       if (session && !locked && store.access.enabled) activate(store.access);
     };
     void load().catch((e: unknown) => {
-      problem(String(e), "MCP action failed");
+      problem(String(e), tr("MCP action failed"));
     });
     return () => {
       disposed = true;
@@ -491,7 +498,7 @@ export function Mcp({
       const agents = await inspect();
       setList(agents);
       if (action !== "inspect")
-        toast("Restart the agent session to apply registration changes.");
+        toast(tr("Restart the agent session to apply registration changes."));
       if (
         action === "remove" &&
         !agents.some((a) => ["Installed", "Update available"].includes(a.state))
@@ -500,7 +507,7 @@ export function Mcp({
         persist();
       }
     } catch (e) {
-      problem(String(e), "MCP action failed");
+      problem(String(e), tr("MCP action failed"));
     } finally {
       block(false);
     }
@@ -516,14 +523,16 @@ export function Mcp({
     <div className="mcp-panel">
       {!session && (
         <div className="line">
-          <h2>Local MCP</h2>
-          <small>{running ? store.access.mode : "Disabled"}</small>
+          <h2>{tr("Local MCP")}</h2>
+          <small>
+            {running ? labelText(store.access.mode) : tr("Disabled")}
+          </small>
           <button
             onClick={() => {
               open(null);
             }}
           >
-            Close
+            {tr("Close")}
           </button>
         </div>
       )}
@@ -538,7 +547,7 @@ export function Mcp({
                 open(k);
               }}
             >
-              {k}
+              {labelText(k)}
             </button>
           ))}
       </div>
@@ -567,13 +576,13 @@ export function Mcp({
         <>
           {updates.length > 0 && (
             <section>
-              <strong>Bridge update available</strong>
+              <strong>{tr("Bridge update available")}</strong>
               <button
                 onClick={() => {
                   open(null);
                 }}
               >
-                Remind me later
+                {tr("Remind me later")}
               </button>{" "}
               {session && (
                 <button
@@ -583,19 +592,20 @@ export function Mcp({
                     open(null);
                   }}
                 >
-                  Skip this version
+                  {tr("Skip this version")}
                 </button>
               )}
             </section>
           )}
-          {list[0]?.sandbox && <p>Development profile</p>}
+          {list[0]?.sandbox && <p>{tr("Development profile")}</p>}
           {list.map((agent) => (
             <section key={agent.name}>
-              <strong>{hosts.get(agent.name)}</strong> · {agent.state}
+              <strong>{hosts.get(agent.name)}</strong> ·{" "}
+              {labelText(agent.state)}
               <small>
                 {agent.detected
-                  ? "Profile or executable detected"
-                  : "Client not detected"}{" "}
+                  ? tr("Profile or executable detected")
+                  : tr("Client not detected")}{" "}
                 · {agent.file}
               </small>
               <div className="mcp-nav">
@@ -611,7 +621,7 @@ export function Mcp({
                       )
                     }
                   >
-                    {agent.state === "Absent" ? "Install" : "Update"}
+                    {agent.state === "Absent" ? tr("Install") : tr("Update")}
                   </button>
                 )}
                 {[
@@ -624,19 +634,19 @@ export function Mcp({
                     disabled={busy}
                     onClick={() => void register(agent, "remove")}
                   >
-                    Remove
+                    {tr("Remove")}
                   </button>
                 )}
                 <button
                   disabled={busy}
                   onClick={() => void register(agent, "inspect")}
                 >
-                  Check again
+                  {tr("Check again")}
                 </button>
               </div>
               {agent.manual && (
                 <details>
-                  <summary>Manual configuration</summary>
+                  <summary>{tr("Manual configuration")}</summary>
                   <p>
                     {agent.binary} → {agent.installed}
                   </p>
@@ -650,13 +660,13 @@ export function Mcp({
       {tab === "Activity" && (
         <>
           <input
-            placeholder="Filter by agent, method, workspace or outcome"
+            placeholder={tr("Filter by agent, method, workspace or outcome")}
             value={query}
             onChange={(e) => {
               filter(e.target.value);
             }}
           />
-          {store.activity.length === 0 && <p>No activity recorded.</p>}
+          {store.activity.length === 0 && <p>{tr("No activity recorded.")}</p>}
           {store.activity.map((entry, i) => {
             const ws = workspaces.find((w) => w.id === entry.workspace);
             if (
@@ -667,12 +677,12 @@ export function Mcp({
               return null;
             return (
               <section key={i}>
-                <strong>{entry.tool}</strong> · {entry.outcome} ·{" "}
-                {entry.elapsed} ms
+                <strong>{entry.tool}</strong> · {labelText(entry.outcome)} ·{" "}
+                {formatNumber(entry.elapsed)} ms
                 <small>
-                  {new Date(entry.time).toLocaleString()} ·{" "}
-                  {entry.agent || "Local agent"} · {ws?.name ?? entry.workspace}{" "}
-                  · {entry.approval}
+                  {new Date(entry.time).toLocaleString(locale())} ·{" "}
+                  {entry.agent || tr("Local agent")} ·{" "}
+                  {ws?.name ?? entry.workspace} · {labelText(entry.approval)}
                 </small>
                 <code>{entry.resource}</code>
                 {entry.run && session && ws && (
@@ -694,11 +704,11 @@ export function Mcp({
                         session.active?.inspect(record);
                         open(null);
                       })().catch((e: unknown) => {
-                        problem(String(e), "MCP action failed");
+                        problem(String(e), tr("MCP action failed"));
                       });
                     }}
                   >
-                    Open history
+                    {tr("Open history")}
                   </button>
                 )}
               </section>
@@ -718,7 +728,12 @@ export function Mcp({
           onOpen?.();
         }}
       >
-        MCP{running ? " · " + store.access.mode : session ? " · Off" : ""}
+        MCP
+        {running
+          ? " · " + labelText(store.access.mode)
+          : session
+            ? " " + tr("· Off")
+            : ""}
       </button>
       {target
         ? createPortal(panel, target)
@@ -739,8 +754,16 @@ export function Mcp({
           }}
         >
           <div className="mcp-panel">
-            <h2>Review {hosts.get(registration.agent.name)} registration</h2>
-            <p>Confirm {registration.action} in this agent profile.</p>
+            <h2>
+              {tr("Review") + " "}
+              {hosts.get(registration.agent.name)}
+              {" " + tr("registration")}
+            </h2>
+            <p>
+              {tr("Confirm") + " "}
+              {labelText(registration.action)}
+              {" " + tr("in this agent profile.")}
+            </p>
             <pre>{registration.agent.file}</pre>
             {registration.action !== "remove" && (
               <pre>{registration.agent.manual}</pre>
@@ -751,7 +774,7 @@ export function Mcp({
                   confirm(null);
                 }}
               >
-                Cancel
+                {tr("Cancel")}
               </button>
               <button
                 className="primary"
@@ -759,7 +782,8 @@ export function Mcp({
                   void register(registration.agent, registration.action, true)
                 }
               >
-                Confirm {registration.action}
+                {tr("Confirm") + " "}
+                {labelText(registration.action)}
               </button>
             </footer>
           </div>
@@ -772,7 +796,7 @@ export function Mcp({
           }}
         >
           <div className="mcp-panel">
-            <h2>Review MCP action</h2>
+            <h2>{tr("Review MCP action")}</h2>
             <pre>{approval.message}</pre>
             <footer>
               <button
@@ -780,7 +804,7 @@ export function Mcp({
                   approval.finish(0);
                 }}
               >
-                Reject
+                {tr("Reject")}
               </button>
               {approval.remember && (
                 <button
@@ -788,7 +812,7 @@ export function Mcp({
                     approval.finish(2);
                   }}
                 >
-                  Remember destination
+                  {tr("Remember destination")}
                 </button>
               )}
               <button
@@ -797,7 +821,7 @@ export function Mcp({
                   approval.finish(1);
                 }}
               >
-                Allow once
+                {tr("Allow once")}
               </button>
             </footer>
           </div>

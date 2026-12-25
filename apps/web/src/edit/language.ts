@@ -1,3 +1,4 @@
+import { notice } from "../i18n";
 import { parse } from "acorn";
 import { parseDocument } from "yaml";
 import { jsonComments } from "../../../../common/api/json";
@@ -181,7 +182,7 @@ export function diagnostics(
         from,
         to: Math.min(text.length, from + length),
         severity,
-        message,
+        message: notice(message),
       });
   };
   let template = text;

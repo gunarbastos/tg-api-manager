@@ -1,3 +1,4 @@
+import { tr, labelText } from "../i18n";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Unit } from "../../../../common/api/interchange";
 import { Icon } from "../icons";
@@ -88,7 +89,9 @@ export function ExportTree({
             <button
               className="icon"
               aria-expanded={open}
-              aria-label={(open ? "Collapse " : "Expand ") + item.name}
+              aria-label={
+                (open ? tr("Collapse") + " " : tr("Expand") + " ") + item.name
+              }
               onClick={() => {
                 const next = new Set(folded);
                 if (open) next.add(item.id);
@@ -125,11 +128,15 @@ export function ExportTree({
             {symbol(item)}
             <span>{item.name}</span>
             {item.kind !== "request" && (
-              <small>{item.kind === "oauth" ? "OAuth" : item.kind}</small>
+              <small>
+                {item.kind === "oauth" ? tr("OAuth") : labelText(item.kind)}
+              </small>
             )}
-            {omitted && <small className="tag">Excluded</small>}
+            {omitted && <small className="tag">{tr("Excluded")}</small>}
             {(locked || (included && (!shown || !selected.has(item.id)))) && (
-              <small className="tag">{shown ? "Required" : "Scope only"}</small>
+              <small className="tag">
+                {shown ? tr("Required") : tr("Scope only")}
+              </small>
             )}
           </label>
         </div>
@@ -143,8 +150,8 @@ export function ExportTree({
       <div className="export-tools">
         <input
           type="search"
-          aria-label="Search export items"
-          placeholder="Search items"
+          aria-label={tr("Search export items")}
+          placeholder={tr("Search items")}
           value={search}
           onChange={(event) => {
             filter(event.target.value);
@@ -158,20 +165,20 @@ export function ExportTree({
                 change(new Set(all));
               }}
             >
-              Select all
+              {tr("Select all")}
             </button>
             <button
               onClick={() => {
                 change(new Set());
               }}
             >
-              Clear selection
+              {tr("Clear selection")}
             </button>
           </>
         )}
       </div>
       <div className="export-tree">
-        {rows.length ? rows : <p>No matching items</p>}
+        {rows.length ? rows : <p>{tr("No matching items")}</p>}
       </div>
     </>
   );

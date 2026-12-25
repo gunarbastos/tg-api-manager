@@ -1,3 +1,4 @@
+import { notice, tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../client";
 import { desktop } from "../platform";
@@ -23,7 +24,7 @@ export function PreviewImages({ c, info }: Props) {
   }
   return (
     <Modal close={close}>
-      <h2>Review Swagger UI images</h2>
+      <h2>{tr("Review Swagger UI images")}</h2>
       <div className="preview-images">
         <ImageReview
           assets={info.assets}
@@ -33,7 +34,7 @@ export function PreviewImages({ c, info }: Props) {
         />
       </div>
       <footer>
-        <button onClick={close}>Cancel</button>
+        <button onClick={close}>{tr("Cancel")}</button>
         <button
           className="primary"
           disabled={
@@ -44,7 +45,7 @@ export function PreviewImages({ c, info }: Props) {
             c.preview(info);
           }}
         >
-          Open preview
+          {tr("Open preview")}
         </button>
       </footer>
     </Modal>
@@ -137,10 +138,11 @@ export function Preview({ c, info }: Props) {
     >
       <div className="preview-bar">
         <strong>
-          <Icon name="swagger" /> Swagger UI
+          <Icon name="swagger" />
+          {" " + tr("Swagger UI")}
         </strong>
         <PublicationChoice
-          label="Preview version"
+          label={tr("Preview version")}
           choices={["Draft", "Saved"] as const}
           selected={info.saved ? "Saved" : "Draft"}
           disabled={(v) => v === "Draft" && !publicationDrafts(c, root).length}
@@ -155,7 +157,7 @@ export function Preview({ c, info }: Props) {
               c.run(() => configure(c, focus));
             }}
           >
-            Request excluded · Edit
+            {tr("Request excluded · Edit")}
           </button>
         )}
         <button
@@ -164,7 +166,8 @@ export function Preview({ c, info }: Props) {
             c.run(() => configure(c, root));
           }}
         >
-          <Icon name="sliders" /> Configure
+          <Icon name="sliders" />
+          {" " + tr("Configure")}
         </button>
         <button
           className="mini"
@@ -172,14 +175,18 @@ export function Preview({ c, info }: Props) {
             exportZip(c, root);
           }}
         >
-          <Icon name="export" /> Export ZIP
+          <Icon name="export" />
+          {" " + tr("Export ZIP")}
         </button>
       </div>
       {info.issues.length > 0 && (
         <details className="preview-issues">
-          <summary>Publication notes ({info.issues.length})</summary>
+          <summary>
+            {tr("Publication notes (")}
+            {info.issues.length})
+          </summary>
           {info.issues.map((x) => (
-            <p key={x}>{x}</p>
+            <p key={x}>{notice(x)}</p>
           ))}
         </details>
       )}
@@ -189,26 +196,27 @@ export function Preview({ c, info }: Props) {
             if (!busy) void submit(false);
           }}
         >
-          <h2>Send request?</h2>
+          <h2>{tr("Send request?")}</h2>
           <strong>
-            {desktop ? "Desktop" : "Server"} · {pending.method}
+            {desktop ? tr("Desktop") : tr("Server")} · {pending.method}
           </strong>
           <code>{pending.address}</code>
           {pending.binary !== undefined && (
             <strong>
-              {atob(pending.binary).length} B · selected in preview
+              {atob(pending.binary).length}
+              {" " + tr("B · selected in preview")}
             </strong>
           )}
           <footer>
             <button disabled={busy} onClick={() => void submit(false)}>
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               className="primary"
               disabled={busy}
               onClick={() => void submit(true)}
             >
-              Send
+              {tr("Send")}
             </button>
           </footer>
         </Modal>
@@ -216,7 +224,7 @@ export function Preview({ c, info }: Props) {
       <iframe
         ref={frame}
         sandbox="allow-scripts"
-        title="Swagger UI"
+        title={tr("Swagger UI")}
         src={
           (document.querySelector("base")?.getAttribute("href") ??
             import.meta.env.BASE_URL) + "swagger/preview.html"

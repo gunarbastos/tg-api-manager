@@ -1,3 +1,4 @@
+import { languageChoices, languageDefaults } from "./languages.js";
 export const formats = [
   "TGAM Native JSON",
   "Postman Collection 2.1",
@@ -22,6 +23,7 @@ const requestTabs = [
   "Swagger UI",
 ] as const;
 export const choices = {
+  ...languageChoices,
   getTab: requestTabs,
   otherTab: requestTabs,
   containerTab: [
@@ -54,6 +56,7 @@ export type AccountPreferences = typeof warningDefaults & {
   reviewExport: boolean;
 } & { [K in keyof typeof choices]: (typeof choices)[K][number] };
 export const accountDefaults: AccountPreferences = {
+  ...languageDefaults,
   ...warningDefaults,
   timeout: 30,
   reviewImport: false,

@@ -1,3 +1,8 @@
+import {
+  callbackMessages,
+  callbackLanguage,
+  type Language,
+} from "../../../common/api/languages.js";
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
@@ -131,6 +136,7 @@ const checked: oidc.CustomFetch = async (input, options) => {
   });
 };
 type Attempt = {
+  language: Language;
   provider: Stored;
   link: string;
   session: string;
@@ -205,6 +211,7 @@ export function oidcRoutes(
       });
       if (url.protocol !== "https:") deny();
       attempts.set(state, {
+        language: callbackLanguage(req.body.language),
         provider: p,
         link,
         session: link ? ((await session.binding(req)) ?? deny()) : "",
@@ -255,7 +262,9 @@ export function oidcRoutes(
         return await reply
           .type("text/plain")
           .send(
-            "TG API Manager • Enter this one-time code only in the TGAM window where you started sign-in. Never share it.\n\n" +
+            "TG API Manager • " +
+              callbackMessages[a.language].code +
+              "\n\n" +
               a.finish,
           );
       } catch {

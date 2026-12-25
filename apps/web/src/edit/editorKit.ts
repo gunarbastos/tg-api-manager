@@ -1,3 +1,4 @@
+import { tr, locale, scriptLocale, editorPhrases } from "../i18n";
 import {
   EditorState,
   EditorSelection,
@@ -150,6 +151,7 @@ export function kit(
     return true;
   }
   const ext: Extension[] = [
+    EditorState.phrases.of(editorPhrases()),
     EditorState.readOnly.of(read),
     EditorView.editable.of(!read),
     EditorState.allowMultipleSelections.of(true),
@@ -241,7 +243,7 @@ export function kit(
                       from: n.from,
                       to: n.to,
                       severity: "error",
-                      message: "Check HTML structure",
+                      message: tr("Check HTML structure"),
                     });
                 },
               });
@@ -280,7 +282,7 @@ export function kit(
             const msg = m[1]
               ? rows?.length
                 ? m[1]
-                : "Unresolved variable"
+                : tr("Unresolved variable", phase ? scriptLocale() : locale())
               : help(m[0]);
             if (!msg) return null;
             return {
@@ -292,7 +294,7 @@ export function kit(
                 dom.textContent = msg;
                 if (!m[1]) {
                   const link = document.createElement("button");
-                  link.textContent = "Reference";
+                  link.textContent = tr("Reference", scriptLocale());
                   link.onclick = () =>
                     window.dispatchEvent(
                       new CustomEvent("tgam-help", { detail: m[0] }),
@@ -302,7 +304,11 @@ export function kit(
                 for (const r of rows ?? []) {
                   const b = document.createElement("button");
                   b.textContent =
-                    r.label + " · " + (r.disabled ? "Disabled" : r.value);
+                    r.label +
+                    " · " +
+                    (r.disabled
+                      ? tr("Disabled", phase ? scriptLocale() : locale())
+                      : r.value);
                   b.disabled = !r.id;
                   b.onclick = () => {
                     go(r.id);

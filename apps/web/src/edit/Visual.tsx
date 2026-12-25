@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useLayoutEffect, useRef, useEffectEvent } from "react";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
@@ -63,7 +64,7 @@ export function Visual(p: Props) {
       editable: () => !preview,
       attributes: {
         role: "textbox",
-        "aria-label": preview ? "Markdown preview" : "Visual Markdown",
+        "aria-label": preview ? tr("Markdown preview") : tr("Visual Markdown"),
         "aria-multiline": "true",
         tabindex: "0",
         spellcheck: "true",
@@ -187,7 +188,9 @@ export function Visual(p: Props) {
             if (result.loss) {
               if (
                 confirm(
-                  "Unsupported formatting or resources. Paste plain text instead?",
+                  tr(
+                    "Unsupported formatting or resources. Paste plain text instead?",
+                  ),
                 )
               )
                 insert(plain);

@@ -1,3 +1,4 @@
+import { tr, labelText } from "./i18n";
 import { problem } from "./feedback";
 import { useLayoutEffect, useRef, useState } from "react";
 import themes from "daisyui/theme/object";
@@ -72,7 +73,7 @@ export function SkinPicker({
       setSaved(current);
       panel.current?.hidePopover();
     } catch (err) {
-      problem(errorMessage(err), "Couldn’t apply skin");
+      problem(errorMessage(err), tr("Couldn’t apply skin"));
     } finally {
       setBusy(false);
     }
@@ -81,8 +82,8 @@ export function SkinPicker({
     <>
       <button
         className="skin-toggle icon"
-        aria-label="Choose app skin"
-        title={"App skin · " + label(current)}
+        aria-label={tr("Choose app skin")}
+        title={tr("App skin ·") + " " + label(current)}
         popoverTarget="skins"
       >
         <Icon name="palette" />
@@ -92,7 +93,7 @@ export function SkinPicker({
         popover="auto"
         id="skins"
         role="dialog"
-        aria-label="App skin"
+        aria-label={tr("App skin")}
         onBeforeToggle={(event) => {
           if (event.newState === "closed") {
             setPreview(null);
@@ -115,14 +116,15 @@ export function SkinPicker({
         />
         <footer>
           <small aria-live="polite">
-            {current === saved ? "Current" : "Preview"} · {label(current)}
+            {current === saved ? tr("Current") : tr("Preview")} ·{" "}
+            {label(current)}
           </small>
           <button
             disabled={busy}
             popoverTarget="skins"
             popoverTargetAction="hide"
           >
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             disabled={busy || current === saved}
@@ -131,7 +133,7 @@ export function SkinPicker({
               void apply();
             }}
           >
-            Apply
+            {tr("Apply")}
           </button>
         </footer>
       </div>
@@ -157,8 +159,12 @@ export function SkinGrid({
     <>
       {" "}
       <div className="line">
-        <b>App skin</b>
-        <div className="skin-filters" role="group" aria-label="Color scheme">
+        <b>{tr("App skin")}</b>
+        <div
+          className="skin-filters"
+          role="group"
+          aria-label={tr("Color scheme")}
+        >
           {["all", "light", "dark"].map((mode) => (
             <button
               type="button"
@@ -169,7 +175,7 @@ export function SkinGrid({
                 grid.current?.scrollTo(0, 0);
               }}
             >
-              {label(mode)}
+              {labelText(label(mode))}
             </button>
           ))}
         </div>

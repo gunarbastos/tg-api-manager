@@ -1,3 +1,4 @@
+import { labelText, tr } from "../i18n";
 import { useState } from "react";
 import type { Publication } from "../../../../common/api/interchange";
 import type { Entry } from "../../../../common/api/rest";
@@ -23,7 +24,7 @@ interface Props {
 function text(label: string, value: unknown, set: (v: string) => void) {
   return (
     <label>
-      {label}
+      {labelText(label)}
       <input
         value={str(value)}
         onChange={(e) => {
@@ -41,7 +42,7 @@ function select(
 ) {
   return (
     <label>
-      {label}
+      {labelText(label)}
       <select
         value={value}
         onChange={(e) => {
@@ -49,7 +50,9 @@ function select(
         }}
       >
         {values.map((v) => (
-          <option key={v}>{v}</option>
+          <option key={v} value={v}>
+            {labelText(v)}
+          </option>
         ))}
       </select>
     </label>
@@ -64,7 +67,7 @@ function record(x: unknown): x is Obj {
   return x !== null && typeof x === "object" && !Array.isArray(x);
 }
 function complex() {
-  return <small>Edit this definition in OpenAPI JSON.</small>;
+  return <small>{tr("Edit this definition in OpenAPI JSON.")}</small>;
 }
 function read(raw?: string) {
   try {
@@ -177,7 +180,7 @@ function Content({
               save({ ...v, required: e.target.checked });
             }}
           />
-          Required
+          {tr("Required")}
         </label>
       )}
       {text("Description", v.description, (description) => {
@@ -214,11 +217,11 @@ function Content({
               },
             )}
             {inline ? (
-              <small>Inline schema · OpenAPI JSON</small>
+              <small>{tr("Inline schema · OpenAPI JSON")}</small>
             ) : (
               <>
                 <label>
-                  Schema
+                  {tr("Schema")}
                   <select
                     value={name}
                     onChange={(e) => {
@@ -234,11 +237,13 @@ function Content({
                       });
                     }}
                   >
-                    <option value="">None</option>
+                    <option value="">{tr("None")}</option>
                     {[...new Set([...models, name])]
                       .filter(Boolean)
                       .map((m) => (
-                        <option key={m}>{m}</option>
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
                       ))}
                   </select>
                 </label>
@@ -256,13 +261,13 @@ function Content({
                         });
                       }}
                     />
-                    Array
+                    {tr("Array")}
                   </label>
                 )}
               </>
             )}
             <button
-              aria-label={"Remove " + media}
+              aria-label={tr("Remove") + " " + media}
               onClick={() => {
                 const next = remove(content, media);
                 save(
@@ -283,7 +288,8 @@ function Content({
             save({ ...v, content: { ...content, [add]: {} } });
           }}
         >
-          <Icon name="add" /> Add media type
+          <Icon name="add" />
+          {" " + tr("Add media type")}
         </button>
       )}
     </>
@@ -337,7 +343,7 @@ function Security({
   return (
     <>
       <PublicationChoice
-        label="Authentication"
+        label={tr("Authentication")}
         choices={["Inherit", "None", "Require authentication"] as const}
         selected={mode}
         disabled={(s) => s === "Require authentication" && !keys.length}
@@ -352,7 +358,7 @@ function Security({
         <small>
           {active.length
             ? active.join(all ? " + " : " or ")
-            : "No authentication required"}
+            : tr("No authentication required")}
         </small>
       )}
       {mode === "Require authentication" && (
@@ -384,7 +390,7 @@ function Security({
               <small>
                 {Object.hasOwn(available, k)
                   ? kind(obj(available[k]))
-                  : "Missing scheme"}
+                  : tr("Missing scheme")}
               </small>
             </label>
           ))}
@@ -455,7 +461,8 @@ function Definitions({
     <>
       <button onClick={add}>
         <Icon name="add" />
-        Add {singular}
+        {tr("Add") + " "}
+        {labelText(singular)}
       </button>
       {Object.entries(local).map(([k, x]) => {
         const v = obj(x);
@@ -464,13 +471,14 @@ function Definitions({
         };
         return x === null ? (
           <div className="pub-line" key={k}>
-            {k} · Excluded
+            {k}
+            {" " + tr("· Excluded")}
             <button
               onClick={() => {
                 update(remove(local, k));
               }}
             >
-              Restore
+              {tr("Restore")}
             </button>
           </div>
         ) : (
@@ -491,7 +499,7 @@ function Definitions({
             </summary>
             <div>
               <label>
-                {schemes ? "Scheme name" : "HTTP status"}
+                {schemes ? tr("Scheme name") : tr("HTTP status")}
                 <input
                   defaultValue={k}
                   onBlur={(e) => {
@@ -534,7 +542,8 @@ function Definitions({
                   update(remove(local, k));
                 }}
               >
-                Remove {singular}
+                {tr("Remove") + " "}
+                {labelText(singular)}
               </button>
             </div>
           </details>
@@ -547,14 +556,17 @@ function Definitions({
             <span>
               {k} · {schemes ? kind(obj(value)) : str(obj(value).description)}
             </span>
-            <small>From {source}</small>
+            <small>
+              {tr("From") + " "}
+              {source}
+            </small>
             <button
               onClick={() => {
                 open(k);
                 write({ ...local, [k]: value });
               }}
             >
-              Override
+              {tr("Override")}
             </button>
             {!schemes && (
               <button
@@ -562,7 +574,7 @@ function Definitions({
                   write({ ...local, [k]: null });
                 }}
               >
-                Exclude
+                {tr("Exclude")}
               </button>
             )}
           </div>
@@ -597,7 +609,7 @@ export function PublicationFields({
         go(section);
       }}
     >
-      {label}
+      {labelText(label)}
       <Icon name="next" />
     </button>
   );
@@ -620,17 +632,18 @@ export function PublicationFields({
             }}
           >
             <Icon name="add" />
-            Add server
+            {tr("Add server")}
           </button>
           {inheritedHere && (
             <div className="pub-line">
-              From {inheritedHere.name}
+              {tr("From") + " "}
+              {inheritedHere.name}
               <button
                 onClick={() => {
                   write(rows);
                 }}
               >
-                Override
+                {tr("Override")}
               </button>
             </div>
           )}
@@ -649,7 +662,7 @@ export function PublicationFields({
                   set(i, { ...v, url });
                 })}
                 <button
-                  aria-label={"Remove server " + String(i + 1)}
+                  aria-label={tr("Remove server") + " " + String(i + 1)}
                   onClick={() => {
                     write(rows.filter((_, j) => j !== i));
                   }}
@@ -683,13 +696,14 @@ export function PublicationFields({
       if (inheritedHere)
         return (
           <div className="pub-line">
-            From {inheritedHere.name}
+            {tr("From") + " "}
+            {inheritedHere.name}
             <button
               onClick={() => {
                 write(inherited);
               }}
             >
-              Override
+              {tr("Override")}
             </button>
           </div>
         );
@@ -728,13 +742,13 @@ export function PublicationFields({
               save();
             }}
           >
-            {owner ? "Restore inherited" : "Reset"}
+            {owner ? tr("Restore inherited") : tr("Reset")}
           </button>
         )}
       <details className="pub-source">
-        <summary>OpenAPI JSON</summary>
+        <summary>{tr("OpenAPI JSON")}</summary>
         <Code
-          label={"OpenAPI " + name}
+          label={tr("OpenAPI") + " " + name}
           id={"publish" + name}
           value={source ?? ""}
           lang="JSON"

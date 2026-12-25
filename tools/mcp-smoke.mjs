@@ -60,6 +60,37 @@ try {
   assert.equal(init.protocolVersion, "2025-06-18");
   proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const { tools } = await rpc("tools/list");
+  assert.ok(tools.some((t) => t.name === "get_language_preferences"));
+  assert.equal(
+    tools.some((t) => t.name === "set_language_preferences"),
+    process.env.TGAM_MCP_TEST !== "observer",
+  );
+  if (process.env.TGAM_MCP_TEST === "test") {
+    const before = await call("get_language_preferences");
+    assert.deepEqual(before.supported, ["en-US", "pt-BR", "ja-JP"]);
+    await call(
+      "set_language_preferences",
+      { applicationLanguage: "invalid" },
+      true,
+    );
+    await call("set_language_preferences", { timeout: 1 }, true);
+    try {
+      const changed = await call("set_language_preferences", {
+        applicationLanguage: "ja-JP",
+        scriptingLanguage: "en-US",
+      });
+      assert.equal(changed.preferredContentLanguage, "ja-JP");
+      assert.equal(changed.effective.scriptingLanguage, "en-US");
+      await call("set_language_preferences", { applicationLanguage: "pt-BR" });
+      const saved = await call("get_language_preferences");
+      assert.deepEqual(saved.configured, {
+        applicationLanguage: "pt-BR",
+        scriptingLanguage: "en-US",
+      });
+    } finally {
+      await call("set_language_preferences", before.configured);
+    }
+  }
   if (process.env.TGAM_MCP_TEST === "original") {
     workspace = (await call("list_workspaces"))[0].id;
     const start = await call("send_request", {

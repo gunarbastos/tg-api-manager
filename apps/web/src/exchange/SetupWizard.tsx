@@ -1,3 +1,4 @@
+import { tr, labelText, quantity, formatMessage } from "../i18n";
 import {
   useRef,
   useEffect,
@@ -74,7 +75,7 @@ function multi(
   return (
     <input
       type="checkbox"
-      aria-label={label}
+      aria-label={labelText(label)}
       checked={total > 0 && count === total}
       disabled={disabled || !total}
       ref={(input) => {
@@ -144,7 +145,9 @@ function Requests({
           </label>
           {!request && (
             <button
-              aria-label={(open ? "Collapse " : "Expand ") + unit.name}
+              aria-label={
+                (open ? tr("Collapse") + " " : tr("Expand") + " ") + unit.name
+              }
               aria-expanded={open}
               onClick={() => {
                 fold(changeSet(folded, [unit.id], open));
@@ -165,7 +168,7 @@ function Requests({
   }
   return (
     <div className="seed-page">
-      <h3>Choose requests</h3>
+      <h3>{tr("Choose requests")}</h3>
       <div className="seed-list">{row(scope, 0)}</div>
     </div>
   );
@@ -183,7 +186,7 @@ function Suggestions({
   const changes = plans.flatMap((p) => p.changes);
   return (
     <div className="seed-page">
-      <h3>What should TGAM suggest?</h3>
+      <h3>{tr("What should TGAM suggest?")}</h3>
       <div className="seed-list">
         {areas.map((area) => {
           const rows = changes.filter((x) => x.area === area);
@@ -207,24 +210,29 @@ function Suggestions({
                 />
                 <Icon name={icon} />
                 <span>
-                  {area}
-                  <small>{detail}</small>
+                  {labelText(area)}
+                  <small>{labelText(detail)}</small>
                 </span>
                 <small>
                   {[
-                    rows.length > n ? String(rows.length - n) + " new" : "",
-                    n ? String(n) + " different" : "",
+                    rows.length > n
+                      ? formatMessage("{count} new", { count: rows.length - n })
+                      : "",
+                    n ? formatMessage("{count} different", { count: n }) : "",
                   ]
                     .filter(Boolean)
                     .join(" · ") ||
-                    (kept.length ? "Unchanged" : "No suggestions")}
+                    (kept.length ? tr("Unchanged") : tr("No suggestions"))}
                 </small>
               </label>
               {!!kept.length && (
                 <details>
-                  <summary>Kept unchanged ({kept.length})</summary>
+                  <summary>
+                    {tr("Kept unchanged (")}
+                    {kept.length})
+                  </summary>
                   {kept.map((text, i) => (
-                    <div key={i}>{text}</div>
+                    <div key={i}>{labelText(text)}</div>
                   ))}
                 </details>
               )}
@@ -239,11 +247,11 @@ function destination(glyph: Glyph, category: string, ...parts: string[]) {
   return (
     <span className="seed-destination">
       <Icon name={glyph} />
-      {category}
+      {labelText(category)}
       {parts.map((p, i) => (
         <span key={i}>
           <Icon name="next" />
-          {p}
+          {labelText(p)}
         </span>
       ))}
     </span>
@@ -253,7 +261,7 @@ type Edit = (changes: Change[], patch: Partial<Change>) => void;
 function choice(row: Change, edit: Edit) {
   return (
     <input
-      aria-label={"Apply " + row.name}
+      aria-label={tr("Apply") + " " + row.name}
       type="checkbox"
       checked={row.selected}
       onChange={(e) => {
@@ -275,22 +283,27 @@ function typeRow(row: Change, edit: Edit, i: number) {
       <label>
         {choice(row, edit)}
         <code>{row.name}</code>
-        <small>{detail}</small>
+        <small>{labelText(detail)}</small>
         {row.current && (
-          <small className="changed">Current type · {row.current}</small>
+          <small className="changed">
+            {tr("Current type ·") + " "}
+            {row.current}
+          </small>
         )}
       </label>
       <label>
-        {row.current ? "Proposed type" : "Type"}
+        {row.current ? tr("Proposed type") : tr("Type")}
         <select
-          aria-label={"Type of " + row.name}
+          aria-label={tr("Type of") + " " + row.name}
           value={row.value}
           onChange={(e) => {
             edit([row], { selected: true, value: e.target.value });
           }}
         >
           {types.map((t) => (
-            <option key={t}>{t}</option>
+            <option key={t} value={t}>
+              {labelText(t)}
+            </option>
           ))}
         </select>
       </label>
@@ -298,7 +311,7 @@ function typeRow(row: Change, edit: Edit, i: number) {
         (row.property.items || row.property.properties) !== undefined &&
         row.property.type === row.value && (
           <details>
-            <summary>Nested fields</summary>
+            <summary>{tr("Nested fields")}</summary>
             <pre>{json(row.property)}</pre>
           </details>
         )}
@@ -328,10 +341,10 @@ function exampleField(row: Change, edit: Edit) {
     <div key={ex.id} className="seed-section">
       <div className="seed-caption">
         {destination("flask", "Examples", ex.name)}
-        <small>{exampleSource(ex)}</small>
+        <small>{labelText(exampleSource(ex))}</small>
       </div>
       <div className="seed-example">
-        <span>Include in Swagger UI</span>
+        <span>{tr("Include in Swagger UI")}</span>
         <ExampleChoice
           example={ex}
           set={(e) => {
@@ -346,17 +359,20 @@ function exampleField(row: Change, edit: Edit) {
         <div className="seed-values">
           {input && ex.publication !== "Response Only" && (
             <>
-              <small>Request</small>
-              <pre>{input.request.body || "Empty body"}</pre>
+              <small>{tr("Request")}</small>
+              <pre>{input.request.body || tr("Empty body")}</pre>
             </>
           )}
           {output && ex.publication !== "Request Only" && (
             <>
-              <small>Response · {output.status}</small>
+              <small>
+                {tr("Response ·") + " "}
+                {output.status}
+              </small>
               <pre>
                 {output.bytes !== undefined
-                  ? String(output.bytes) + " bytes"
-                  : output.body || "Empty body"}
+                  ? quantity("bytes", output.bytes)
+                  : output.body || tr("Empty body")}
               </pre>
             </>
           )}
@@ -382,7 +398,8 @@ function fields(
       <h3>
         <strong className={unit.request.method}>{unit.request.method}</strong>{" "}
         {unit.name} <Icon name="next" />
-        <Icon name="swagger" /> Swagger UI
+        <Icon name="swagger" />
+        {" " + tr("Swagger UI")}
       </h3>
       {(inc || path) && (
         <div className="seed-section">
@@ -405,13 +422,16 @@ function fields(
                 {choice(path, edit)}
                 {destination("sliders", "General", "Public path")}
                 {path.current && (
-                  <small className="changed">Current · {path.current}</small>
+                  <small className="changed">
+                    {tr("Current ·") + " "}
+                    {path.current}
+                  </small>
                 )}
               </label>
               <label>
                 {plan.prefix && <code>{plan.prefix}</code>}
                 <input
-                  aria-label={"Public path for " + unit.name}
+                  aria-label={tr("Public path for") + " " + unit.name}
                   value={path.value}
                   placeholder="/products/{id}"
                   onChange={(e) => {
@@ -427,7 +447,10 @@ function fields(
         <div className="seed-section">
           <div className="seed-caption">
             {destination("sliders", "Parameters")}
-            <small>{params.length} suggested</small>
+            <small>
+              {params.length}
+              {" " + tr("suggested")}
+            </small>
           </div>
           {params.map((x, i) => typeRow(x, edit, i))}
         </div>
@@ -449,8 +472,11 @@ function fields(
                   ) : (
                     <input
                       aria-label={
-                        "Schema name for " +
-                        (status ? "response " + status : "request body") +
+                        tr("Schema name for") +
+                        " " +
+                        (status
+                          ? tr("response") + " " + status
+                          : tr("request body")) +
                         " " +
                         media
                       }
@@ -464,11 +490,11 @@ function fields(
                 <small className={existing ? "update" : "create"}>
                   {any
                     ? existing
-                      ? "Update schema"
-                      : "Create schema"
+                      ? tr("Update schema")
+                      : tr("Create schema")
                     : existing
-                      ? "Keep schema"
-                      : "Skipped"}
+                      ? tr("Keep schema")
+                      : tr("Skipped")}
                 </small>
               </div>
               {fields.map((x, i) => typeRow(x, edit, i))}
@@ -477,13 +503,13 @@ function fields(
                   ? destination("import", "Responses", status, media, "Schema")
                   : destination("export", "Request body", media, "Schema")}
                 <Icon name="next" />
-                <code>{any || existing ? name : "None"}</code>
+                <code>{any || existing ? name : tr("None")}</code>
                 <small>
                   {existing
-                    ? "Existing reference"
+                    ? tr("Existing reference")
                     : any
-                      ? "New reference"
-                      : "Skipped"}
+                      ? tr("New reference")
+                      : tr("Skipped")}
                 </small>
               </div>
             </div>
@@ -496,7 +522,8 @@ function fields(
         .map((x, i) => (
           <p key={i}>
             <small>
-              {x.area} · {x.detail} · Kept
+              {labelText(x.area)} · {labelText(x.detail)}
+              {" " + tr("· Kept")}
             </small>
           </p>
         ))}
@@ -563,10 +590,13 @@ function Setup({
       : "";
   const summary =
     step === 0
-      ? String(picked.size) + " of " + String(plans.length) + " selected"
+      ? formatMessage("{count} of {total} selected", {
+          count: picked.size,
+          total: plans.length,
+        })
       : step === 1
-        ? String(possible) + " suggestions"
-        : String(count) + " changes selected";
+        ? quantity("suggestions", possible)
+        : quantity("changes", count);
   function update(rows: Change[], patch: (x: Change) => Partial<Change>) {
     const affected = new Set(rows);
     setPlans((prev) =>
@@ -610,13 +640,13 @@ function Setup({
   return (
     <>
       <header>
-        <b>Set up Swagger UI</b>
+        <b>{tr("Set up Swagger UI")}</b>
         <span>{data.scopeItem.name}</span>
         <div className="seed-steps">
           {steps.map((name, i) => (
             <span key={name} aria-current={i === step ? "step" : undefined}>
               <span>{i < step ? <Icon name="check" /> : i + 1}</span>
-              {name}
+              {labelText(name)}
             </span>
           ))}
         </div>
@@ -632,7 +662,8 @@ function Setup({
             />
           ) : (
             <div className="seed-page">
-              No requests in {data.scopeItem.name}.
+              {tr("No requests in") + " "}
+              {data.scopeItem.name}.
             </div>
           ))}
         {step === 1 && (
@@ -650,8 +681,8 @@ function Setup({
         )}
         {step === 2 && active && (
           <div className="seed-review">
-            <nav aria-label="Review requests">
-              <h3>Review requests</h3>
+            <nav aria-label={tr("Review requests")}>
+              <h3>{tr("Review requests")}</h3>
               {review.map((p) => {
                 const rows = p.changes.filter((x) => sections.has(x.area));
                 const fresh = rows.filter(
@@ -685,8 +716,9 @@ function Setup({
                             ? String(n) +
                               " / " +
                               String(rows.length) +
-                              " selected"
-                            : "Kept"}
+                              " " +
+                              tr("selected")
+                            : tr("Kept")}
                         </small>
                       </span>
                     </button>
@@ -695,7 +727,7 @@ function Setup({
               })}
               {!!samples.length && (
                 <div className="seed-bulk">
-                  <b>All new examples</b>
+                  <b>{tr("All new examples")}</b>
                   <small>
                     {samples.some(
                       (x) =>
@@ -703,11 +735,11 @@ function Setup({
                         ((x.example.input && !x.example.publicInput) ||
                           (x.example.output && !x.example.publicOutput)),
                     )
-                      ? "Includes original values"
-                      : "Public copies"}
+                      ? tr("Includes original values")
+                      : tr("Public copies")}
                   </small>
                   <PublicationChoice
-                    label="All new examples"
+                    label={tr("All new examples")}
                     choices={choices}
                     selected={
                       choices.find((v) =>
@@ -746,7 +778,7 @@ function Setup({
       </fieldset>
       {issue && (
         <div className="seed-issue" role="alert">
-          {issue}
+          {labelText(issue)}
         </div>
       )}
       <footer>
@@ -757,7 +789,7 @@ function Setup({
             c.setupSwagger("");
           }}
         >
-          Cancel
+          {tr("Cancel")}
         </button>
         <button
           disabled={!step || busy}
@@ -765,7 +797,7 @@ function Setup({
             move(step - 1);
           }}
         >
-          Back
+          {tr("Back")}
         </button>
         <button
           className="primary"
@@ -778,12 +810,12 @@ function Setup({
           onClick={next}
         >
           {busy
-            ? "Applying…"
+            ? tr("Applying…")
             : step === 0
-              ? "Next"
+              ? tr("Next")
               : step === 1
-                ? "Review changes"
-                : "Apply to drafts"}
+                ? tr("Review changes")
+                : tr("Apply to drafts")}
         </button>
       </footer>
     </>
@@ -827,7 +859,7 @@ export function SetupWizard({ c, mode }: Props) {
         c.setupSwagger("");
         problem(
           e instanceof Error ? e.message : errorMessage(e),
-          "Cannot set up Swagger UI",
+          tr("Cannot set up Swagger UI"),
         );
       });
     return () => {
@@ -836,7 +868,7 @@ export function SetupWizard({ c, mode }: Props) {
   }, [c, mode]);
   return (
     <dialog
-      aria-label="Set up Swagger UI"
+      aria-label={tr("Set up Swagger UI")}
       className="exchange setup-wizard"
       ref={dialog}
       onCancel={(e) => {
@@ -848,13 +880,13 @@ export function SetupWizard({ c, mode }: Props) {
         <Setup c={c} mode={mode} data={data} busy={busy} setBusy={setBusy} />
       ) : (
         <header>
-          <b>Loading requests…</b>
+          <b>{tr("Loading requests…")}</b>
           <button
             onClick={() => {
               c.setupSwagger("");
             }}
           >
-            Cancel
+            {tr("Cancel")}
           </button>
         </header>
       )}

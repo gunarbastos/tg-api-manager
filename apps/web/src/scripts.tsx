@@ -1,3 +1,4 @@
+import { tr, labelText, formatNumber, notice } from "./i18n";
 import { invalid, problem, toast } from "./feedback";
 import { Icon } from "./icons";
 import { Code } from "./edit/Code";
@@ -48,8 +49,8 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
           JSON.stringify(original) !== JSON.stringify(c.sessions.get(env) ?? [])
         ) {
           problem(
-            "Reopen session variables to review the changes.",
-            "Session changed",
+            tr("Reopen session variables to review the changes."),
+            tr("Session changed"),
           );
           return;
         }
@@ -58,18 +59,22 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
         close();
       });
     } catch (e) {
-      invalid(e instanceof Error ? e.message : "Invalid JSON.", ".cm-content");
+      invalid(
+        e instanceof Error ? e.message : tr("Invalid JSON."),
+        ".cm-content",
+      );
     }
   }
   return (
     <Modal close={close}>
-      <h2>Session variables</h2>
+      <h2>{tr("Session variables")}</h2>
       <p className="note">
-        <code>tgam.session</code> · This workspace tab ·{" "}
+        <code>tgam.session</code>
+        {" " + tr("· This workspace tab ·")}{" "}
         {c.library.entries.find((e) => e.id === env)?.name ??
-          "No environment"}{" "}
+          tr("No environment")}{" "}
       </p>
-      <Code label="Session JSON" lang="JSON" value={value} set={set} />
+      <Code label={tr("Session JSON")} lang="JSON" value={value} set={set} />
 
       <footer>
         <button
@@ -77,11 +82,11 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
             set("{}");
           }}
         >
-          Clear
+          {tr("Clear")}
         </button>
-        <button onClick={close}>Cancel</button>
+        <button onClick={close}>{tr("Cancel")}</button>
         <button className="primary" onClick={save}>
-          Apply
+          {tr("Apply")}
         </button>
       </footer>
     </Modal>
@@ -127,24 +132,28 @@ export function Scripts({
               select(p);
             }}
           >
-            {p === "pre" ? "Pre-request" : "Post-response"}
+            {p === "pre" ? tr("Pre-request") : tr("Post-response")}
           </button>
         ))}
         <span className="pane-actions">
           <button
             className="mini"
-            title="Edit temporary tgam.session values shared between sends in this tab and environment"
+            title={tr(
+              "Edit temporary tgam.session values shared between sends in this tab and environment",
+            )}
             onClick={() => {
               show(true);
             }}
           >
-            <Icon name="database" /> Session variables
+            <Icon name="database" />
+            {" " + tr("Session variables")}
           </button>
           <button
             className="mini"
             onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
           >
-            <Icon name="book" /> Reference
+            <Icon name="book" />
+            {" " + tr("Reference")}
           </button>
         </span>
       </div>
@@ -161,7 +170,7 @@ export function Scripts({
         <div className="script-parent" key={s.id}>
           <input
             type="checkbox"
-            aria-label={"Run " + s.name}
+            aria-label={tr("Run") + " " + s.name}
             disabled={!s.enabled}
             checked={s.enabled && (current.inheritance[s.id] ?? s.allowed)}
             onChange={(e) => {
@@ -175,11 +184,11 @@ export function Scripts({
           <details>
             <summary>
               {s.name}
-              {!s.enabled ? " · Disabled at source" : ""}
+              {!s.enabled ? " " + tr("· Disabled at source") : ""}
             </summary>
             <Code
               value={s.code}
-              label={s.name + " inherited"}
+              label={s.name + " " + tr("inherited")}
               lang="JavaScript"
               fixed
             />
@@ -190,7 +199,7 @@ export function Scripts({
               c.run(() => c.open(s.id));
             }}
           >
-            Open
+            {tr("Open")}
           </button>
         </div>
       ))}
@@ -202,12 +211,17 @@ export function Scripts({
             update({ enabled: e.target.checked });
           }}
         />{" "}
-        Enabled · {item.name || "This request"}
+        {tr("Enabled ·") + " "}
+        {item.name || tr("This request")}
       </label>
       <Code
         key={phase}
         id={"script:" + phase}
-        label={phase === "pre" ? "Pre-request script" : "Post-response script"}
+        label={
+          phase === "pre"
+            ? tr("Pre-request script")
+            : tr("Post-response script")
+        }
         value={current.code}
         set={(code) => {
           update({ code });
@@ -228,8 +242,9 @@ export function ReportView({ report }: { report: Report }) {
     <div className="script-report">
       {report.firstAttempt && (
         <p className="note">
-          First attempt · {report.firstAttempt.status} ·{" "}
-          {report.firstAttempt.elapsed} ms
+          {tr("First attempt ·") + " "}
+          {labelText(report.firstAttempt.status)} ·{" "}
+          {formatNumber(report.firstAttempt.elapsed)} ms
           {report.firstAttempt.reason && " · " + report.firstAttempt.reason}
         </p>
       )}
@@ -241,16 +256,24 @@ export function ReportView({ report }: { report: Report }) {
           }
         >
           <b>
-            {report.firstAttempt ? "Retry" : "Request"} ·{" "}
-            {report.verdict.status === "success" ? "Success" : "Failure"}
+            {report.firstAttempt ? tr("Retry") : tr("Request")} ·{" "}
+            {report.verdict.status === "success"
+              ? tr("Success")
+              : tr("Failure")}
           </b>
           {report.verdict.reason && " — " + report.verdict.reason}
         </div>
       )}
       <div className="line">
-        <b className="good">{count("pass")} passed</b>
-        <b className={count("fail") ? "bad" : ""}>{count("fail")} failed</b>
-        <small>{report.phase}</small>
+        <b className="good">
+          {count("pass")}
+          {" " + tr("passed")}
+        </b>
+        <b className={count("fail") ? "bad" : ""}>
+          {count("fail")}
+          {" " + tr("failed")}
+        </b>
+        <small>{labelText(report.phase)}</small>
       </div>
       <p className="note">
         {[
@@ -260,15 +283,19 @@ export function ReportView({ report }: { report: Report }) {
           ["Total", report.total],
         ]
           .filter(([, n]) => n !== undefined)
-          .map(([label, n]) => String(label) + " " + String(n) + " ms")
+          .map(
+            ([label, n]) =>
+              labelText(String(label)) + " " + formatNumber(Number(n)) + " ms",
+          )
           .join(" · ")}
       </p>
       {events.map((e, i) => (
         <div className={"script-event " + e.kind} key={i}>
           <small>
-            {e.phase === "pre" ? "Pre" : "Post"} · {e.source} · {e.kind}
+            {e.phase === "pre" ? tr("Pre") : tr("Post")} · {e.source} ·{" "}
+            {labelText(e.kind)}
           </small>
-          <div>{e.message}</div>
+          <div>{e.kind === "error" ? notice(e.message) : e.message}</div>
           {scope && e.kind === "error" && /line \d+/.test(e.message) && (
             <button
               onClick={() => {
@@ -284,7 +311,7 @@ export function ReportView({ report }: { report: Report }) {
                 ).filter((x) => x.name === e.source);
                 const origin = sources[0];
                 if (!origin || sources.length !== 1) {
-                  toast("Couldn’t locate this line in the current script.");
+                  toast(tr("Couldn’t locate this line in the current script."));
                   return;
                 }
                 c.run(async () => {
@@ -297,7 +324,7 @@ export function ReportView({ report }: { report: Report }) {
                 });
               }}
             >
-              Open source · line at execution
+              {tr("Open source · line at execution")}
             </button>
           )}
         </div>
@@ -324,11 +351,11 @@ export function SendControls({ c, t }: { c: Client; t: Tab }) {
           void c.send(t);
         }}
       >
-        Send
+        {tr("Send")}
       </button>
       <button
         className="primary send-choice"
-        aria-label="Send options"
+        aria-label={tr("Send options")}
         aria-expanded={open}
         onClick={() => {
           show(!open);
@@ -347,7 +374,7 @@ export function SendControls({ c, t }: { c: Client; t: Tab }) {
             void c.send(t, true);
           }}
         >
-          Send without scripts
+          {tr("Send without scripts")}
         </button>
       )}
     </div>

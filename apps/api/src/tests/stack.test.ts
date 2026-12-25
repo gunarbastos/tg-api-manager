@@ -1845,6 +1845,8 @@ void test("account defaults and individual warning choices merge only for the si
     }>();
   const before = await read(bob);
   const preferences = {
+    applicationLanguage: "ja-JP",
+    scriptingLanguage: "en-US",
     timeout: 45,
     otherTab: "Headers",
     response: "Formatted",
@@ -1873,6 +1875,9 @@ void test("account defaults and individual warning choices merge only for the si
     { timeout: 0 },
     { timeout: 3601 },
     { getTab: "Variables" },
+    { applicationLanguage: "application" },
+    { scriptingLanguage: "system" },
+    { applicationLanguage: "xx" },
     { warnCancel: 1 },
     { loadRemote: true },
     { allow: "*" },

@@ -104,15 +104,6 @@ export function reviewList(
     counts.set(status, (counts.get(status) ?? 0) + 1);
     if (issues.length)
       counts.set("Script warnings", (counts.get("Script warnings") ?? 0) + 1);
-    const count = children.get(id) ?? 0;
-    const description =
-      row.item.kind === "folder" || row.item.kind === "collection"
-        ? row.item.kind +
-          " · " +
-          String(count) +
-          " " +
-          (count === 1 ? "item" : "items")
-        : "";
     return {
       row,
       index,
@@ -123,7 +114,10 @@ export function reviewList(
       blocked,
       url,
       draft,
-      description,
+      childCount:
+        row.item.kind === "folder" || row.item.kind === "collection"
+          ? (children.get(id) ?? 0)
+          : undefined,
     };
   });
   counts.set("All items", entries.length);

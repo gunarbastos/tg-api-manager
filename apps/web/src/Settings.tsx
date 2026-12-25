@@ -1,3 +1,4 @@
+import { applyLanguages, optionText, labelText, tr } from "./i18n";
 import type { McpDraft } from "./mcp/panel";
 import type { RefObject } from "react";
 import { Overrides, type ResetTLS } from "./Overrides";
@@ -80,7 +81,20 @@ export function Settings({
   const search = query.trim().toLowerCase();
   function show(group: Category, terms: string) {
     if (!search) return category === group;
-    const text = (group + " " + terms).toLowerCase();
+    const text = (
+      group +
+      " " +
+      labelText(group) +
+      " " +
+      terms +
+      " " +
+      labelText(terms) +
+      " " +
+      terms
+        .split(" ")
+        .map((w) => labelText(w.charAt(0).toUpperCase() + w.slice(1)))
+        .join(" ")
+    ).toLowerCase();
     return search.split(/\s+/).every((word) => text.includes(word));
   }
   function navigate(group: Category) {
@@ -113,6 +127,7 @@ export function Settings({
       .then((v) => {
         original.current = accountValues(v.preferences);
         Object.assign(account, original.current);
+        applyLanguages(account);
         setPrefs(original.current);
         initial.current = {
           verify: v.verify,
@@ -160,7 +175,7 @@ export function Settings({
         if (!domains(notices[key])) {
           navigate("Security");
           invalid(
-            "Enter domain names without URLs or paths.",
+            tr("Enter domain names without URLs or paths."),
             "#domains-" + key,
           );
           return;
@@ -180,6 +195,7 @@ export function Settings({
         ...(editPrefs !== saved.editor ? { editor: editPrefs } : {}),
       });
       Object.assign(account, changes);
+      applyLanguages(account);
       original.current = prefs;
       initial.current = { verify, scriptTimeout: seconds, editor: editPrefs };
       configure(editPrefs);
@@ -213,23 +229,28 @@ export function Settings({
       hidden={
         !show(
           "General",
-          title +
+          labelText(title) +
             " " +
-            choices[key].join(" ") +
+            title +
+            " " +
+            choices[key].map(optionText).join(" ") +
             " " +
             (key.endsWith("Tab") ? "starting tabs" : ""),
         )
       }
     >
-      {title}
+      {labelText(title)}
       <select
+        name={key}
         value={prefs[key]}
         onChange={(e) => {
           setPrefs({ ...prefs, [key]: e.target.value });
         }}
       >
         {choices[key].map((x) => (
-          <option key={x}>{x}</option>
+          <option key={x} value={x}>
+            {optionText(x)}
+          </option>
         ))}
       </select>
     </label>
@@ -246,7 +267,7 @@ export function Settings({
           update({ ...p, [key]: e.target.checked });
         }}
       />
-      {title}
+      {labelText(title)}
     </label>
   );
   return (
@@ -257,14 +278,14 @@ export function Settings({
     >
       <div className="settings">
         <div className="settings-top">
-          <h2>Settings</h2>
+          <h2>{tr("Settings")}</h2>
           <div className="settings-search">
             <Icon name="search" />
             <input
               type="search"
               autoFocus
-              aria-label="Search settings"
-              placeholder="Search settings"
+              aria-label={tr("Search settings")}
+              placeholder={tr("Search settings")}
               value={query}
               onChange={(e) => {
                 filter(e.target.value);
@@ -275,7 +296,7 @@ export function Settings({
             />
           </div>
         </div>
-        <nav aria-label="Settings categories">
+        <nav aria-label={tr("Settings categories")}>
           {(Object.keys(categories) as Category[])
             .filter((name) => name !== "MCP" || desktop)
             .map((name) => (
@@ -288,7 +309,7 @@ export function Settings({
                 }}
               >
                 <Icon name={categories[name]} />
-                {name}
+                {labelText(name)}
               </button>
             ))}
         </nav>
@@ -298,7 +319,17 @@ export function Settings({
           disabled={busy || verify === undefined || choice === undefined}
         >
           <div data-category="General">
-            <h2>General</h2>
+            <h2>{tr("General")}</h2>
+            <section className="filtered">
+              <h3>
+                {tr("Language")} <small>{tr("Account")}</small>
+              </h3>
+              {selectOption("applicationLanguage", tr("Application language"))}
+              {selectOption(
+                "scriptingLanguage",
+                tr("Scripting reference language"),
+              )}
+            </section>
             <section
               className="skin-options"
               hidden={
@@ -317,13 +348,20 @@ export function Settings({
             </section>
             <section className="filtered">
               <h3>
-                Requests <small>Account</small>
+                {tr("Requests") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               <label
                 className="setting-row"
-                hidden={!show("General", "new request timeout seconds http")}
+                hidden={
+                  !show(
+                    "General",
+                    tr("New request timeout (s)") +
+                      " new request timeout seconds http",
+                  )
+                }
               >
-                New request timeout (s)
+                {tr("New request timeout (s)")}
                 <input
                   type="number"
                   required
@@ -338,10 +376,14 @@ export function Settings({
               <label
                 className="setting-row"
                 hidden={
-                  !show("General", "script timeout per phase seconds execution")
+                  !show(
+                    "General",
+                    tr("Script timeout per phase (s)") +
+                      " script timeout per phase seconds execution",
+                  )
                 }
               >
-                Script timeout per phase (s)
+                {tr("Script timeout per phase (s)")}
                 <input
                   type="number"
                   min="1"
@@ -356,7 +398,8 @@ export function Settings({
             </section>
             <section className="filtered">
               <h3>
-                Starting tabs <small>Account</small>
+                {tr("Starting tabs") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               {selectOption("getTab", "GET and DELETE")}
               {selectOption("otherTab", "Other request methods")}
@@ -364,7 +407,8 @@ export function Settings({
             </section>
             <section className="filtered">
               <h3>
-                Responses <small>Account</small>
+                {tr("Responses") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               {selectOption(
                 "response",
@@ -373,7 +417,8 @@ export function Settings({
             </section>
             <section className="filtered">
               <h3>
-                Import and export <small>Account</small>
+                {tr("Import and export") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               {selectOption("format", "Default export format")}
               {selectOption("grouping", "Group OpenAPI imports by")}
@@ -387,8 +432,10 @@ export function Settings({
               }
             >
               <h3>
-                Workspace layout{" "}
-                <small>{desktop ? "This device" : "This browser"}</small>
+                {tr("Workspace layout")}{" "}
+                <small>
+                  {desktop ? tr("This device") : tr("This browser")}
+                </small>
               </h3>
               <button
                 type="button"
@@ -396,7 +443,7 @@ export function Settings({
                   setReset(!reset);
                 }}
               >
-                {reset ? "Undo layout reset" : "Reset layout"}
+                {reset ? tr("Undo layout reset") : tr("Reset layout")}
               </button>
             </section>
             {desktop && (
@@ -410,19 +457,20 @@ export function Settings({
                   }
                 >
                   <h3>
-                    Server windows <small>Desktop</small>
+                    {tr("Server windows") + " "}
+                    <small>{tr("Desktop")}</small>
                   </h3>
                   <label>
-                    Open another server{" "}
+                    {tr("Open another server")}{" "}
                     <select
                       value={choice}
                       onChange={(e) => {
                         select(e.target.value);
                       }}
                     >
-                      <option value="">Ask every time</option>
-                      <option value="current">This window</option>
-                      <option value="new">New window</option>
+                      <option value="">{tr("Ask every time")}</option>
+                      <option value="current">{tr("This window")}</option>
+                      <option value="new">{tr("New window")}</option>
                     </select>
                   </label>
                 </section>
@@ -436,7 +484,8 @@ export function Settings({
                     }
                   >
                     <h3>
-                      Session <small>This device</small>
+                      {tr("Session") + " "}
+                      <small>{tr("This device")}</small>
                     </h3>
                     {toggle("restore", "Reopen previous tabs")}
                     {toggle(
@@ -454,7 +503,8 @@ export function Settings({
                     }
                   >
                     <h3>
-                      Local history <small>This device</small>
+                      {tr("Local history") + " "}
+                      <small>{tr("This device")}</small>
                     </h3>
                     {toggle(
                       "history",
@@ -464,7 +514,7 @@ export function Settings({
                     <div className="line">
                       {(["days", "entries", "mb"] as const).map((k, i) => (
                         <label key={k}>
-                          {["Days", "Entries", "MiB"][i]}
+                          {[tr("Days"), tr("Entries"), "MiB"][i]}
                           <input
                             type="number"
                             required
@@ -483,14 +533,16 @@ export function Settings({
                       className="danger"
                       onClick={() => {
                         if (
-                          confirm("Clear all local history for this account?")
+                          confirm(
+                            tr("Clear all local history for this account?"),
+                          )
                         )
                           void local("clear").catch((e: unknown) => {
                             problem(errorMessage(e));
                           });
                       }}
                     >
-                      Clear all history
+                      {tr("Clear all history")}
                     </button>
                   </section>
                 </fieldset>
@@ -498,10 +550,11 @@ export function Settings({
             )}
           </div>
           <div data-category="Warnings">
-            <h2>Warnings</h2>
+            <h2>{tr("Warnings")}</h2>
             <section className="filtered">
               <h3>
-                Ask before <small>Account</small>
+                {tr("Ask before") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               {(Object.keys(warningLabels) as WarningKey[]).map((key) => (
                 <label
@@ -521,7 +574,7 @@ export function Settings({
                       setPrefs({ ...prefs, [key]: e.target.checked });
                     }}
                   />
-                  {warningLabels[key]}
+                  {labelText(warningLabels[key])}
                 </label>
               ))}
             </section>
@@ -541,7 +594,7 @@ export function Settings({
             )}
           </Preferences>
           <div data-category="Security">
-            <h2>Security</h2>
+            <h2>{tr("Security")}</h2>
             <section
               hidden={
                 !show(
@@ -551,7 +604,8 @@ export function Settings({
               }
             >
               <h3>
-                Connections <small>Account</small>
+                {tr("Connections") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               <label className="check">
                 <input
@@ -562,12 +616,13 @@ export function Settings({
                     setVerify(e.target.checked);
                   }}
                 />
-                Verify target TLS certificates by default
+                {tr("Verify target TLS certificates by default")}
               </label>
             </section>
             <section className="filtered">
               <h3>
-                Review sensitive values <small>Account</small>
+                {tr("Review sensitive values") + " "}
+                <small>{tr("Account")}</small>
               </h3>
               {(["reviewImport", "reviewExport"] as const).map((k) => (
                 <label
@@ -582,7 +637,7 @@ export function Settings({
                       setPrefs({ ...prefs, [k]: e.target.checked });
                     }}
                   />
-                  {k === "reviewImport" ? "On import" : "On export"}
+                  {k === "reviewImport" ? tr("On import") : tr("On export")}
                 </label>
               ))}
             </section>
@@ -595,8 +650,10 @@ export function Settings({
               }
             >
               <h3>
-                Remote images in Markdown{" "}
-                <small>{desktop ? "This device" : "This browser"}</small>
+                {tr("Remote images in Markdown")}{" "}
+                <small>
+                  {desktop ? tr("This device") : tr("This browser")}
+                </small>
               </h3>
               <label className="check">
                 <input
@@ -606,10 +663,10 @@ export function Settings({
                     setNotices({ ...notices, loadRemote: e.target.checked });
                   }}
                 />
-                Always load remote images
+                {tr("Always load remote images")}
               </label>
               <label>
-                Allow domains and subdomains
+                {tr("Allow domains and subdomains")}
                 <textarea
                   id="domains-allow"
                   rows={2}
@@ -621,7 +678,7 @@ export function Settings({
                 />
               </label>
               <label>
-                Block domains and subdomains (takes priority)
+                {tr("Block domains and subdomains (takes priority)")}
                 <textarea
                   id="domains-block"
                   rows={2}
@@ -649,12 +706,12 @@ export function Settings({
             </div>
           )}
           <p className="no-settings" role="status">
-            No matching settings
+            {tr("No matching settings")}
           </p>
         </fieldset>
         <footer>
           <button type="button" disabled={busy} onClick={close}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             className="primary"
@@ -664,7 +721,7 @@ export function Settings({
             }}
             disabled={busy || verify === undefined || choice === undefined}
           >
-            Save settings
+            {tr("Save settings")}
           </button>
         </footer>
       </div>

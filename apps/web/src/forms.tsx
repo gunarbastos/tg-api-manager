@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { invalid, problem } from "./feedback";
 import { choosePassword, desktop, platform, profiles } from "./platform";
 import { startProvider, ProviderButton } from "./accounts";
@@ -68,7 +69,10 @@ export function Authentication({
         if (recovery) {
           const password = field(data, "password");
           if (password !== field(data, "confirmPassword")) {
-            invalid("Passwords don’t match.", 'input[name="confirmPassword"]');
+            invalid(
+              tr("Passwords don’t match."),
+              'input[name="confirmPassword"]',
+            );
             return;
           }
           await api("/auth/recover", {
@@ -111,7 +115,7 @@ export function Authentication({
       (!picked && !login.password) ||
       (setup && (!input.setupKey.trim() || !input.displayName))
     ) {
-      invalid("Complete the required fields.", "input:invalid");
+      invalid(tr("Complete the required fields."), "input:invalid");
       return;
     }
     if (
@@ -119,11 +123,11 @@ export function Authentication({
       (Array.from(login.password).length < 15 ||
         Array.from(login.password).length > 128)
     ) {
-      invalid("Use 15 to 128 characters.", 'input[name="password"]');
+      invalid(tr("Use 15 to 128 characters."), 'input[name="password"]');
       return;
     }
     if (setup && login.password !== input.confirmPassword) {
-      invalid("Passwords don’t match.", 'input[name="confirmPassword"]');
+      invalid(tr("Passwords don’t match."), 'input[name="confirmPassword"]');
       return;
     }
 
@@ -161,22 +165,22 @@ export function Authentication({
             <>
               <h1>
                 {recovery
-                  ? "Set password"
+                  ? tr("Set password")
                   : challenge
-                    ? "Two-factor authentication"
-                    : "Complete sign-in"}
+                    ? tr("Two-factor authentication")
+                    : tr("Complete sign-in")}
               </h1>
               {attempt && !desktop && (
                 <a href={attempt.url} target="_blank" rel="noreferrer">
-                  Open provider
+                  {tr("Open provider")}
                 </a>
               )}
               <label>
                 {recovery
-                  ? "Activation link, reset link or recovery code"
+                  ? tr("Activation link, reset link or recovery code")
                   : challenge
-                    ? "Authenticator or backup code"
-                    : "One-time code from your browser"}
+                    ? tr("Authenticator or backup code")
+                    : tr("One-time code from your browser")}
                 <input
                   autoComplete="one-time-code"
                   name="code"
@@ -186,7 +190,7 @@ export function Authentication({
               {recovery && (
                 <>
                   <label>
-                    New password · 15–128 characters
+                    {tr("New password · 15–128 characters")}
                     <input
                       type="password"
                       name="password"
@@ -194,7 +198,7 @@ export function Authentication({
                     />
                   </label>
                   <label>
-                    Confirm password
+                    {tr("Confirm password")}
                     <input
                       type="password"
                       name="confirmPassword"
@@ -205,7 +209,7 @@ export function Authentication({
               )}
 
               <button className="primary" disabled={busy}>
-                {recovery ? "Set password" : "Verify"}
+                {recovery ? tr("Set password") : tr("Verify")}
               </button>
               <button
                 type="button"
@@ -218,16 +222,16 @@ export function Authentication({
                     history.replaceState(null, "", location.pathname);
                 }}
               >
-                Back
+                {tr("Back")}
               </button>
             </>
           ) : (
             <>
-              <h1>{setup ? "Create your first account" : "Sign in"}</h1>
+              <h1>{setup ? tr("Create your first account") : tr("Sign in")}</h1>
               {desktop && <small>{platform.name}</small>}
               {setup && (
                 <label>
-                  Setup key
+                  {tr("Setup key")}
                   <input
                     name="setupKey"
                     type="password"
@@ -239,7 +243,8 @@ export function Authentication({
               {picked ? (
                 <>
                   <p>
-                    Use the saved password for <strong>{picked}</strong>?
+                    {tr("Use the saved password for") + " "}
+                    <strong>{picked}</strong>?
                   </p>
                   <button
                     type="button"
@@ -258,13 +263,13 @@ export function Authentication({
                         });
                     }}
                   >
-                    Enter manually
+                    {tr("Enter manually")}
                   </button>
                 </>
               ) : (
                 <>
                   <label>
-                    Username
+                    {tr("Username")}
                     <input
                       name="username"
                       autoComplete="username"
@@ -286,14 +291,14 @@ export function Authentication({
                         void pick();
                       }}
                     >
-                      Passwords…
+                      {tr("Passwords…")}
                     </button>
                   )}
                 </>
               )}
               {setup && (
                 <label>
-                  Display name
+                  {tr("Display name")}
                   <input
                     name="displayName"
                     autoComplete="name"
@@ -304,7 +309,8 @@ export function Authentication({
               )}
               {!picked && (
                 <label>
-                  Password{setup && <small>15–128 characters</small>}
+                  {tr("Password")}
+                  {setup && <small>{tr("15–128 characters")}</small>}
                   <input
                     name="password"
                     type="password"
@@ -315,7 +321,7 @@ export function Authentication({
               )}
               {setup && (
                 <label>
-                  Confirm password
+                  {tr("Confirm password")}
                   <input
                     name="confirmPassword"
                     type="password"
@@ -333,11 +339,11 @@ export function Authentication({
                     keep(e.target.checked);
                   }}
                 />{" "}
-                Remember me for 30 days
+                {tr("Remember me for 30 days")}
               </label>
 
               <button className="primary" disabled={busy}>
-                {setup ? "Create account" : "Sign in"}
+                {setup ? tr("Create account") : tr("Sign in")}
               </button>
               {!setup && !picked && (
                 <>
@@ -365,7 +371,7 @@ export function Authentication({
                       recover(true);
                     }}
                   >
-                    Forgot password or activate account
+                    {tr("Forgot password or activate account")}
                   </button>
                 </>
               )}

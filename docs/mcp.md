@@ -68,3 +68,9 @@ Changes to managed images require the documentation permission. For OpenAPI or S
 A local file is bound by the user to a request slot. Missing bindings stop the send. File changes and destination changes can require review. Temporary attachments specify `slot`, `name` and exactly one of `text` or canonical `base64`, up to 4 MiB decoded each within the 8 MiB protocol message. Empty content is explicit. Scripts cannot choose new local paths. Method and body, including QUERY and binary data, follow native Send rules.
 
 Use `read_response` for a JSON pointer in the preview or a bounded text, hex or base64 byte range (up to 24 KiB). Check its source. Only a completed retained download with Original content yields original bytes. Large results return JSON text pages. Continue with `read_page` and `nextOffset` in UTF-16 units. Narrow very large selections. The session retains up to four paged results, six proposals and twenty runs. Reconfiguring access or ending the session invalidates handles.
+
+## Language preferences
+
+Use `get_language_preferences` without a workspace to read the signed-in account's supported, configured and effective languages. Use `preferredContentLanguage` as a hint for descriptions and documentation unless the user specifies another language. The conversation language is up to the user and agent.
+
+Use `set_language_preferences` with either or both fields. Set `applicationLanguage` to `system`, `en-US`, `pt-BR` or `ja-JP`. Set `scriptingLanguage` to `application` or a supported language. For example, use `{"applicationLanguage":"ja-JP","scriptingLanguage":"en-US"}` for a Japanese interface with English scripting help. These account tools have separate permission switches. Observer can only read. Assisted asks before saving.

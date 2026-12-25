@@ -1,3 +1,4 @@
+import { tr, labelText } from "../i18n";
 import {
   ExampleChoice,
   PublicationChoice,
@@ -85,7 +86,7 @@ export function Paths({
   const paths = pathRows(d.base, d.paths);
   return paths.length ? (
     <>
-      <h3>Path parameters</h3>
+      <h3>{tr("Path parameters")}</h3>
       {paths.map((p, i) => {
         const set = (v: Partial<Field>) => {
           change({
@@ -96,8 +97,8 @@ export function Paths({
           <div className="x-row" key={p.key}>
             <b>{p.key}</b>
             <input
-              aria-label={"Path value " + p.key}
-              placeholder={p.unset ? "Unset" : "Empty"}
+              aria-label={tr("Path value") + " " + p.key}
+              placeholder={p.unset ? tr("Unset") : tr("Empty")}
               value={p.value}
               onChange={(e) => {
                 set({ value: e.target.value, unset: false });
@@ -118,14 +119,14 @@ export function Paths({
                   set({ literal: !p.literal });
                 }}
               />
-              Encode
+              {tr("Encode")}
             </label>
             <button
               onClick={() => {
                 set({ unset: !p.unset, value: "" });
               }}
             >
-              {p.unset ? "Set empty" : "Unset"}
+              {p.unset ? tr("Set empty") : tr("Unset")}
             </button>
           </div>
         );
@@ -167,11 +168,12 @@ export function Alternatives({
         {Object.entries(book?.foreign ?? {}).map(([phase, f]) => (
           <details key={phase}>
             <summary>
-              Original {f.format} · {phase}
+              {tr("Original") + " "}
+              {f.format} · {labelText(phase)}
             </summary>
             <Code
               value={f.source}
-              label="Original script"
+              label={tr("Original script")}
               lang="JavaScript"
               fixed
             />
@@ -188,9 +190,9 @@ export function Alternatives({
     return (
       <div className="book">
         <details>
-          <summary>Unsupported authentication · review</summary>
+          <summary>{tr("Unsupported authentication · review")}</summary>
           <Code
-            label="Original authentication"
+            label={tr("Original authentication")}
             value={code}
             lang={detect("", code)}
           />
@@ -205,8 +207,8 @@ export function Alternatives({
           }}
         >
           {t.authChoice
-            ? "Clear temporary authorization"
-            : "Use temporary authorization (starts with No Auth)"}
+            ? tr("Clear temporary authorization")
+            : tr("Use temporary authorization (starts with No Auth)")}
         </button>
         {t.authChoice && (
           <Auth
@@ -227,7 +229,7 @@ export function Alternatives({
               c.edit(t, { settings: { ...t.item.settings, book: b } });
             }}
           >
-            Replace with settings below
+            {tr("Replace with settings below")}
           </button>
         )}
       </div>
@@ -238,8 +240,12 @@ export function Alternatives({
   if (book?.originalBody && !book.unsupportedBody)
     return (
       <details>
-        <summary>Original imported body</summary>
-        <Code value={book.originalBody} label="Original body" lang="Text" />
+        <summary>{tr("Original imported body")}</summary>
+        <Code
+          value={book.originalBody}
+          label={tr("Original body")}
+          lang="Text"
+        />
       </details>
     );
   if (!book?.unsupportedBody)
@@ -250,12 +256,12 @@ export function Alternatives({
             show(new URLSearchParams(d.body).toString());
           }}
         >
-          Preview conversion to Form
+          {tr("Preview conversion to Form")}
         </button>
         {preview && (
           <div>
             <Code
-              label="Conversion preview"
+              label={tr("Conversion preview")}
               value={preview}
               lang={detect("", preview)}
             />
@@ -272,7 +278,7 @@ export function Alternatives({
                 });
               }}
             >
-              Convert
+              {tr("Convert")}
             </button>
           </div>
         )}
@@ -283,9 +289,12 @@ export function Alternatives({
     <div className="book">
       {converted && (
         <details>
-          <summary>Review conversion to {converted.mode}</summary>
+          <summary>
+            {tr("Review conversion to") + " "}
+            {labelText(converted.mode)}
+          </summary>
           <Code
-            label="Converted payload"
+            label={tr("Converted payload")}
             value={json(converted.payload)}
             lang="JSON"
           />
@@ -300,15 +309,16 @@ export function Alternatives({
               c.patch(t, { alternative: undefined });
             }}
           >
-            Convert to {converted.mode}
+            {tr("Convert to") + " "}
+            {labelText(converted.mode)}
           </button>
         </details>
       )}
       <details>
-        <summary>Unsupported body · original definition</summary>
+        <summary>{tr("Unsupported body · original definition")}</summary>
         <Code
           value={book.unsupportedBody}
-          label="Unsupported body"
+          label={tr("Unsupported body")}
           lang="Text"
         />
       </details>
@@ -322,8 +332,8 @@ export function Alternatives({
         }}
       >
         {t.alternative
-          ? "Clear temporary body"
-          : "Use temporary body or send without body"}
+          ? tr("Clear temporary body")
+          : tr("Use temporary body or send without body")}
       </button>
       <button
         onClick={() => {
@@ -336,7 +346,7 @@ export function Alternatives({
           c.patch(t, { alternative: undefined });
         }}
       >
-        Replace original
+        {tr("Replace original")}
       </button>
       {t.alternative && (
         <Body
@@ -425,12 +435,12 @@ function Schema({
         {model.name}{" "}
         <small>
           {Object.keys(props).length}{" "}
-          {Object.keys(props).length === 1 ? "property" : "properties"}
+          {Object.keys(props).length === 1 ? tr("property") : tr("properties")}
         </small>
       </summary>
       <div>
         <label>
-          Schema name
+          {tr("Schema name")}
           <input
             value={model.name}
             onChange={(e) => {
@@ -440,7 +450,7 @@ function Schema({
         </label>
         {!!samples.length && (
           <details className="pub-source">
-            <summary>Infer from a sample</summary>
+            <summary>{tr("Infer from a sample")}</summary>
             {samples.map((s, i) => (
               <button
                 key={i}
@@ -452,7 +462,8 @@ function Schema({
                   }
                 }}
               >
-                Infer from sample {i + 1}
+                {tr("Infer from sample") + " "}
+                {i + 1}
               </button>
             ))}
           </details>
@@ -460,7 +471,7 @@ function Schema({
         {preview && (
           <>
             <Code
-              label="Conversion preview"
+              label={tr("Conversion preview")}
               value={preview}
               lang={detect("", preview)}
             />
@@ -471,7 +482,7 @@ function Schema({
                 show("");
               }}
             >
-              Replace schema
+              {tr("Replace schema")}
             </button>
           </>
         )}
@@ -479,7 +490,7 @@ function Schema({
           Object.entries(props).map(([k, v]) => (
             <div className="property-fields" key={k}>
               <input
-                aria-label="Property name"
+                aria-label={tr("Property name")}
                 defaultValue={k}
                 onBlur={(e) => {
                   const name = e.target.value.trim();
@@ -497,20 +508,22 @@ function Schema({
               />
               <select
                 disabled={obj(v) !== v}
-                aria-label={"Type of " + k}
+                aria-label={tr("Type of") + " " + k}
                 value={str(obj(v).type)}
                 onChange={(e) => {
                   patch(k, { ...obj(v), type: e.target.value });
                 }}
               >
                 {types.map((t) => (
-                  <option key={t}>{t}</option>
+                  <option key={t} value={t}>
+                    {labelText(t)}
+                  </option>
                 ))}
               </select>
               <input
                 disabled={obj(v) !== v}
-                aria-label={"Description of " + k}
-                placeholder="Description"
+                aria-label={tr("Description of") + " " + k}
+                placeholder={tr("Description")}
                 value={str(obj(v).description)}
                 onChange={(e) => {
                   patch(k, { ...obj(v), description: e.target.value });
@@ -531,10 +544,10 @@ function Schema({
                     );
                   }}
                 />
-                Required
+                {tr("Required")}
               </label>
               <button
-                aria-label={"Remove property " + k}
+                aria-label={tr("Remove property") + " " + k}
                 onClick={() => {
                   patch(k, v, "");
                 }}
@@ -551,12 +564,12 @@ function Schema({
             });
           }}
         >
-          + Property
+          {tr("+ Property")}
         </button>
         <details className="pub-source">
-          <summary>OpenAPI JSON</summary>
+          <summary>{tr("OpenAPI JSON")}</summary>
           <Code
-            label="Schema source"
+            label={tr("Schema source")}
             id={"schema" + model.id}
             value={model.source}
             lang="JSON"
@@ -565,7 +578,7 @@ function Schema({
             }}
           />
         </details>
-        <small>{error}</small>
+        <small>{labelText(error)}</small>
       </div>
     </details>
   );
@@ -582,7 +595,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
   if (t.pane === "Docs")
     return (
       <div className="book internal-docs">
-        <h3>Internal documentation</h3>
+        <h3>{tr("Internal documentation")}</h3>
         <Markdown
           key="docs"
           id="docs"
@@ -681,7 +694,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
       {item.kind !== "workspace" && (
         <div className="publish-row">
           <PublicationChoice
-            label="Include in Swagger UI"
+            label={tr("Include in Swagger UI")}
             choices={["Include", "Exclude"] as const}
             selected={p.included ? "Include" : "Exclude"}
             eyes
@@ -690,7 +703,10 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
             }}
           />
           {!!p.included && blocked.length > 0 && (
-            <small>Excluded by {blocked.map((x) => x.name).join(", ")}</small>
+            <small>
+              {tr("Excluded by") + " "}
+              {blocked.map((x) => x.name).join(", ")}
+            </small>
           )}
           {root && (
             <button
@@ -700,13 +716,13 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
               }}
             >
               <Icon name="export" />
-              Export ZIP
+              {tr("Export ZIP")}
             </button>
           )}
         </div>
       )}
       <CategoryPane
-        label="Swagger UI settings"
+        label={tr("Swagger UI settings")}
         active={t.publicationSection}
         onSelect={(publicationSection) => {
           c.patch(t, { publicationSection });
@@ -728,7 +744,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
               <div className="book">
                 <div className="x-row">
                   <label>
-                    Try it out
+                    {tr("Try it out")}
                     <select
                       value={String(p.tryIt ?? "inherit")}
                       onChange={(e) => {
@@ -738,9 +754,9 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                         update({ c, t }, { publish: next });
                       }}
                     >
-                      <option value="inherit">Inherit</option>
-                      <option value="true">Allow</option>
-                      <option value="false">Disable</option>
+                      <option value="inherit">{tr("Inherit")}</option>
+                      <option value="true">{tr("Allow")}</option>
+                      <option value="false">{tr("Disable")}</option>
                     </select>
                   </label>
                   {request && (
@@ -752,21 +768,21 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           set({ deprecated: !p.deprecated });
                         }}
                       />
-                      Deprecated
+                      {tr("Deprecated")}
                     </label>
                   )}
                 </div>
                 {fields.map((k) => (
                   <label key={k}>
                     {k === "path"
-                      ? "Public path"
+                      ? tr("Public path")
                       : k === "prefix"
-                        ? "Path prefix"
+                        ? tr("Path prefix")
                         : k === "operationId"
-                          ? "Operation ID"
-                          : k.charAt(0).toUpperCase() + k.slice(1)}
+                          ? tr("Operation ID")
+                          : labelText(k.charAt(0).toUpperCase() + k.slice(1))}
                     <input
-                      aria-label={k === "path" ? "Public path" : undefined}
+                      aria-label={k === "path" ? tr("Public path") : undefined}
                       placeholder={k === "path" ? "/products/{id}" : undefined}
                       value={str(p[k])}
                       onChange={(e) => {
@@ -812,22 +828,25 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                 {inherited.map(({ source, f }, i) => (
                   <div className="pub-line" key={i}>
                     <span>
-                      {f.key} · {f.location} · {f.type}
+                      {f.key} · {labelText(f.location)} · {labelText(f.type)}
                     </span>
-                    <small>From {source}</small>
+                    <small>
+                      {tr("From") + " "}
+                      {source}
+                    </small>
                     <button
                       onClick={() => {
                         set({ params: [...params, { ...f }] });
                       }}
                     >
-                      Override
+                      {tr("Override")}
                     </button>
                     <button
                       onClick={() => {
                         set({ params: [...params, { ...f, enabled: false }] });
                       }}
                     >
-                      Exclude
+                      {tr("Exclude")}
                     </button>
                   </div>
                 ))}
@@ -840,7 +859,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           add(loc);
                         }}
                       >
-                        + {loc}
+                        + {labelText(loc)}
                       </button>
                     ),
                   )}
@@ -864,7 +883,8 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           );
                         }}
                       >
-                        Document {f.key}
+                        {tr("Document") + " "}
+                        {f.key}
                       </button>
                     ))}
                 </div>
@@ -877,9 +897,10 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                   return (
                     <ParameterCard key={i} added={!f.key}>
                       <summary>
-                        {f.key || "New parameter"}{" "}
+                        {f.key || tr("New parameter")}{" "}
                         <small>
-                          {f.location} · {f.enabled ? f.type : "Excluded"}
+                          {labelText(f.location)} ·{" "}
+                          {f.enabled ? f.type : tr("Excluded")}
                         </small>
                       </summary>
                       <div>
@@ -892,10 +913,10 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                                 change({ enabled: !f.enabled });
                               }}
                             />
-                            Include
+                            {tr("Include")}
                           </label>
                           <label>
-                            Location
+                            {tr("Location")}
                             <select
                               value={f.location}
                               onChange={(e) => {
@@ -909,15 +930,17 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                             >
                               {["path", "query", "header", "cookie"].map(
                                 (k) => (
-                                  <option key={k}>{k}</option>
+                                  <option key={k} value={k}>
+                                    {labelText(k)}
+                                  </option>
                                 ),
                               )}
                             </select>
                           </label>
                           <label>
-                            Name
+                            {tr("Name")}
                             <input
-                              placeholder="Name"
+                              placeholder={tr("Name")}
                               value={f.key}
                               onChange={(e) => {
                                 change({ key: e.target.value });
@@ -925,7 +948,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                             />
                           </label>
                           <label>
-                            Type
+                            {tr("Type")}
                             <select
                               value={f.type}
                               onChange={(e) => {
@@ -933,7 +956,9 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                               }}
                             >
                               {types.map((v) => (
-                                <option key={v}>{v}</option>
+                                <option key={v} value={v}>
+                                  {labelText(v)}
+                                </option>
                               ))}
                             </select>
                           </label>
@@ -946,7 +971,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                                 change({ required: !f.required });
                               }}
                             />
-                            Required
+                            {tr("Required")}
                           </label>
                         </div>
                         <Description
@@ -962,8 +987,8 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           }}
                         >
                           {inheritedByName.has(identity(f))
-                            ? "Restore inherited"
-                            : "Remove parameter"}
+                            ? tr("Restore inherited")
+                            : tr("Remove parameter")}
                         </button>
                       </div>
                     </ParameterCard>
@@ -995,7 +1020,10 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                   .map(([name, { model, source }]) => (
                     <div key={model.id} className="pub-line">
                       <span>{name}</span>
-                      <small>From {source}</small>
+                      <small>
+                        {tr("From") + " "}
+                        {source}
+                      </small>
                       <button
                         onClick={() => {
                           update(
@@ -1004,7 +1032,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           );
                         }}
                       >
-                        Override
+                        {tr("Override")}
                       </button>
                     </div>
                   ))}
@@ -1028,7 +1056,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                         );
                       }}
                     >
-                      Delete schema
+                      {tr("Delete schema")}
                     </button>
                   </div>
                 ))}
@@ -1049,7 +1077,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                     );
                   }}
                 >
-                  + Schema
+                  {tr("+ Schema")}
                 </button>
               </div>
             ),
@@ -1070,7 +1098,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                                 HTTP {(e.publicOutput ?? e.output).status}
                               </small>
                             )}
-                            <small>{exampleSource(e)}</small>
+                            <small>{labelText(exampleSource(e))}</small>
                           </span>
                           <ExampleChoice
                             example={e}
@@ -1087,7 +1115,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                           />
                           <button
                             className="mini"
-                            aria-label={"Edit example " + e.name}
+                            aria-label={tr("Edit example") + " " + e.name}
                             onClick={() => {
                               c.patch(t, {
                                 pane: "Examples",
@@ -1098,7 +1126,7 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
                             }}
                           >
                             <Icon name="edit" />
-                            Edit
+                            {tr("Edit")}
                           </button>
                         </div>
                       ))}

@@ -1,3 +1,4 @@
+import { tr, labelText } from "../i18n";
 import { Icon } from "../icons";
 import { toast as warn, problem } from "../feedback";
 import {
@@ -218,7 +219,7 @@ function Document(p: Props) {
     if (key === "Copy from") {
       if (
         p.copy !== undefined &&
-        confirm("Replace this field with a copy from the other audience?")
+        confirm(tr("Replace this field with a copy from the other audience?"))
       )
         save(p.copy, 0);
       return;
@@ -231,7 +232,7 @@ function Document(p: Props) {
             if (doc.text === text && root.current) insert(s);
           },
           () => {
-            problem("Clipboard access unavailable. Paste in Markdown.");
+            problem(tr("Clipboard access unavailable. Paste in Markdown."));
           },
         );
       return;
@@ -280,7 +281,7 @@ function Document(p: Props) {
               insert(s.replace(/([\\\x60*_[\]<>~|])/g, "\\$1"));
           },
           () => {
-            problem("Couldn’t paste from the clipboard.");
+            problem(tr("Couldn’t paste from the clipboard."));
           },
         );
       return;
@@ -418,7 +419,7 @@ function Document(p: Props) {
               open("");
             }}
           >
-            {m}
+            {labelText(m)}
           </button>
         ))}
         <button
@@ -427,9 +428,11 @@ function Document(p: Props) {
           onClick={() => {
             expand(!expanded);
           }}
-          title={expanded ? "Restore documentation" : "Expand documentation"}
+          title={
+            expanded ? tr("Restore documentation") : tr("Expand documentation")
+          }
           aria-label={
-            expanded ? "Restore documentation" : "Expand documentation"
+            expanded ? tr("Restore documentation") : tr("Expand documentation")
           }
         >
           <Icon name={expanded ? "collapse" : "expand"} />
@@ -439,18 +442,20 @@ function Document(p: Props) {
         <div
           className="edit-bar formatting"
           role="group"
-          aria-label="Format documentation"
+          aria-label={tr("Format documentation")}
         >
           <select
-            aria-label="Paragraph style"
+            aria-label={tr("Paragraph style")}
             value=""
             onChange={(e) => {
               action(e.target.value);
             }}
           >
-            <option value="">Style</option>
+            <option value="">{tr("Style")}</option>
             {["Paragraph", "H1", "H2", "H3", "H4", "H5", "H6"].map((h) => (
-              <option key={h}>{h}</option>
+              <option key={h} value={h}>
+                {labelText(h)}
+              </option>
             ))}
           </select>
           {commandGroups.map((group) => (
@@ -459,8 +464,11 @@ function Document(p: Props) {
                 <button
                   type="button"
                   key={k}
-                  aria-label={label ?? k}
-                  title={[label ?? k, title(k)].filter(Boolean).join(" · ")}
+                  data-command={k}
+                  aria-label={labelText(label ?? k)}
+                  title={[labelText(label ?? k), title(k)]
+                    .filter(Boolean)
+                    .join(" · ")}
                   onMouseDown={(e) => {
                     e.preventDefault();
                   }}
@@ -489,21 +497,21 @@ function Document(p: Props) {
             <span
               key={label}
               className="format-menu"
-              title={label + " actions"}
+              title={labelText(label) + " " + tr("actions")}
             >
               <Icon name={label === "Table" ? "table" : "more"} />
               <Icon name="down" />
               <select
-                aria-label={label + " actions"}
+                aria-label={labelText(label) + " " + tr("actions")}
                 value=""
                 onChange={(e) => {
                   action(e.target.value);
                 }}
               >
-                <option value="">{label}</option>
+                <option value="">{labelText(label)}</option>
                 {values.map((s) => (
                   <option key={s} value={s}>
-                    {s === "Table" ? "Insert table" : s}
+                    {s === "Table" ? tr("Insert table") : labelText(s)}
                   </option>
                 ))}
               </select>
@@ -517,7 +525,7 @@ function Document(p: Props) {
       {mode === "Markdown" ? (
         <Code
           doc={doc}
-          label="Markdown source"
+          label={tr("Markdown source")}
           lang="Markdown"
           fixed
           value={p.value}
@@ -543,7 +551,9 @@ function Document(p: Props) {
           <input
             autoFocus
             placeholder={
-              menu === "Block" ? "Language" : "Destination or asset path"
+              menu === "Block"
+                ? tr("Language")
+                : tr("Destination or asset path")
             }
             value={url}
             onChange={(e) => {
@@ -553,14 +563,14 @@ function Document(p: Props) {
           {menu !== "Block" && (
             <>
               <input
-                placeholder="Label or alternative text"
+                placeholder={tr("Label or alternative text")}
                 value={alt}
                 onChange={(e) => {
                   name(e.target.value);
                 }}
               />
               <input
-                placeholder="Title"
+                placeholder={tr("Title")}
                 value={caption}
                 onChange={(e) => {
                   describe(e.target.value);
@@ -571,7 +581,7 @@ function Document(p: Props) {
           {menu === "Image" && (
             <>
               <input
-                aria-label="Attach image"
+                aria-label={tr("Attach image")}
                 type="file"
                 accept="image/png,image/gif,image/jpeg,image/webp"
                 onChange={(e) => {
@@ -599,7 +609,7 @@ function Document(p: Props) {
             </>
           )}
           <button type="button" onClick={apply}>
-            Apply
+            {tr("Apply")}
           </button>
           <button
             type="button"
@@ -607,7 +617,7 @@ function Document(p: Props) {
               open("");
             }}
           >
-            Cancel
+            {tr("Cancel")}
           </button>
         </div>
       )}
@@ -619,7 +629,7 @@ export function Description(p: Props) {
   return (
     <div className="description-edit">
       <input
-        placeholder="Description"
+        placeholder={tr("Description")}
         readOnly={/[\r\n]/.test(p.value)}
         onDoubleClick={() => {
           show(true);
@@ -631,7 +641,7 @@ export function Description(p: Props) {
       />
       <button
         type="button"
-        title="Edit description"
+        title={tr("Edit description")}
         onClick={() => {
           show(true);
         }}
@@ -653,7 +663,7 @@ export function Description(p: Props) {
               show(false);
             }}
           >
-            Done
+            {tr("Done")}
           </button>
           <Markdown {...p} />
         </dialog>

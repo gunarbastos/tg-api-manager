@@ -447,3 +447,39 @@ test("cascading Swagger changes stage together and preserve siblings and unrelat
   );
   assert.equal(t1.item.settings.book.publish.included, true);
 });
+
+test("Japanese UI with English scripting assistance, then follow app", async () => {
+  const i18n = await load("../i18n");
+  const { help } = await load("assist");
+  const original = i18n.languageState().configured;
+  try {
+    i18n.applyLanguages({
+      applicationLanguage: "ja-JP",
+      scriptingLanguage: "en-US",
+    });
+    assert.equal(i18n.tr("Send"), "送信");
+    assert.match(help("tgam.response.json"), /Parse JSON or throw/);
+    i18n.applyLanguages({
+      applicationLanguage: "ja-JP",
+      scriptingLanguage: "application",
+    });
+    assert.match(help("tgam.response.json"), /JSONを解析/);
+    i18n.applyLanguages({
+      applicationLanguage: "pt-BR",
+      scriptingLanguage: "application",
+    });
+    assert.equal(i18n.tr("Send"), "Enviar");
+    assert.equal(i18n.formatNumber(1234.5), "1.234,5");
+    assert.equal(i18n.quantity("suggestions", 2), "2 sugestões");
+    assert.equal(
+      i18n.notice("Send · JSON comments retained."),
+      "Send · Os comentários em JSON são mantidos.",
+    );
+    assert.equal(
+      i18n.notice("Missing variable: Send"),
+      i18n.tr("Missing variable:") + " Send",
+    );
+  } finally {
+    i18n.applyLanguages(original);
+  }
+});

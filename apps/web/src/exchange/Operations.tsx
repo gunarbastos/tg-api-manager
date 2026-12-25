@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useState, useEffect } from "react";
 import type { Snapshot, Unit } from "../../../../common/api/interchange";
 import type { Client, Tab } from "../client";
@@ -29,7 +30,7 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
       .catch((e: unknown) => {
         if (live) {
           fail(true);
-          problem(errorMessage(e), "Cannot load operations");
+          problem(errorMessage(e), tr("Cannot load operations"));
         }
       });
     return () => {
@@ -44,10 +45,10 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
           reload(retry + 1);
         }}
       >
-        Retry
+        {tr("Retry")}
       </button>
     );
-  if (!base) return <small>Loading operations…</small>;
+  if (!base) return <small>{tr("Loading operations…")}</small>;
   const root = rootOf(c, t.item);
   const drafts = publicationDrafts(c, root).filter((x) => !x.example);
   const items = overlay(base, drafts).items;
@@ -82,7 +83,7 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
     const n = group.filter((u) => u.settings.book?.publish?.included).length;
     return (
       <input
-        aria-label={"Include " + unit.name}
+        aria-label={tr("Include") + " " + unit.name}
         type="checkbox"
         checked={n === group.length}
         ref={(el) => {
@@ -99,9 +100,17 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
   return (
     <div className="publication-tree">
       <div className="scope-heading">
-        {scope && <label>{selection(scope)}All operations</label>}
+        {scope && (
+          <label>
+            {selection(scope)}
+            {tr("All operations")}
+          </label>
+        )}
         <small>
-          {count} of {requests.length} included
+          {count}
+          {" " + tr("of") + " "}
+          {requests.length}
+          {" " + tr("included")}
         </small>
       </div>
       {rows.map(({ unit, depth, blocked, prefix }) => {
@@ -141,14 +150,16 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
               </span>
               <small>
                 {excluded
-                  ? "Excluded by " + excluded
+                  ? tr("Excluded by") + " " + excluded
                   : !included
-                    ? "Excluded"
+                    ? tr("Excluded")
                     : request && !pub.path
-                      ? "Missing public path"
+                      ? tr("Missing public path")
                       : examples
                         ? String(examples) +
-                          (examples === 1 ? " example" : " examples")
+                          (examples === 1
+                            ? " " + tr("example")
+                            : " " + tr("examples"))
                         : ""}
               </small>
               <Icon name="next" />

@@ -235,3 +235,30 @@
     }
   }
 }
+.language-toggle {
+  flex: none;
+  margin-left: auto;
+  width: 34px;
+  min-height: 34px;
+  color: var(--ui-detail);
+  &.guest {
+    position: fixed;
+    top: 10px;
+    right: 16px;
+    z-index: 2;
+  }
+}
+#languages {
+  position: fixed;
+  inset: 48px 16px auto auto;
+  margin: 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  button {
+    justify-content: space-between;
+    gap: 16px;
+  }
+  & + .skin-toggle {
+    margin-left: 0;
+  }
+}

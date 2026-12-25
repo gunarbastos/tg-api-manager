@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import type { Client } from "../client";
 import { readFeedback } from "../feedback";
@@ -127,35 +128,42 @@ export function RemoteImages({ root, client, value, add }: Props) {
     <div className="remote-images">
       {pending.length > 0 && (
         <div>
-          Remote images · {hosts(pending)}{" "}
+          {tr("Remote images ·") + " "}
+          {hosts(pending)}{" "}
           <button
             type="button"
             onClick={() => {
               approve(new Set([...approved, ...pending.map((i) => i.address)]));
             }}
           >
-            Load for this request
+            {tr("Load for this request")}
           </button>
         </div>
       )}
-      {blocked.length > 0 && <div>Blocked by settings · {hosts(blocked)}</div>}
+      {blocked.length > 0 && (
+        <div>
+          {tr("Blocked by settings ·") + " "}
+          {hosts(blocked)}
+        </div>
+      )}
       {errors.length > 0 && (
         <div>
-          Images unavailable · {hosts(errors)}{" "}
+          {tr("Images unavailable ·") + " "}
+          {hosts(errors)}{" "}
           <button
             type="button"
             onClick={() => {
               fail(new Set());
             }}
           >
-            Retry
+            {tr("Retry")}
           </button>
         </div>
       )}
       {!pending.length &&
         !errors.length &&
         !blocked.length &&
-        "Loading images…"}
+        tr("Loading images…")}
     </div>
   );
 }

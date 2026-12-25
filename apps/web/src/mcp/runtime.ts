@@ -1,3 +1,5 @@
+import { applyLanguages, languageState, tr, locale } from "../i18n";
+import { account, accountValues } from "../account-preferences";
 import { safe } from "../../../../common/api/mcp-mask";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -307,77 +309,115 @@ export class Runtime {
       } else {
         if (a.calls) this.calls.push(time);
         validateArgs(a, name, args);
-        const { workspaces } = await call<WorkspaceList>(
-          "/workspaces",
-          undefined,
-          "GET",
-          signal,
-          this.session.user,
-        );
-        if (name === "list_workspaces")
-          result = safe(workspaces.filter((x) => allowed(a, x.id)));
-        else {
-          const ws = workspaces.find((x) => x.id === w && allowed(a, w));
-          if (!ws) throw Error("Workspace unavailable.");
-          const approve = async (detail: unknown, mandatory = false) => {
-            if (mandatory || a.mode === "Assisted")
+        if (
+          name === "get_language_preferences" ||
+          name === "set_language_preferences"
+        ) {
+          if (name === "set_language_preferences") {
+            if (a.mode === "Assisted")
               await review(
                 [
                   agent || "MCP",
-                  name,
-                  ws.name,
-                  w,
-                  JSON.stringify(safe(detail), null, 2),
+                  tr("Change account language preferences?"),
+                  JSON.stringify(args, null, 2),
                 ].join("\n"),
               );
             signal.throwIfAborted();
-          };
-          const c = new Client(w, this.session.user);
-          c.automation = {
-            run: crypto.randomUUID(),
-            signal,
-            review,
-            http: a.http,
-            version: 0,
-            trust: this.trust,
-            variables: a.methods.includes("variables"),
-            scripts: a.methods.includes("run_scripts"),
-            oauth: a.methods.includes("use_oauth"),
-            overrides: a.methods.includes("use_overrides"),
-            restricted: a.restricted,
-            origins: [...a.origins],
-          };
-          await c.refresh();
-          c.automation.version = c.library.version;
-          signal.throwIfAborted();
-          const data = await this.dispatch(
-            name,
-            args,
-            c,
-            controller,
-            approve,
-            event,
-          );
-          signal.throwIfAborted();
-          await call(
-            "/workspaces/" + w,
+            await call(
+              "/settings",
+              { preferences: args },
+              "POST",
+              signal,
+              this.session.user,
+            );
+          }
+          const settings = await call<{ preferences: unknown }>(
+            "/settings",
             undefined,
             "GET",
             signal,
             this.session.user,
           );
-          const projected = [
-            "list_items",
-            "list_drafts",
-            "list_history",
-            "list_changes",
-            "list_overrides",
-            "apply_changes",
-            "preview_request",
-          ].includes(name)
-            ? safe(data)
-            : data;
-          result = this.bounded(projected, w);
+          signal.throwIfAborted();
+          const { applicationLanguage, scriptingLanguage } = accountValues(
+            settings.preferences,
+          );
+          Object.assign(account, { applicationLanguage, scriptingLanguage });
+          applyLanguages(account);
+          result = languageState();
+        } else {
+          const { workspaces } = await call<WorkspaceList>(
+            "/workspaces",
+            undefined,
+            "GET",
+            signal,
+            this.session.user,
+          );
+          if (name === "list_workspaces")
+            result = safe(workspaces.filter((x) => allowed(a, x.id)));
+          else {
+            const ws = workspaces.find((x) => x.id === w && allowed(a, w));
+            if (!ws) throw Error("Workspace unavailable.");
+            const approve = async (detail: unknown, mandatory = false) => {
+              if (mandatory || a.mode === "Assisted")
+                await review(
+                  [
+                    agent || "MCP",
+                    name,
+                    ws.name,
+                    w,
+                    JSON.stringify(safe(detail), null, 2),
+                  ].join("\n"),
+                );
+              signal.throwIfAborted();
+            };
+            const c = new Client(w, this.session.user);
+            c.automation = {
+              run: crypto.randomUUID(),
+              signal,
+              review,
+              http: a.http,
+              version: 0,
+              trust: this.trust,
+              variables: a.methods.includes("variables"),
+              scripts: a.methods.includes("run_scripts"),
+              oauth: a.methods.includes("use_oauth"),
+              overrides: a.methods.includes("use_overrides"),
+              restricted: a.restricted,
+              origins: [...a.origins],
+            };
+            await c.refresh();
+            c.automation.version = c.library.version;
+            signal.throwIfAborted();
+            const data = await this.dispatch(
+              name,
+              args,
+              c,
+              controller,
+              approve,
+              event,
+            );
+            signal.throwIfAborted();
+            await call(
+              "/workspaces/" + w,
+              undefined,
+              "GET",
+              signal,
+              this.session.user,
+            );
+            const projected = [
+              "list_items",
+              "list_drafts",
+              "list_history",
+              "list_changes",
+              "list_overrides",
+              "apply_changes",
+              "preview_request",
+            ].includes(name)
+              ? safe(data)
+              : data;
+            result = this.bounded(projected, w);
+          }
         }
       }
     } catch (e) {
@@ -806,6 +846,7 @@ export class Runtime {
     if (name === "oauth_status" || name === "oauth_grant") {
       const auth = (op: string, stamp?: string, attempt?: string) =>
         c.call<OAuthStatus>("/oauth", {
+          language: locale(),
           item: t.item,
           environment: env,
           op,

@@ -105,7 +105,21 @@ function artifacts() {
         : execFileSync("tar", ["-xOzf", file, root + p], {
             maxBuffer: 64000000,
           });
-    for (const lang of ["en-US", "pt-BR"]) {
+    for (const lang of ["en-US", "pt-BR", "ja-JP"]) {
+      for (const name of [
+        "index",
+        "installation",
+        "maintenance",
+        "desktop",
+        "mcp",
+        "release",
+        "licenses",
+      ])
+        assert.ok(
+          get("docs/" + lang + "/" + name + ".html")
+            .toString()
+            .includes('lang="' + lang + '"'),
+        );
       const html = get("docs/" + lang + "/scripting.html").toString();
       assert.ok(
         html.includes('lang="' + lang + '"') &&

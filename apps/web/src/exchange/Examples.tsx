@@ -1,3 +1,4 @@
+import { tr, labelText, quantity } from "../i18n";
 import { useState } from "react";
 import type { Example } from "../../../../common/api/interchange";
 import type { Definition } from "../../../../common/api/rest";
@@ -35,7 +36,7 @@ export function Examples({ c, t }: Props) {
   return (
     <div className="example-layout">
       {!t.example && (
-        <nav aria-label="Request examples">
+        <nav aria-label={tr("Request examples")}>
           {t.fromPublication && (
             <button
               className="mini"
@@ -48,12 +49,12 @@ export function Examples({ c, t }: Props) {
               }}
             >
               <Icon name="back" />
-              Swagger UI
+              {tr("Swagger UI")}
             </button>
           )}
           <button className="mini" onClick={add}>
             <Icon name="add" />
-            New example
+            {tr("New example")}
           </button>
           {examples.map((x) => (
             <button
@@ -64,7 +65,7 @@ export function Examples({ c, t }: Props) {
               }}
               title={x.name}
             >
-              <strong>{x.name || "Untitled"}</strong>
+              <strong>{x.name || tr("Untitled")}</strong>
               <small>
                 {x.input && (
                   <b className={x.input.request.method}>
@@ -74,8 +75,8 @@ export function Examples({ c, t }: Props) {
                 {x.output && <span>HTTP {x.output.status}</span>}
                 {x.publication !== "None" && (
                   <span
-                    title={"Swagger UI · " + x.publication}
-                    aria-label={"Swagger UI · " + x.publication}
+                    title={tr("Swagger UI ·") + " " + x.publication}
+                    aria-label={tr("Swagger UI ·") + " " + x.publication}
                   >
                     <Icon name="globe" />
                   </span>
@@ -96,12 +97,12 @@ export function Examples({ c, t }: Props) {
           select={select}
         />
       ) : t.example ? (
-        <p>Example removed. Reopen the request.</p>
+        <p>{tr("Example removed. Reopen the request.")}</p>
       ) : (
         <div className="example-empty">
           <Icon name="bookmark" />
-          <strong>No examples yet</strong>
-          <button onClick={add}>Create from request</button>
+          <strong>{tr("No examples yet")}</strong>
+          <button onClick={add}>{tr("Create from request")}</button>
         </div>
       )}
     </div>
@@ -128,7 +129,7 @@ function Tabs({
           }}
         >
           <PaneIcon label={k} />
-          {k}
+          {labelText(k)}
         </button>
       ))}
     </div>
@@ -148,7 +149,7 @@ function ExampleEditor({
   save: (next: Example[]) => void;
   select: (id: string) => void;
 }) {
-  const { trigger, popover } = useTreeActions("Example actions");
+  const { trigger, popover } = useTreeActions(tr("Example actions"));
   const preferred =
     t.fromPublication &&
     e.output &&
@@ -209,9 +210,9 @@ function ExampleEditor({
     <section className="example-editor">
       <div className="example-heading">
         <input
-          aria-label="Example name"
+          aria-label={tr("Example name")}
           value={e.name}
-          placeholder="Example name"
+          placeholder={tr("Example name")}
           onChange={(ev) => {
             change({ name: ev.target.value });
           }}
@@ -232,7 +233,7 @@ function ExampleEditor({
                     c.run(() => c.example(t.item.id, e.id));
                   }}
                 >
-                  Open saved
+                  {tr("Open saved")}
                 </button>
                 <button
                   onClick={() => {
@@ -246,7 +247,7 @@ function ExampleEditor({
                     select(copy.id);
                   }}
                 >
-                  Duplicate
+                  {tr("Duplicate")}
                 </button>
                 <button
                   disabled={!index}
@@ -254,7 +255,7 @@ function ExampleEditor({
                     move(-1);
                   }}
                 >
-                  Move up
+                  {tr("Move up")}
                 </button>
                 <button
                   disabled={index === examples.length - 1}
@@ -262,7 +263,7 @@ function ExampleEditor({
                     move(1);
                   }}
                 >
-                  Move down
+                  {tr("Move down")}
                 </button>
               </>
             )}
@@ -273,14 +274,14 @@ function ExampleEditor({
                     remove("input");
                   }}
                 >
-                  Remove request
+                  {tr("Remove request")}
                 </button>
                 <button
                   onClick={() => {
                     remove("output");
                   }}
                 >
-                  Remove response
+                  {tr("Remove response")}
                 </button>
               </>
             )}
@@ -293,7 +294,7 @@ function ExampleEditor({
                   select((next[index] ?? next[index - 1])?.id ?? "");
                 }}
               >
-                Delete example
+                {tr("Delete example")}
               </button>
             )}
           </>
@@ -304,7 +305,7 @@ function ExampleEditor({
           {input ? (
             <RequestAddress d={input.request} example change={editRequest} />
           ) : (
-            <small>Using original request</small>
+            <small>{tr("Using original request")}</small>
           )}
           {!shared && (
             <button
@@ -312,7 +313,7 @@ function ExampleEditor({
                 exampleDraft(c, t.item.parent, e);
               }}
             >
-              Open as draft
+              {tr("Open as draft")}
             </button>
           )}
         </div>
@@ -331,7 +332,7 @@ function ExampleEditor({
           }}
         >
           <Icon name="add" />
-          Add request
+          {tr("Add request")}
         </button>
       )}
       <div className="tabs example-tabs">
@@ -344,7 +345,7 @@ function ExampleEditor({
             }}
           >
             <PaneIcon label={k} />
-            {k}
+            {labelText(k)}
           </button>
         ))}
         {!e.output && (
@@ -358,25 +359,25 @@ function ExampleEditor({
             }}
           >
             <Icon name="add" />
-            Add response
+            {tr("Add response")}
           </button>
         )}
         {e.publication !== "None" && (
           <small className="example-source">
             <Icon name="swagger" />
-            {exampleSource(e)}
+            {labelText(exampleSource(e))}
           </small>
         )}
         {current !== "Description" && (
           <select
-            aria-label="Example version"
+            aria-label={tr("Example version")}
             value={audience}
             onChange={(ev) => {
               choose(ev.target.value);
             }}
           >
-            <option>Original</option>
-            <option>Public copy</option>
+            <option value="Original">{tr("Original")}</option>
+            <option value="Public copy">{tr("Public copy")}</option>
           </select>
         )}
       </div>
@@ -397,10 +398,10 @@ function ExampleEditor({
             }}
           >
             {(isRequest ? input : output)
-              ? "Discard public override"
+              ? tr("Discard public override")
               : isRequest
-                ? "Customize public request"
-                : "Customize public response"}
+                ? tr("Customize public request")
+                : tr("Customize public response")}
           </button>
         )}
         {current === "Description" && (
@@ -415,7 +416,7 @@ function ExampleEditor({
         {input && current === "Params" && (
           <>
             <Paths d={input.request} change={editRequest} />
-            <h3>Query parameters</h3>
+            <h3>{tr("Query parameters")}</h3>
             <Rows
               rows={input.request.params}
               params
@@ -473,7 +474,7 @@ function ExampleResponse({
           HTTP{" "}
           <input
             type="number"
-            aria-label="Status"
+            aria-label={tr("Status")}
             value={output.status}
             onChange={(ev) => {
               change({ status: Number(ev.target.value) });
@@ -481,14 +482,16 @@ function ExampleResponse({
           />
         </label>
         <input
-          aria-label="Reason"
-          placeholder="Reason"
+          aria-label={tr("Reason")}
+          placeholder={tr("Reason")}
           value={output.reason}
           onChange={(ev) => {
             change({ reason: ev.target.value });
           }}
         />
-        {output.bytes !== undefined && <small>{output.bytes} bytes</small>}
+        {output.bytes !== undefined && (
+          <small>{quantity("bytes", output.bytes)}</small>
+        )}
       </div>
       <Tabs
         items={
@@ -516,7 +519,7 @@ function ExampleResponse({
         />
       ) : (
         <Code
-          label="Example response"
+          label={tr("Example response")}
           id={id + "-response"}
           value={output.body}
           set={(body) => {

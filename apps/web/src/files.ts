@@ -1,3 +1,4 @@
+import { locale, labelText, formatNumber } from "./i18n";
 import { account } from "./account-preferences";
 import { invoke } from "@tauri-apps/api/core";
 import type { Client, Tab } from "./client";
@@ -227,21 +228,21 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
     const rate = p.bytes / Math.max(0.1, (now - at) / 1000);
     c.patch(t, {
       progress:
-        p.phase +
+        labelText(p.phase) +
         " · " +
-        String(p.bytes) +
+        formatNumber(p.bytes) +
         " B" +
         (p.total
           ? " / " +
-            String(p.total) +
+            formatNumber(p.total) +
             " B (" +
             String(Math.floor((p.bytes / p.total) * 100)) +
             "%)"
           : "") +
         " · " +
-        (rate / 1048576).toFixed(1) +
+        formatNumber(rate / 1048576, 1) +
         " MiB/s · " +
-        ((now - started) / 1000).toFixed(1) +
+        formatNumber((now - started) / 1000, 1) +
         " s",
     });
   }
@@ -300,9 +301,11 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
                 " B to " +
                 String(changed.size) +
                 " B. " +
-                new Date(Number(b.modified) / 1e6).toLocaleString() +
+                new Date(Number(b.modified) / 1e6).toLocaleString(locale()) +
                 " → " +
-                new Date(Number(changed.modified) / 1e6).toLocaleString(),
+                new Date(Number(changed.modified) / 1e6).toLocaleString(
+                  locale(),
+                ),
               "Use current file",
               "Choose another",
               "warnFileChange",

@@ -1,5 +1,8 @@
+import { tr } from "./i18n";
 import { prefix } from "./platform";
 const paths = {
+  languages:
+    "M2 5h12M8 2v3M12 5C11 11 7 15 2 17M5 8c1 3 3 5 6 7M12 22l5-13 5 13m-8-4h6",
   wand: "M3 18 15 6l3 3L6 21z M12 9l3 3M5 2v6M2 5h6m11-4v4m-2-2h4m-2 11v6m-3-3h6",
   swagger:
     "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M9 6c-4 0 0 6-4 6 4 0 0 6 4 6M15 6c4 0 0 6 4 6-4 0 0 6-4 6M9 12h.01M12 12h.01M15 12h.01",
@@ -95,7 +98,7 @@ export function Brand() {
   return (
     <span className="brand">
       <img src={prefix + "/icon.svg"} width="28" height="28" alt="" />
-      TG API Manager
+      {tr("TG API Manager")}
     </span>
   );
 }

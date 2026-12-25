@@ -1,3 +1,4 @@
+import { languageChoices } from "./languages.js";
 import {
   equal,
   validTree,
@@ -51,6 +52,20 @@ const pagination = "offset limit";
 const target = "id draft revision environment";
 const operations = "changes";
 const list = [
+  [
+    "Account",
+    "get_language_preferences",
+    "Read supported, configured and effective account languages. Use preferredContentLanguage for generated descriptions and documentation unless instructed otherwise. This does not set the conversation language.",
+    "",
+    false,
+  ],
+  [
+    "Account",
+    "set_language_preferences",
+    "Change one or both account language preferences for web and desktop.",
+    "applicationLanguage scriptingLanguage",
+    true,
+  ],
   [
     "Discovery",
     "list_workspaces",
@@ -264,13 +279,18 @@ export const tools = list.map(([group, name, description, fields, write]) => {
   const required: string[] = [];
   const properties: Args = {};
   for (const token of (
-    (name === "list_workspaces" ? "" : "workspace! ") + fields
+    (name === "list_workspaces" || group === "Account" ? "" : "workspace! ") +
+    fields
   )
     .trim()
     .split(" ")
     .filter(Boolean)) {
     const k = token.replace(/!$/, "");
     if (k !== token) required.push(k);
+    if (k === "applicationLanguage" || k === "scriptingLanguage") {
+      properties[k] = { type: "string", enum: languageChoices[k] };
+      continue;
+    }
     properties[k] = [
       "offset",
       "limit",
@@ -348,10 +368,16 @@ export function validateArgs(a: Access, name: string, args: Args) {
   const schema = tools.find((t) => t.name === name)?.inputSchema;
   if (!schema || !permitted(a, name)) throw Error("Method not authorized.");
   if (!validTree(args)) throw Error("Invalid input.");
+  if (name === "set_language_preferences" && !Object.keys(args).length)
+    throw Error("Choose at least one language preference.");
   for (const key of schema.required)
     if (!Object.hasOwn(args, key)) throw Error("Required: " + key);
   for (const [k, v] of Object.entries(args)) {
-    const type = object(schema.properties[k]).type;
+    if (!Object.hasOwn(schema.properties, k))
+      throw Error("Invalid argument: " + k);
+    const { type, enum: values } = object(schema.properties[k]);
+    if (Array.isArray(values) && !values.includes(v))
+      throw Error("Unsupported language.");
     if (
       k === "environment"
         ? v !== null && typeof v !== "string"

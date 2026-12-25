@@ -23,7 +23,7 @@ Save a request once and choose where it runs. Open it in the browser to reach a 
 ### Automate checks and investigate failures
 
 - Run JavaScript before a request and after its response. Inherit scripts from a workspace, collection or folder, override them by phase or skip them for one send.
-- Change the outgoing request, inspect response bytes, report named tests and request one retry. Review console output and test results alongside the response. Offline scripting guides are available in English and Brazilian Portuguese.
+- Change the outgoing request, inspect response bytes, report named tests and request one retry. Review console output and test results alongside the response. The interface and offline guides are available in English, Brazilian Portuguese and Japanese. You can choose a separate language for the scripting reference and inline help.
 - Connect **Codex, Claude Code or Antigravity** through the desktop MCP companion. An agent can inspect an open draft, propose edits and run requests. MCP starts disabled. Choose the workspaces, tools, approval mode and response detail agents can access.
 
 ### Import collections and publish documentation

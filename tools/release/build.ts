@@ -388,7 +388,7 @@ for (const variant of [
       v +
       " • " +
       variant +
-      "\nOpen docs/desktop.html for prerequisites and setup. Keep both executables together.\n",
+      "\nOpen docs/desktop.html for prerequisites and setup. Keep both executables together.\nConsulte docs/pt-BR/desktop.html para instalar. Mantenha os dois executáveis juntos.\nインストール手順は docs/ja-JP/desktop.html を参照してください。両方の実行ファイルを同じフォルダーに置いてください。\n",
   );
   archive(folder, "tgam-desktop-" + v + "-" + variant, windows);
 }
@@ -404,7 +404,7 @@ write(
   mac + "/README.txt",
   "TG API Manager " +
     v +
-    " • macOS 13+ (Apple Silicon and Intel)\nAd hoc signed, not notarized. See docs/desktop.html. Keep the .app intact.\n",
+    " • macOS 13+ (Apple Silicon and Intel)\nAd hoc signed, not notarized. See docs/desktop.html. Keep the .app intact.\nAssinatura ad hoc, sem notarização. Consulte docs/pt-BR/desktop.html. Mantenha o .app intacto.\nアドホック署名済み、公証なし。docs/ja-JP/desktop.html を参照してください。.app の内容を変更しないでください。\n",
 );
 run(
   "zip",
@@ -414,6 +414,8 @@ run(
 if (source().digest !== snapshot.digest)
   throw Error("Source changed during assembly. Rebuild.");
 cp("CHANGELOG.md", out + "/RELEASE-NOTES.md");
+for (const lang of ["pt-BR", "ja-JP"])
+  cp("docs/release-" + lang + ".md", out + "/RELEASE-NOTES-" + lang + ".md");
 json(out + "/BUILD-MANIFEST.json", {
   version: v,
   revision: snapshot.revision,

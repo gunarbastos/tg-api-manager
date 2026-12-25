@@ -53,7 +53,6 @@ export const defaults = {
   width: 2,
   detect: true,
   cursor: "Line",
-  language: "en-US",
   severity: "Information",
   blink: true,
   ligatures: false,

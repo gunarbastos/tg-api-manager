@@ -1,3 +1,4 @@
+import { formatMessage } from "./i18n";
 import {
   useId,
   useLayoutEffect,
@@ -131,7 +132,7 @@ export function ActionRow({
     button: dots,
     setAnchor,
     popover,
-  } = useTreeActions("Actions for " + name);
+  } = useTreeActions(formatMessage("Actions for {name}", { name }));
   return (
     <>
       <div

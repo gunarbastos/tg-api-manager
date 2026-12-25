@@ -1,3 +1,4 @@
+import { tr, labelText, formatMessage } from "./i18n";
 import { account } from "./account-preferences";
 import { decide } from "./feedback";
 import { useState } from "react";
@@ -36,12 +37,12 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
           keep &&
           account.warnPublish &&
           !(await decide({
-            title: "Publish this personal environment?",
+            title: tr("Publish this personal environment?"),
             message: name,
             groups: [
               { title: "Values shared with the workspace", items: include },
             ],
-            accept: "Publish",
+            accept: tr("Publish"),
             optOut: "warnPublish",
           }))
         )
@@ -49,12 +50,14 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
         if (
           !keep &&
           !(await decide({
-            title: "Publish and delete the personal copy?",
+            title: tr("Publish and delete the personal copy?"),
             message:
-              "This removes " +
+              tr("This removes") +
+              " " +
               item.name +
-              " and its personal overrides and saved grants.",
-            accept: "Publish and delete",
+              " " +
+              tr("and its personal overrides and saved grants."),
+            accept: tr("Publish and delete"),
             groups: [
               {
                 title: "Values that will be lost",
@@ -77,10 +80,10 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
   }
   return (
     <div className="environment-action">
-      <h2>Publish to workspace</h2>
+      <h2>{tr("Publish to workspace")}</h2>
 
       <label>
-        Name
+        {tr("Name")}
         <input
           value={name}
           maxLength={150}
@@ -90,7 +93,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
         />
       </label>
       <label>
-        Location
+        {tr("Location")}
         <Destination
           entries={c.library.entries}
           item={item}
@@ -108,7 +111,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
                 choose(e.target.checked ? keys : []);
               }}
             />
-            Publish all values (names are always shared)
+            {tr("Publish all values (names are always shared)")}
           </label>
           {keys.map((k) => (
             <label key={k}>
@@ -136,7 +139,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
             setKeep(e.target.checked);
           }}
         />
-        Keep personal environment
+        {tr("Keep personal environment")}
       </label>
 
       <footer>
@@ -146,14 +149,14 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
             c.show(null);
           }}
         >
-          Cancel
+          {tr("Cancel")}
         </button>
         <button
           className="primary"
           disabled={busy || !name.trim()}
           onClick={submit}
         >
-          {keep ? "Publish" : "Publish and delete personal copy"}
+          {keep ? tr("Publish") : tr("Publish and delete personal copy")}
         </button>
       </footer>
     </div>
@@ -188,7 +191,10 @@ export function DeleteUnassigned({
   return (
     <div className="environment-action">
       <h2>
-        Delete {count} personal {count === 1 ? "environment" : "environments"}?
+        {tr("Delete") + " "}
+        {count}
+        {" " + tr("personal") + " "}
+        {count === 1 ? tr("environment") : tr("environments")}?
       </h2>
       <ul className="environment-list delete-list">
         {items.map((item) => (
@@ -198,7 +204,9 @@ export function DeleteUnassigned({
           </li>
         ))}
       </ul>
-      <p className="note">Includes all values, overrides and saved grants.</p>
+      <p className="note">
+        {tr("Includes all values, overrides and saved grants.")}
+      </p>
 
       <footer>
         <button
@@ -207,10 +215,10 @@ export function DeleteUnassigned({
             c.show(null);
           }}
         >
-          Cancel
+          {tr("Cancel")}
         </button>
         <button disabled={busy} className="destroy" onClick={submit}>
-          Delete permanently
+          {tr("Delete permanently")}
         </button>
       </footer>
     </div>
@@ -248,8 +256,13 @@ export function Unassigned({ c }: { c: Client }) {
       scope: undo ? null : scope,
     };
     const dest =
-      scope === c.workspace ? "Workspace" : pathName(c.library.entries, scope);
-    const message = String(input.items.length) + " moved to " + dest;
+      scope === c.workspace
+        ? tr("Workspace")
+        : pathName(c.library.entries, scope);
+    const message = formatMessage("{count} moved to {destination}", {
+      count: input.items.length,
+      destination: dest,
+    });
 
     setBusy(true);
     c.run(async () => {
@@ -270,12 +283,12 @@ export function Unassigned({ c }: { c: Client }) {
   return (
     <div className="overview environment-action" hidden={!c.unassignedOpen}>
       <div className="detail">
-        <h2>Unassigned environments</h2>
-        {!items.length && <p>No unassigned environments.</p>}
+        <h2>{tr("Unassigned environments")}</h2>
+        {!items.length && <p>{tr("No unassigned environments.")}</p>}
         {last && (
           <div className="line" role="status">
             <Icon name="check" />
-            {last.message}
+            {labelText(last.message)}
             <button
               className="mini"
               disabled={busy}
@@ -283,7 +296,7 @@ export function Unassigned({ c }: { c: Client }) {
                 move(true);
               }}
             >
-              Undo
+              {tr("Undo")}
             </button>
           </div>
         )}
@@ -311,7 +324,8 @@ export function Unassigned({ c }: { c: Client }) {
                         }}
                       />
                       <Icon name="folder" />
-                      Previously in {path}
+                      {tr("Previously in") + " "}
+                      {path}
                     </label>
                     {group.map((i) => (
                       <label key={i.id}>
@@ -331,15 +345,15 @@ export function Unassigned({ c }: { c: Client }) {
               })}
             </div>
             <label>
-              New location
+              {tr("New location")}
               <select
                 value={scope}
                 onChange={(e) => {
                   setScope(e.target.value);
                 }}
               >
-                <option value="">Choose a location…</option>
-                <option value={c.workspace}>Workspace</option>
+                <option value="">{tr("Choose a location…")}</option>
+                <option value={c.workspace}>{tr("Workspace")}</option>
                 {c.library.entries
                   .filter((e) => e.kind === "collection" || e.kind === "folder")
                   .map((e) => (
@@ -357,7 +371,7 @@ export function Unassigned({ c }: { c: Client }) {
                   c.show({ type: "delete-unassigned", items: selected });
                 }}
               >
-                Delete selected…
+                {tr("Delete selected…")}
               </button>
 
               <button
@@ -367,7 +381,8 @@ export function Unassigned({ c }: { c: Client }) {
                   move(false);
                 }}
               >
-                Reassign {selected.length || ""}
+                {tr("Reassign") + " "}
+                {selected.length || ""}
               </button>
             </footer>
           </>

@@ -1,3 +1,4 @@
+import { tr, labelText } from "./i18n";
 import { invalid, problem } from "./feedback";
 import { prefix } from "./platform";
 import { desktop } from "./platform";
@@ -94,12 +95,12 @@ export function WorkspaceDialog({
       color,
     };
     if (!input.name) {
-      invalid("Enter a workspace name.", 'input[name="name"]');
+      invalid(tr("Enter a workspace name."), 'input[name="name"]');
       return;
     }
     if (!workspaceColorPattern.test(hex)) {
       setExpanded(true);
-      invalid("Use #RRGGBB.", "#hex");
+      invalid(tr("Use #RRGGBB."), "#hex");
       return;
     }
     setBusy(true);
@@ -118,7 +119,7 @@ export function WorkspaceDialog({
       } else
         window.location.assign(prefix + "/workspaces/" + saved.workspace.id);
     } catch (err) {
-      problem(errorMessage(err), "Couldn’t save workspace");
+      problem(errorMessage(err), tr("Couldn’t save workspace"));
       setBusy(false);
     }
   }
@@ -142,12 +143,12 @@ export function WorkspaceDialog({
       >
         <div className="line">
           <h2 id="dialog-title">
-            {workspace ? "Edit workspace" : "Create workspace"}
+            {workspace ? tr("Edit workspace") : tr("Create workspace")}
           </h2>
           <button
             type="button"
             className="icon"
-            aria-label="Close"
+            aria-label={tr("Close")}
             disabled={busy}
             onClick={close}
           >
@@ -158,10 +159,10 @@ export function WorkspaceDialog({
           <button
             type="button"
             className="appearance"
-            aria-label="Choose icon and color"
+            aria-label={tr("Choose icon and color")}
             aria-expanded={expanded}
             aria-controls="picker"
-            title="Choose icon and color"
+            title={tr("Choose icon and color")}
             onClick={() => {
               setExpanded(!expanded);
             }}
@@ -170,20 +171,20 @@ export function WorkspaceDialog({
             <Icon name="down" />
           </button>
           <label>
-            Workspace name
+            {tr("Workspace name")}
             <input name="name" defaultValue={workspace?.name} maxLength={100} />
           </label>
         </div>
         <div id="picker" hidden={!expanded}>
-          <div className="picker-label">Icon</div>
-          <div className="symbols" role="group" aria-label="Icon">
+          <div className="picker-label">{tr("Icon")}</div>
+          <div className="symbols" role="group" aria-label={tr("Icon")}>
             {workspaceIcons.map((key) => (
               <button
                 key={key}
                 type="button"
                 aria-pressed={icon === key}
-                aria-label={key}
-                title={key}
+                aria-label={labelText(key)}
+                title={labelText(key)}
                 onClick={() => {
                   setIcon(key);
                 }}
@@ -192,15 +193,15 @@ export function WorkspaceDialog({
               </button>
             ))}
           </div>
-          <div className="picker-label">Color</div>
-          <div className="swatches" role="group" aria-label="Color">
+          <div className="picker-label">{tr("Color")}</div>
+          <div className="swatches" role="group" aria-label={tr("Color")}>
             {palette.map(([name, value]) => (
               <button
                 key={value}
                 type="button"
-                aria-label={name}
+                aria-label={tr(name)}
                 aria-pressed={value === color}
-                title={name}
+                title={tr(name)}
                 style={{ background: value }}
                 onClick={() => {
                   choose(value);
@@ -211,9 +212,9 @@ export function WorkspaceDialog({
             ))}
           </div>
           <div className="custom">
-            <label htmlFor="hex">Custom color</label>
+            <label htmlFor="hex">{tr("Custom color")}</label>
             <input
-              aria-label="Custom color picker"
+              aria-label={tr("Custom color picker")}
               type="color"
               value={color}
               onChange={(e) => {
@@ -232,7 +233,8 @@ export function WorkspaceDialog({
           </div>
         </div>
         <label>
-          Description <small>Optional</small>
+          {tr("Description") + " "}
+          <small>{tr("Optional")}</small>
           <textarea
             name="description"
             defaultValue={workspace?.description}
@@ -243,10 +245,10 @@ export function WorkspaceDialog({
 
         <footer>
           <button type="button" disabled={busy} onClick={close}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button className="primary" disabled={busy}>
-            {workspace ? "Save changes" : "Create workspace"}
+            {workspace ? tr("Save changes") : tr("Create workspace")}
           </button>
         </footer>
       </form>

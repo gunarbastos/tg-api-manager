@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import {
   useContext,
   useLayoutEffect,
@@ -140,7 +141,7 @@ export function Template(props: ComponentProps<"input">) {
       {scope && query !== null && (
         <div
           role="listbox"
-          aria-label="Variables"
+          aria-label={tr("Variables")}
           popover="manual"
           ref={popup}
           className="var-menu"
@@ -160,10 +161,10 @@ export function Template(props: ComponentProps<"input">) {
                     apply(i);
                   }}
                 >
-                  {v.key} · {v.label} · {v.disabled ? "Disabled" : v.value}
+                  {v.key} · {v.label} · {v.disabled ? tr("Disabled") : v.value}
                 </button>
               ))
-            : "No matching variable"}
+            : tr("No matching variable")}
         </div>
       )}
     </>

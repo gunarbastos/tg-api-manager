@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { toast } from "./feedback";
 import { useState, useRef } from "react";
 import { type Definition } from "../../../common/api/rest";
@@ -51,7 +52,7 @@ function FileCell({
       rest.length
     ) {
       files.forEach(forget);
-      toast("Select up to 500 multipart parts.");
+      toast(tr("Select up to 500 multipart parts."));
       return;
     }
     forget(override);
@@ -88,7 +89,7 @@ function FileCell({
           hidden
           type="file"
           ref={picker}
-          aria-label="Local file"
+          aria-label={tr("Local file")}
           onChange={(e) => {
             const rows = Array.from(e.target.files ?? [], (file) => ({
               name: file.name,
@@ -106,21 +107,21 @@ function FileCell({
         className="mini"
         key={b ? "bound" : "empty"}
         data-file-slot={id}
-        title={b?.name ?? "Choose file"}
+        title={b?.name ?? tr("Choose file")}
         onClick={() => {
           pick(false);
         }}
       >
         {b
-          ? (override ? "Next Send · " : "") +
+          ? (override ? tr("Next Send ·") + " " : "") +
             b.name +
             " · " +
             String(b.size) +
             " B"
-          : "Choose file"}
+          : tr("Choose file")}
       </button>
       <details>
-        <summary aria-label="File actions">•••</summary>
+        <summary aria-label={tr("File actions")}>•••</summary>
         <button
           className="mini"
           disabled={!!t.running}
@@ -128,7 +129,7 @@ function FileCell({
             pick(true);
           }}
         >
-          Use another file for next Send
+          {tr("Use another file for next Send")}
         </button>
         {b && (
           <>
@@ -147,7 +148,7 @@ function FileCell({
                 c.patch(t, { generation: (t.generation ?? 0) + 1 });
               }}
             >
-              {override ? "Clear override" : "Forget file"}
+              {override ? tr("Clear override") : tr("Forget file")}
             </button>
             {desktop && (
               <button
@@ -158,7 +159,7 @@ function FileCell({
                   });
                 }}
               >
-                Show local path
+                {tr("Show local path")}
               </button>
             )}
             <span>{path}</span>
@@ -179,7 +180,7 @@ function FileCell({
                 });
               }}
             >
-              Preview
+              {tr("Preview")}
             </button>
             {preview && (
               <>
@@ -189,13 +190,13 @@ function FileCell({
                     asText(!text);
                   }}
                 >
-                  {text ? "Hex" : "Text"}
+                  {text ? "Hex" : tr("Text")}
                 </button>
                 {preview === "empty" ? (
                   "0 B"
                 ) : text ? (
                   <Code
-                    label="Local text preview"
+                    label={tr("Local text preview")}
                     lang="Text"
                     value={new TextDecoder().decode(
                       Uint8Array.from(atob(preview), (c) => c.charCodeAt(0)),
@@ -204,7 +205,7 @@ function FileCell({
                 ) : (
                   <Hex value={fromBase64(preview)} />
                 )}
-                <small>First 4 KiB · local only</small>
+                <small>{tr("First 4 KiB · local only")}</small>
               </>
             )}
           </>
@@ -249,20 +250,20 @@ export function PayloadEditor({
         {d.mode === "Multipart" ? (
           <>
             <label>
-              Boundary{" "}
+              {tr("Boundary")}{" "}
               <select
                 value={p.custom ? "Custom" : "Automatic"}
                 onChange={(e) => {
                   update({ custom: e.target.value === "Custom" });
                 }}
               >
-                <option>Automatic</option>
-                <option>Custom</option>
+                <option value="Automatic">{tr("Automatic")}</option>
+                <option value="Custom">{tr("Custom")}</option>
               </select>
             </label>
             {p.custom && (
               <input
-                aria-label="Boundary"
+                aria-label={tr("Boundary")}
                 value={p.boundary}
                 onChange={(e) => {
                   update({ boundary: e.target.value });
@@ -272,15 +273,15 @@ export function PayloadEditor({
           </>
         ) : (
           <label>
-            Source{" "}
+            {tr("Source")}{" "}
             <select
               value={p.source}
               onChange={(e) => {
                 update({ source: e.target.value as Payload["source"] });
               }}
             >
-              <option>File</option>
-              <option>Hex</option>
+              <option value="File">{tr("File")}</option>
+              <option value="Hex">{tr("Hex")}</option>
             </select>
           </label>
         )}
@@ -292,9 +293,9 @@ export function PayloadEditor({
               update({ content: e.target.value as Payload["content"] });
             }}
           >
-            <option>Automatic</option>
-            <option>Explicit</option>
-            <option>Omit</option>
+            <option value="Automatic">{tr("Automatic")}</option>
+            <option value="Explicit">{tr("Explicit")}</option>
+            <option value="Omit">{tr("Omit")}</option>
           </select>
         </label>
       </div>
@@ -312,7 +313,7 @@ export function PayloadEditor({
         ) : context ? (
           <FileCell ctx={context} id="binary" />
         ) : (
-          <small>Local file required on Send</small>
+          <small>{tr("Local file required on Send")}</small>
         )
       ) : (
         <>
@@ -342,7 +343,7 @@ export function PayloadEditor({
               >
                 <div className="part-main">
                   <span
-                    title="Drag to reorder"
+                    title={tr("Drag to reorder")}
                     draggable
                     onDragStart={(e) => {
                       drag.current = r.id;
@@ -356,22 +357,22 @@ export function PayloadEditor({
                   </span>
                   <input
                     type="checkbox"
-                    aria-label={"Enabled part " + String(i + 1)}
+                    aria-label={tr("Enabled part") + " " + String(i + 1)}
                     checked={r.enabled}
                     onChange={(e) => {
                       patch({ enabled: e.target.checked });
                     }}
                   />
                   <input
-                    aria-label="Part key"
-                    placeholder="Key"
+                    aria-label={tr("Part key")}
+                    placeholder={tr("Key")}
                     value={r.key}
                     onChange={(e) => {
                       patch({ key: e.target.value });
                     }}
                   />
                   <select
-                    aria-label="Part type"
+                    aria-label={tr("Part type")}
                     value={r.kind}
                     onChange={(e) => {
                       const file = e.target.value === "File";
@@ -381,12 +382,12 @@ export function PayloadEditor({
                       });
                     }}
                   >
-                    <option>Text</option>
-                    <option>File</option>
+                    <option value="Text">{tr("Text")}</option>
+                    <option value="File">{tr("File")}</option>
                   </select>
                   {r.kind === "Text" ? (
                     <Code
-                      label="Part value"
+                      label={tr("Part value")}
                       id={editorId + r.id}
                       value={r.value}
                       template
@@ -409,17 +410,17 @@ export function PayloadEditor({
                       }}
                     />
                   ) : (
-                    <small>File</small>
+                    <small>{tr("File")}</small>
                   )}
                   <input
                     disabled={r.override}
-                    aria-label="Part Content-Type"
+                    aria-label={tr("Part Content-Type")}
                     placeholder={
                       r.override
-                        ? "Override"
+                        ? tr("Override")
                         : r.media === "Omit"
-                          ? "Omitted"
-                          : "Auto"
+                          ? tr("Omitted")
+                          : tr("Auto")
                     }
                     value={r.media === "Explicit" ? r.mime : ""}
                     onChange={(e) => {
@@ -429,7 +430,8 @@ export function PayloadEditor({
                 </div>
                 <details>
                   <summary>
-                    Part details {r.override ? " · custom headers" : ""}
+                    {tr("Part details") + " "}
+                    {r.override ? " " + tr("· custom headers") : ""}
                   </summary>
                   <div className="part-settings">
                     <button
@@ -439,7 +441,7 @@ export function PayloadEditor({
                         move(i, i - 1);
                       }}
                     >
-                      Move up
+                      {tr("Move up")}
                     </button>
                     <button
                       className="mini"
@@ -448,7 +450,7 @@ export function PayloadEditor({
                         move(i, i + 1);
                       }}
                     >
-                      Move down
+                      {tr("Move down")}
                     </button>
                     <button
                       className="mini"
@@ -456,7 +458,7 @@ export function PayloadEditor({
                         insert({ ...r, id: crypto.randomUUID() });
                       }}
                     >
-                      Duplicate
+                      {tr("Duplicate")}
                     </button>
                     <button
                       className="mini"
@@ -464,12 +466,12 @@ export function PayloadEditor({
                         update({ parts: rows.filter((x) => x !== r) });
                       }}
                     >
-                      Remove
+                      {tr("Remove")}
                     </button>
                   </div>
                   <input
-                    aria-label="Part description"
-                    placeholder="Description"
+                    aria-label={tr("Part description")}
+                    placeholder={tr("Description")}
                     value={r.description}
                     onChange={(e) => {
                       patch({ description: e.target.value });
@@ -478,7 +480,7 @@ export function PayloadEditor({
                   {!r.override && (
                     <div className="part-settings">
                       <label>
-                        Filename{" "}
+                        {tr("Filename")}{" "}
                         <select
                           value={r.filename}
                           onChange={(e) => {
@@ -487,14 +489,16 @@ export function PayloadEditor({
                             });
                           }}
                         >
-                          {r.kind === "File" && <option>Selected</option>}
-                          <option>Custom</option>
-                          <option>Omit</option>
+                          {r.kind === "File" && (
+                            <option value="Selected">{tr("Selected")}</option>
+                          )}
+                          <option value="Custom">{tr("Custom")}</option>
+                          <option value="Omit">{tr("Omit")}</option>
                         </select>
                       </label>
                       {r.filename === "Custom" && (
                         <input
-                          aria-label="Outgoing filename"
+                          aria-label={tr("Outgoing filename")}
                           value={r.name}
                           onChange={(e) => {
                             patch({ name: e.target.value });
@@ -509,15 +513,17 @@ export function PayloadEditor({
                             patch({ media: e.target.value as Part["media"] });
                           }}
                         >
-                          <option>Automatic</option>
-                          <option>Explicit</option>
-                          <option>Omit</option>
+                          <option value="Automatic">{tr("Automatic")}</option>
+                          <option value="Explicit">{tr("Explicit")}</option>
+                          <option value="Omit">{tr("Omit")}</option>
                         </select>
                       </label>
                     </div>
                   )}
                   <h3>
-                    {r.override ? "All part headers" : "Additional headers"}
+                    {r.override
+                      ? tr("All part headers")
+                      : tr("Additional headers")}
                   </h3>
                   <button
                     className="mini"
@@ -534,8 +540,8 @@ export function PayloadEditor({
                     }}
                   >
                     {r.override
-                      ? "Restore generated headers"
-                      : "Override generated headers"}
+                      ? tr("Restore generated headers")
+                      : tr("Override generated headers")}
                   </button>
                   <Rows
                     rows={r.headers}
@@ -554,13 +560,15 @@ export function PayloadEditor({
               update({ parts: [...rows, part()] });
             }}
           >
-            + Add part
+            {tr("+ Add part")}
           </button>
         </>
       )}
       {missing > 0 && (
         <div className="part-note">
-          {missing} missing {missing === 1 ? "file" : "files"}
+          {missing}
+          {" " + tr("missing") + " "}
+          {missing === 1 ? tr("file") : tr("files")}
         </div>
       )}
     </div>

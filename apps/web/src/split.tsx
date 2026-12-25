@@ -1,3 +1,4 @@
+import { tr, formatNumber } from "./i18n";
 import { toast } from "./feedback";
 import { desktop, local, platform } from "./platform";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -31,7 +32,7 @@ export function useLayout(user: string) {
   });
   const layoutFailed = useRef(false);
   function failed() {
-    if (!layoutFailed.current) toast("Couldn’t save layout preferences.");
+    if (!layoutFailed.current) toast(tr("Couldn’t save layout preferences."));
     layoutFailed.current = true;
   }
   function change(patch: Partial<Layout>) {
@@ -96,7 +97,7 @@ const labels = {
   footer: "Server and timeout",
   side: "Request and response",
   stack: "Request and response",
-};
+} as const;
 interface SplitProps {
   kind: Divider;
   className: string;
@@ -155,17 +156,19 @@ export function Split({
         <div
           role="separator"
           className="splitter"
-          aria-label={labels[kind]}
+          aria-label={tr(labels[kind])}
           aria-orientation={axis}
           aria-valuemin={min}
           aria-valuemax={max}
           aria-valuenow={current}
           aria-valuetext={
-            String(
+            formatNumber(
               kind === "footer"
                 ? Math.max(0, length - handle - current)
                 : current,
-            ) + " pixels"
+            ) +
+            " " +
+            tr("pixels")
           }
           tabIndex={0}
           onPointerDown={(event) => {

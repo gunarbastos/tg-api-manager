@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { rootOf } from "./exchange/publication";
 import { account } from "./account-preferences";
 import { decide, invalid, problem, toast } from "./feedback";
@@ -111,16 +112,17 @@ export function pathName(tree: Entry[], id: string | null) {
   return [...lineage(tree, item.parent), item].map((e) => e.name).join(" / ");
 }
 export function tabLabel(t: Tab) {
-  const name = t.item.name || "Untitled";
+  const name = t.item.name || tr("Untitled");
   if (t.example) {
     const example = t.item.settings.book?.examples?.find(
       (e) => e.id === t.example,
     );
-    return "Example · " + (example?.name || "Untitled");
+    return tr("Example ·") + " " + (example?.name || tr("Untitled"));
   }
   if (t.preview) return name;
-  if (t.historical) return "History · " + name;
-  if (t.item.kind === "request" && !t.item.id) return "Draft · " + name;
+  if (t.historical) return tr("History ·") + " " + name;
+  if (t.item.kind === "request" && !t.item.id)
+    return tr("Draft ·") + " " + name;
   return name;
 }
 export function requestPane(method: Item["request"]["method"]) {
@@ -528,13 +530,13 @@ export class Client {
         this.drop(t);
         if (!this.automation) {
           if ("entries" in next && next.unassigned?.some((e) => e.id === id))
-            toast(t.item.name + " moved to Unassigned Environments.", {
+            toast(t.item.name + " " + tr("moved to Unassigned Environments."), {
               label: "Open",
               run: () => {
                 this.openUnassigned();
               },
             });
-          else toast(t.item.name + " was deleted.");
+          else toast(t.item.name + " " + tr("was deleted."));
         }
         continue;
       }
@@ -591,13 +593,13 @@ export class Client {
               )
             )
               await this.open(id);
-            else problem("Request unavailable.");
+            else problem(tr("Request unavailable."));
           }
         }
       } catch (err) {
         if (err instanceof RequestError && err.status === 404) {
           this.reset();
-          problem("Workspace unavailable.");
+          problem(tr("Workspace unavailable."));
           return;
         }
         delay = Math.min(30000, delay * 2);
@@ -971,7 +973,7 @@ export class Client {
   }
   guard(tabs: Tab[], proceed: () => void) {
     if (tabs.some((t) => t.saving)) {
-      toast("Save in progress.");
+      toast(tr("Save in progress."));
       return;
     }
     const dirty = tabs.filter((t) => t.modified);
@@ -1024,9 +1026,9 @@ export class Client {
     if (
       removed.length &&
       !(await decide({
-        title: "Delete saved examples?",
+        title: tr("Delete saved examples?"),
         groups: [{ title: previous.name, items: removed }],
-        accept: "Delete",
+        accept: tr("Delete"),
       }))
     )
       return false;
@@ -1034,9 +1036,9 @@ export class Client {
       replaced.length &&
       account.warnExample &&
       !(await decide({
-        title: "Overwrite saved examples?",
+        title: tr("Overwrite saved examples?"),
         groups: [{ title: previous.name, items: replaced }],
-        accept: "Overwrite",
+        accept: tr("Overwrite"),
         optOut: "warnExample",
       }))
     )
@@ -1049,10 +1051,10 @@ export class Client {
       !equal(auth, t.item.settings.auth)
     ) {
       return decide({
-        title: "Replace shared authorization?",
+        title: tr("Replace shared authorization?"),
         message:
           previous.name + " · " + auth.mode + " → " + t.item.settings.auth.mode,
-        accept: "Replace",
+        accept: tr("Replace"),
         optOut: "warnSharedAuth",
       });
     }
@@ -1068,7 +1070,7 @@ export class Client {
       if (!this.automation) {
         const name = !t.item.name.trim();
         invalid(
-          name ? "Enter a name." : "Choose a location.",
+          name ? tr("Enter a name.") : tr("Choose a location."),
           '[data-tab-id="' +
             t.key +
             '"] .metadata ' +
@@ -1119,8 +1121,8 @@ export class Client {
       t.modified &&
       account.warnDiscard &&
       !(await decide({
-        title: "Discard your draft and reload the saved version?",
-        accept: "Discard",
+        title: tr("Discard your draft and reload the saved version?"),
+        accept: tr("Discard"),
         optOut: "warnDiscard",
       }))
     )
@@ -1198,7 +1200,7 @@ export class Client {
       () => {
         const current = this.library.entries.find((e) => e.id === item.id);
         if (!current) {
-          problem("Item unavailable.");
+          problem(tr("Item unavailable."));
           return;
         }
         this.show({
@@ -1268,10 +1270,10 @@ export class Client {
     if (t.delivery && account.warnCancel) {
       if (
         !(await decide({
-          title: "Cancel this request?",
-          message: "The server may still process it.",
-          cancel: "Keep waiting",
-          accept: "Cancel request",
+          title: tr("Cancel this request?"),
+          message: tr("The server may still process it."),
+          cancel: tr("Keep waiting"),
+          accept: tr("Cancel request"),
           optOut: "warnCancel",
           signal: AbortSignal.any([t.delivery.signal, running.signal]),
         }))
@@ -1286,7 +1288,9 @@ export class Client {
     if (this.savingSelection) {
       if (!this.automation)
         toast(
-          "Wait for the environment selection to finish saving, then send again.",
+          tr(
+            "Wait for the environment selection to finish saving, then send again.",
+          ),
         );
       return;
     }
@@ -1320,9 +1324,9 @@ export class Client {
     try {
       await send(this, t, running, skip);
       if (!this.automation && !running.signal.aborted) {
-        if (t.failure && !t.result) problem(t.failure, "Request failed");
+        if (t.failure && !t.result) problem(t.failure, tr("Request failed"));
         else if (t.result?.incomplete)
-          toast("Response incomplete. Size limit reached.");
+          toast(tr("Response incomplete. Size limit reached."));
       }
     } catch (err) {
       const cancelled = running.signal.aborted || err instanceof Cancelled;
@@ -1353,18 +1357,18 @@ export class Client {
         ) {
           this.patch(t, { pane: "Body" });
           invalid(
-            "Request not sent. Select the file manually.",
+            tr("Request not sent. Select the file manually."),
             '[data-tab-id="' + t.key + '"] [data-pane="Body"]',
           );
         } else if (t.executionFailed) {
           toast(
             t.report?.phase === "Applying variables"
-              ? "Request completed. Variable changes weren’t saved."
+              ? tr("Request completed. Variable changes weren’t saved.")
               : t.report?.phase === "Post-response"
-                ? "Post-response script failed."
-                : "Pre-request script failed. Request not sent.",
+                ? tr("Post-response script failed.")
+                : tr("Pre-request script failed. Request not sent."),
           );
-        } else problem(message, "Request failed");
+        } else problem(message, tr("Request failed"));
       }
     } finally {
       this.patch(t, { running: null, oauthVersion: (t.oauthVersion ?? 0) + 1 });
@@ -1413,7 +1417,7 @@ export class Client {
           this.historyVersion++;
           this.notify();
         } catch {
-          if (!this.automation) toast("Couldn’t save request history.");
+          if (!this.automation) toast(tr("Couldn’t save request history."));
         }
       }
     }

@@ -154,7 +154,20 @@ impl Drop for Listener {
         self.stop.store(true, Ordering::Release)
     }
 }
-fn listen(socket: TcpListener, url: Url, state: String, issuer: String) -> Result<Listener> {
+fn listen(
+    socket: TcpListener,
+    url: Url,
+    state: String,
+    issuer: String,
+    language: &str,
+) -> Result<Listener> {
+    let message = match language {
+        "pt-BR" => "Volte ao TGAM para verificar a autorização. Você pode fechar esta janela.",
+        "ja-JP" => {
+            "TGAM に戻って認可の結果を確認してください。このウィンドウは閉じてもかまいません。"
+        }
+        _ => "Return to TGAM to check authorization. You can close this window.",
+    };
     socket
         .set_nonblocking(true)
         .map_err(|_| "Cannot listen for OAuth callback.")?;
@@ -196,7 +209,7 @@ fn listen(socket: TcpListener, url: Url, state: String, issuer: String) -> Resul
             };
             let _ = write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\nReturn to TGAM to check authorization. You can close this window."
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{message}"
             );
             if let Some(code) = result {
                 let _ = tx.send(code);
@@ -613,6 +626,7 @@ impl Context<'_> {
                 transport::parse(&callback)?,
                 state,
                 c.issuer.clone(),
+                text(self.input, "language"),
             )?;
             result["callback"] = json!(callback);
             launch(&url)?;
@@ -1002,7 +1016,7 @@ mod tests {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let url = Url::parse(&format!("http://{addr}/oauth/callback/key")).unwrap();
-        let listener = listen(socket, url, "right".into(), String::new()).unwrap();
+        let listener = listen(socket, url, "right".into(), String::new(), "en-US").unwrap();
         for (state, status) in [("other", "400"), ("right", "200")] {
             let mut conn = TcpStream::connect(addr).unwrap();
             conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();

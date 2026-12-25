@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { account } from "./account-preferences";
 import { clearFeedback, toast, problem } from "./feedback";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -39,9 +40,9 @@ export class Session {
   private storageLost = () => {
     this.storageError = platform.warning;
     if (this.storageError.startsWith("Could not restore local data"))
-      problem(this.storageError, "Recovery unavailable");
+      problem(this.storageError, tr("Recovery unavailable"));
     else
-      toast("Request history and draft recovery are unavailable.", {
+      toast(tr("Request history and draft recovery are unavailable."), {
         label: "Retry",
         run: () => {
           void this.retryStorage();
@@ -133,7 +134,7 @@ export class Session {
     }
   };
   warn = (err: unknown) => {
-    problem(errorMessage(err), "Couldn’t save desktop state");
+    problem(errorMessage(err), tr("Couldn’t save desktop state"));
     this.serial++;
     this.listeners.forEach((f) => {
       f();
@@ -245,7 +246,7 @@ export class Session {
       } catch (err) {
         if (!(err instanceof RequestError && err.status === 404)) throw err;
         c.reset();
-        problem("Workspace unavailable.");
+        problem(tr("Workspace unavailable."));
       }
     }
     platform.locked = false;
@@ -297,7 +298,7 @@ export class Session {
             if (
               !this.clients.some((c) => c.tabs.some((t) => t.modified)) ||
               !account.warnDiscard ||
-              confirm("Close with unsaved changes?")
+              confirm(tr("Close with unsaved changes?"))
             )
               void finish().catch(this.warn);
             return;

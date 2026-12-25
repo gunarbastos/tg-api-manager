@@ -1,3 +1,4 @@
+import { applyLanguages } from "./i18n";
 import { account, accountValues } from "./account-preferences";
 import { desktopProtocol } from "../../../common/api/accounts";
 import { configure } from "./edit/options";
@@ -66,6 +67,7 @@ export async function load() {
     >("/settings");
     configure(settings.editor);
     Object.assign(account, accountValues(settings.preferences));
+    applyLanguages(account);
     if (desktop) {
       try {
         Object.assign(preferences, await local<object>("preferences"));

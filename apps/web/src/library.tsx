@@ -1,3 +1,4 @@
+import { formatMessage, notice, tr, labelText, quantity } from "./i18n";
 import { muteWarning } from "./feedback";
 import { capture, exampleDraft } from "./exchange/book";
 import { openPreview } from "./exchange/openPreview";
@@ -51,21 +52,21 @@ function EnvironmentPicker({ c, owner }: { c: Client; owner?: Entry }) {
   const { scope, ancestors, local } = c.context(owner, !!owner);
   const active = c.context(owner).environment;
   const label = (parent: string | null) =>
-    pathName(tree, parent) || "Workspace";
+    pathName(tree, parent) || tr("Workspace");
   const inherit = scope !== c.workspace && !local;
   const inherited = inherit && !Object.hasOwn(c.choices, scope);
   const source = label(scope === c.workspace ? null : scope);
   const selected = tree.find((e) => e.id === active);
   const hint = selected
-    ? (selected.personal ? "Personal · " : "") +
+    ? (selected.personal ? tr("Personal ·") + " " : "") +
       label(selected.parent) +
       " / " +
       selected.name
-    : source + " / No environment";
+    : source + " / " + tr("No environment");
   return (
     <select
-      aria-label={owner ? "Select environment" : "Active environment"}
-      title={inherited ? "Inherit · " + hint : hint}
+      aria-label={owner ? tr("Select environment") : tr("Active environment")}
+      title={inherited ? tr("Inherit ·") + " " + hint : hint}
       value={inherited ? "inherit" : (active ?? "")}
       disabled={c.savingSelection}
       onChange={(e) => {
@@ -81,11 +82,11 @@ function EnvironmentPicker({ c, owner }: { c: Client; owner?: Entry }) {
     >
       {inherit && (
         <option value="inherit">
-          Inherit
-          {inherited ? " · " + (selected?.name ?? "No environment") : ""}
+          {tr("Inherit")}
+          {inherited ? " · " + (selected?.name ?? tr("No environment")) : ""}
         </option>
       )}
-      <option value="">No environment</option>
+      <option value="">{tr("No environment")}</option>
       {[...ancestors.map((a) => a.id), null].map((parent) => {
         const list = tree.filter(
           (e) => e.kind === "environment" && e.parent === parent,
@@ -160,10 +161,10 @@ export function Personal({
   }
   return (
     <>
-      <h2>Personal overrides</h2>
+      <h2>{tr("Personal overrides")}</h2>
 
       <label>
-        Applies to
+        {tr("Applies to")}
         <select
           value={environment ?? ""}
           onChange={(e) => {
@@ -171,7 +172,7 @@ export function Personal({
             pick("");
           }}
         >
-          <option value="">All environments</option>
+          <option value="">{tr("All environments")}</option>
           {c.library.entries
             .filter((e) => e.kind === "environment")
             .map((e) => (
@@ -200,13 +201,15 @@ export function Personal({
             onClick={() => {
               if (
                 window.confirm(
-                  "Delete personal override " +
-                    p.key +
-                    " from " +
-                    (environment
-                      ? pathName(c.library.entries, environment)
-                      : "All environments") +
-                    "?",
+                  formatMessage(
+                    "Delete personal override {key} from {environment}?",
+                    {
+                      key: p.key,
+                      environment: environment
+                        ? pathName(c.library.entries, environment)
+                        : tr("All environments"),
+                    },
+                  ),
                 )
               )
                 update(() =>
@@ -218,7 +221,7 @@ export function Personal({
                 );
             }}
           >
-            Delete
+            {tr("Delete")}
           </button>
         </div>
       ))}
@@ -237,7 +240,7 @@ export function Personal({
         }}
       >
         <label>
-          Variable name
+          {tr("Variable name")}
           <select
             required
             value={custom ? "custom" : key ? "key-" + key : ""}
@@ -247,18 +250,18 @@ export function Personal({
               typeName(selection === "custom");
             }}
           >
-            <option value="">Select a variable</option>
+            <option value="">{tr("Select a variable")}</option>
             {[...keys].sort().map((k) => (
               <option key={k} value={"key-" + k}>
                 {k}
               </option>
             ))}
-            <option value="custom">Other name…</option>
+            <option value="custom">{tr("Other name…")}</option>
           </select>
         </label>
         {custom && (
           <label>
-            Other variable name
+            {tr("Other variable name")}
             <input
               required
               value={key}
@@ -269,7 +272,7 @@ export function Personal({
           </label>
         )}
         <label>
-          Private value
+          {tr("Private value")}
           <input
             type="password"
             autoComplete="new-password"
@@ -283,10 +286,10 @@ export function Personal({
 
         <footer>
           <button type="button" disabled={busy} onClick={dismiss}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button disabled={busy} className="primary">
-            {existing ? "Replace value" : "Save override"}
+            {existing ? tr("Replace value") : tr("Save override")}
           </button>
         </footer>
       </form>
@@ -308,7 +311,7 @@ function Prompt({ c }: { c: Client }) {
         c.show(null);
       }}
     >
-      {p?.type === "environments" ? "Done" : "Cancel"}
+      {p?.type === "environments" ? tr("Done") : tr("Cancel")}
     </button>
   );
   const targets = c.library.entries.filter(
@@ -322,7 +325,7 @@ function Prompt({ c }: { c: Client }) {
   return (
     <dialog
       ref={ref}
-      aria-label="Workspace action"
+      aria-label={tr("Workspace action")}
       onCancel={() => {
         c.show(null);
       }}
@@ -333,10 +336,10 @@ function Prompt({ c }: { c: Client }) {
       )}
       {p?.type === "environments" && (
         <>
-          <h2>Environments</h2>
+          <h2>{tr("Environments")}</h2>
           <p>{pathName(c.library.entries, p.item.id)}</p>
           <label>
-            Active environment
+            {tr("Active environment")}
             <EnvironmentPicker c={c} owner={p.item} />
           </label>
 
@@ -344,8 +347,8 @@ function Prompt({ c }: { c: Client }) {
             {c.library.entries.some(
               (e) => e.kind === "environment" && e.parent === p.item.id,
             )
-              ? "Local environments"
-              : "No local environments yet."}
+              ? tr("Local environments")
+              : tr("No local environments yet.")}
           </p>
 
           {c.library.entries
@@ -372,14 +375,14 @@ function Prompt({ c }: { c: Client }) {
                 c.create("environment", p.item.id);
               }}
             >
-              New environment
+              {tr("New environment")}
             </button>
           </footer>
         </>
       )}
       {p?.type === "unsaved" && (
         <>
-          <h2>Save changes?</h2>
+          <h2>{tr("Save changes?")}</h2>
           <p className="note">{p.tabs.map(tabLabel).join(", ")}</p>
           <label className="check">
             <input
@@ -389,7 +392,7 @@ function Prompt({ c }: { c: Client }) {
                 setMute(e.target.checked);
               }}
             />
-            Always discard unsaved changes without asking
+            {tr("Always discard unsaved changes without asking")}
           </label>
           <footer>
             {cancel}
@@ -401,7 +404,7 @@ function Prompt({ c }: { c: Client }) {
                 });
               }}
             >
-              Discard
+              {tr("Discard")}
             </button>
             <button
               className="primary"
@@ -409,17 +412,20 @@ function Prompt({ c }: { c: Client }) {
                 c.run(() => c.resolve(true));
               }}
             >
-              Save
+              {tr("Save")}
             </button>
           </footer>
         </>
       )}
       {p?.type === "delete" && (
         <>
-          <h2>Delete {p.item.name}?</h2>
+          <h2>
+            {tr("Delete") + " "}
+            {p.item.name}?
+          </h2>
           {!!p.children.length && (
             <details>
-              <summary>{p.children.length} items will also be deleted</summary>
+              <summary>{quantity("deleted", p.children.length)}</summary>
               <ul>
                 {p.children.map((child) => (
                   <li key={child.id}>
@@ -429,7 +435,9 @@ function Prompt({ c }: { c: Client }) {
               </ul>
             </details>
           )}
-          {p.item.kind === "environment" && <p>Includes personal overrides.</p>}
+          {p.item.kind === "environment" && (
+            <p>{tr("Includes personal overrides.")}</p>
+          )}
           {c.library.entries.some(
             (e) =>
               e.personal &&
@@ -437,7 +445,11 @@ function Prompt({ c }: { c: Client }) {
               (e.parent === p.item.id ||
                 p.children.some((child) => child.id === e.parent)),
           ) && (
-            <p>Personal environments will move to Unassigned Environments.</p>
+            <p>
+              {tr(
+                "Personal environments will move to Unassigned Environments.",
+              )}
+            </p>
           )}
           <footer>
             {cancel}
@@ -447,7 +459,8 @@ function Prompt({ c }: { c: Client }) {
                 c.run(() => c.remove());
               }}
             >
-              Delete {p.item.kind}
+              {tr("Delete") + " "}
+              {labelText(p.item.kind)}
             </button>
           </footer>
         </>
@@ -455,11 +468,11 @@ function Prompt({ c }: { c: Client }) {
       {p?.type === "move" && (
         <>
           <h2>
-            {p.duplicate ? "Duplicate" : "Move"} {p.item.name}
+            {p.duplicate ? tr("Duplicate") : tr("Move")} {p.item.name}
           </h2>
           {p.item.kind !== "collection" && (
             <label>
-              Destination
+              {tr("Destination")}
               <Destination
                 entries={c.library.entries}
                 item={p.item}
@@ -473,17 +486,18 @@ function Prompt({ c }: { c: Client }) {
           )}
           {p.item.kind !== "environment" && (
             <label>
-              Position
+              {tr("Position")}
               <select
                 value={before}
                 onChange={(e) => {
                   position(e.target.value);
                 }}
               >
-                <option value="">At the end</option>
+                <option value="">{tr("At the end")}</option>
                 {targets.map((e) => (
                   <option key={e.id} value={e.id}>
-                    Before {e.name}
+                    {tr("Before") + " "}
+                    {e.name}
                   </option>
                 ))}
               </select>
@@ -508,7 +522,7 @@ function Prompt({ c }: { c: Client }) {
                 });
               }}
             >
-              {p.duplicate ? "Duplicate" : "Move"}
+              {p.duplicate ? tr("Duplicate") : tr("Move")}
             </button>
           </footer>
         </>
@@ -564,7 +578,7 @@ function Tree({
   function setSearch(value: string) {
     c.treeSearch(value);
   }
-  const newMenu = useTreeActions("New");
+  const newMenu = useTreeActions(tr("New"));
   const [expandedExamples, toggleExamples] = useState<string[]>([]);
   const closed = c.closed;
   function collapse(value: string[]) {
@@ -585,9 +599,9 @@ function Tree({
     if (!items?.length || (query && !items.some((e) => matches.has(e.id))))
       return null;
     const active = byId.get(c.choices[scope] ?? "");
-    const name = active?.name ?? "No environment";
+    const name = active?.name ?? tr("No environment");
     const open = !!query || expandedEnvs.includes(scope);
-    const ownerName = parent?.name ?? "Workspace";
+    const ownerName = parent?.name ?? tr("Workspace");
     return (
       <div className="environment-node">
         <div
@@ -597,10 +611,12 @@ function Tree({
           <button
             className="tree-link"
             aria-expanded={open}
-            aria-label={"Environments for " + ownerName}
+            aria-label={tr("Environments for") + " " + ownerName}
             title={
               active
-                ? (pathName(tree, active.parent) || "Workspace") + " / " + name
+                ? (pathName(tree, active.parent) || tr("Workspace")) +
+                  " / " +
+                  name
                 : name
             }
             onClick={() => {
@@ -613,7 +629,7 @@ function Tree({
           >
             <Icon name={open ? "down" : "next"} />
             <Icon name="layers" />
-            <span>Environments</span>
+            <span>{tr("Environments")}</span>
             <span className="environment-name">
               {active && <Icon name={active.personal ? "key" : "users"} />}
               {name}
@@ -621,7 +637,7 @@ function Tree({
           </button>
           <button
             className="icon"
-            aria-label={"New environment in " + ownerName}
+            aria-label={tr("New environment in") + " " + ownerName}
             onClick={() => {
               c.create("environment", id);
             }}
@@ -686,14 +702,16 @@ function Tree({
           name={e.name}
           actions={() => (
             <>
-              {environment && <button onClick={open}>Open environment</button>}
+              {environment && (
+                <button onClick={open}>{tr("Open environment")}</button>
+              )}
               {environment && !e.personal && (
                 <button
                   onClick={() => {
                     c.duplicate(e, e.parent, true);
                   }}
                 >
-                  Duplicate as personal
+                  {tr("Duplicate as personal")}
                 </button>
               )}
               {e.personal ? (
@@ -710,7 +728,7 @@ function Tree({
                     );
                   }}
                 >
-                  Publish to workspace…
+                  {tr("Publish to workspace…")}
                 </button>
               ) : (
                 <button
@@ -718,7 +736,7 @@ function Tree({
                     c.interchange("Export", e.id);
                   }}
                 >
-                  Export…
+                  {tr("Export…")}
                 </button>
               )}
               {container && (
@@ -727,7 +745,7 @@ function Tree({
                     c.interchange("Import", e.id);
                   }}
                 >
-                  Import into…
+                  {tr("Import into…")}
                 </button>
               )}
               {e.kind === "collection" && (
@@ -738,14 +756,14 @@ function Tree({
                       openPreview(c, e.id);
                     }}
                   >
-                    Preview Swagger UI
+                    {tr("Preview Swagger UI")}
                   </button>
                   <button
                     onClick={() => {
                       exportZip(c, e.id);
                     }}
                   >
-                    Export Swagger UI
+                    {tr("Export Swagger UI")}
                   </button>
                 </>
               )}
@@ -760,7 +778,7 @@ function Tree({
                     });
                   }}
                 >
-                  Add example
+                  {tr("Add example")}
                 </button>
               )}
               {desktop && e.kind === "collection" && (
@@ -769,7 +787,7 @@ function Tree({
                     c.newContext(e.id);
                   }}
                 >
-                  Open in new tab
+                  {tr("Open in new tab")}
                 </button>
               )}
               {container && (
@@ -779,28 +797,28 @@ function Tree({
                       c.create("request", e.id);
                     }}
                   >
-                    New request
+                    {tr("New request")}
                   </button>
                   <button
                     onClick={() => {
                       c.create("folder", e.id);
                     }}
                   >
-                    New folder
+                    {tr("New folder")}
                   </button>
                   <button
                     onClick={() => {
                       c.create("environment", e.id);
                     }}
                   >
-                    New environment
+                    {tr("New environment")}
                   </button>
                   <button
                     onClick={() => {
                       c.show({ type: "environments", item: e });
                     }}
                   >
-                    Manage environments…
+                    {tr("Manage environments…")}
                   </button>
                 </>
               )}
@@ -812,7 +830,7 @@ function Tree({
                   });
                 }}
               >
-                Rename or edit
+                {tr("Rename or edit")}
               </button>
               {!container && (
                 <button
@@ -827,7 +845,9 @@ function Tree({
                     else c.duplicate(e);
                   }}
                 >
-                  {e.kind === "environment" ? "Duplicate to…" : "Duplicate"}
+                  {e.kind === "environment"
+                    ? tr("Duplicate to…")
+                    : tr("Duplicate")}
                 </button>
               )}
               <button
@@ -835,7 +855,7 @@ function Tree({
                   c.show({ type: "move", item: e, version });
                 }}
               >
-                Move to…
+                {tr("Move to…")}
               </button>
               {(owner ||
                 (e.kind !== "collection" &&
@@ -847,7 +867,7 @@ function Tree({
                     c.askDelete(e);
                   }}
                 >
-                  Delete
+                  {tr("Delete")}
                 </button>
               )}
             </>
@@ -875,7 +895,7 @@ function Tree({
           {!!e.exampleNames?.length && (
             <button
               className="icon"
-              aria-label={"Examples " + e.name}
+              aria-label={tr("Examples") + " " + e.name}
               onClick={() => {
                 toggleExamples(
                   expandedExamples.includes(e.id)
@@ -890,7 +910,9 @@ function Tree({
           {container && (
             <button
               className="icon"
-              aria-label={(expanded ? "Collapse " : "Expand ") + e.name}
+              aria-label={
+                (expanded ? tr("Collapse") + " " : tr("Expand") + " ") + e.name
+              }
               onClick={() => {
                 collapse(
                   expanded
@@ -906,12 +928,14 @@ function Tree({
             className="tree-link"
             title={
               environment
-                ? (e.personal ? "Personal · " : "Shared · ") + e.name
+                ? (e.personal ? tr("Personal ·") + " " : tr("Shared ·") + " ") +
+                  e.name
                 : e.name
             }
             aria-label={
               environment
-                ? (e.personal ? "Personal " : "Shared ") + e.name
+                ? (e.personal ? tr("Personal") + " " : tr("Shared") + " ") +
+                  e.name
                 : undefined
             }
             aria-pressed={environment ? chosen : undefined}
@@ -935,8 +959,8 @@ function Tree({
           {e.kind === "collection" && (
             <button
               className="icon preview-api"
-              title={"Preview Swagger UI for " + e.name}
-              aria-label={"Preview Swagger UI for " + e.name}
+              title={tr("Preview Swagger UI for") + " " + e.name}
+              aria-label={tr("Preview Swagger UI for") + " " + e.name}
               onClick={() => {
                 openPreview(c, e.id);
               }}
@@ -947,11 +971,11 @@ function Tree({
           {environment && !chosen && (
             <button
               className="mini use-environment"
-              aria-label={"Use " + e.name}
+              aria-label={tr("Use") + " " + e.name}
               disabled={c.savingSelection}
               onClick={activate}
             >
-              Use
+              {tr("Use")}
             </button>
           )}
         </ActionRow>
@@ -970,7 +994,7 @@ function Tree({
                 }
                 actions={() => (
                   <>
-                    <button onClick={openExample}>Edit example</button>
+                    <button onClick={openExample}>{tr("Edit example")}</button>
                     {x.hasInput && (
                       <button
                         onClick={() => {
@@ -987,10 +1011,10 @@ function Tree({
                           });
                         }}
                       >
-                        Open as draft
+                        {tr("Open as draft")}
                       </button>
                     )}
-                    <button onClick={open}>Open parent request</button>
+                    <button onClick={open}>{tr("Open parent request")}</button>
                   </>
                 )}
               >
@@ -1029,18 +1053,23 @@ function Tree({
               showHistory(false);
             }}
           >
-            Collections
+            {tr("Collections")}
           </button>
           <button
             aria-pressed={history}
-            title={platform.access ? undefined : "Local storage unavailable"}
+            title={
+              platform.access ? undefined : tr("Local storage unavailable")
+            }
             onClick={() => {
               showHistory(true);
             }}
           >
-            History{" "}
+            {tr("History")}{" "}
             {!platform.access && (
-              <span className="warning" aria-label="Local storage unavailable">
+              <span
+                className="warning"
+                aria-label={tr("Local storage unavailable")}
+              >
                 ●
               </span>
             )}
@@ -1052,22 +1081,22 @@ function Tree({
           <History c={c} />
         ) : (
           <section className="storage-status">
-            <h3>Local storage unavailable</h3>
-            <p>{session.storageError}</p>
+            <h3>{tr("Local storage unavailable")}</h3>
+            <p>{notice(session.storageError)}</p>
             <button
               disabled={session.retrying}
               onClick={() => {
                 void session.retryStorage();
               }}
             >
-              {session.retrying ? "Retrying…" : "Retry"}
+              {session.retrying ? tr("Retrying…") : tr("Retry")}
             </button>
           </section>
         )
       ) : (
         <>
           <div className="collection-bar">
-            <b>{desktop ? "Library" : "Collections"}</b>
+            <b>{desktop ? tr("Library") : tr("Collections")}</b>
             <div className="collection-actions">
               {(
                 [
@@ -1079,19 +1108,19 @@ function Tree({
                 <button
                   key={view}
                   className="mini"
-                  aria-label={label}
-                  title={label}
+                  aria-label={labelText(label)}
+                  title={labelText(label)}
                   onClick={() => {
                     c.interchange(view);
                   }}
                 >
                   <Icon name={icon} />
-                  <span className={icon}>{label}</span>
+                  <span className={icon}>{labelText(label)}</span>
                 </button>
               ))}
-              <button className="mini" {...newMenu.trigger} title="New">
+              <button className="mini" {...newMenu.trigger} title={tr("New")}>
                 <Icon name="add" />
-                <span className="new">New</span>
+                <span className="new">{tr("New")}</span>
               </button>
             </div>
           </div>
@@ -1103,7 +1132,7 @@ function Tree({
                 }}
               >
                 <Icon name="folder" />
-                Collection
+                {tr("Collection")}
               </button>
               <button
                 onClick={() => {
@@ -1111,7 +1140,7 @@ function Tree({
                 }}
               >
                 <Icon name="globe" />
-                Request
+                {tr("Request")}
               </button>
               <button
                 onClick={() => {
@@ -1119,22 +1148,22 @@ function Tree({
                 }}
               >
                 <Icon name="layers" />
-                Environment
+                {tr("Environment")}
               </button>
             </>
           ))}
           <input
             value={search}
-            aria-label="Search collections"
+            aria-label={tr("Search collections")}
             type="search"
-            placeholder="Search collections"
+            placeholder={tr("Search collections")}
             onChange={(e) => {
               setSearch(e.target.value);
             }}
           />
           <div className="branches">
             {version < 0 && !c.offline && (
-              <p className="note">Loading collections…</p>
+              <p className="note">{tr("Loading collections…")}</p>
             )}
             {version >= 0 && !collections.length && (
               <button
@@ -1143,7 +1172,7 @@ function Tree({
                   c.create("collection");
                 }}
               >
-                Create your first collection
+                {tr("Create your first collection")}
               </button>
             )}
             {!!c.library.unassigned?.length && (
@@ -1155,7 +1184,7 @@ function Tree({
                 }}
               >
                 <Icon name="key" />
-                Unassigned Environments{" "}
+                {tr("Unassigned Environments")}{" "}
                 <span>{c.library.unassigned.length}</span>
               </button>
             )}
@@ -1170,7 +1199,7 @@ function Tree({
               }}
             >
               <Icon name="layers" />
-              Workspace variables
+              {tr("Workspace variables")}
             </button>
             <button
               className="tool"
@@ -1182,7 +1211,7 @@ function Tree({
               }}
             >
               <Icon name="grid" />
-              Personal overrides
+              {tr("Personal overrides")}
             </button>
             <button
               className="tool"
@@ -1191,7 +1220,7 @@ function Tree({
               }}
             >
               <Icon name="box" />
-              Workspace overview
+              {tr("Workspace overview")}
             </button>
           </div>
         </>
@@ -1254,7 +1283,7 @@ export function LibraryView({
                     </button>
                     <button
                       className="icon"
-                      aria-label={"Close " + title}
+                      aria-label={tr("Close") + " " + title}
                       onClick={() => {
                         c.guard([t], () => {
                           c.drop(t);
@@ -1278,11 +1307,11 @@ export function LibraryView({
                     }}
                   >
                     <Icon name="key" />
-                    <span>Unassigned Environments</span>
+                    <span>{tr("Unassigned Environments")}</span>
                   </button>
                   <button
                     className="icon"
-                    aria-label="Close Unassigned Environments"
+                    aria-label={tr("Close Unassigned Environments")}
                     onClick={() => {
                       c.closeUnassigned();
                     }}
@@ -1293,7 +1322,7 @@ export function LibraryView({
               )}
               <button
                 className="icon"
-                aria-label="New request"
+                aria-label={tr("New request")}
                 onClick={() => {
                   c.create("request", c.active?.item.parent ?? null);
                 }}
@@ -1305,17 +1334,17 @@ export function LibraryView({
               <div
                 className="layouts"
                 role="group"
-                aria-label="Response layout"
+                aria-label={tr("Response layout")}
               >
                 <button
                   className="icon"
-                  aria-label="Side by side"
+                  aria-label={tr("Side by side")}
                   aria-pressed={mode === "side"}
                   disabled={narrow}
                   title={
                     narrow
-                      ? "Side by side needs more editor width"
-                      : "Side by side"
+                      ? tr("Side by side needs more editor width")
+                      : tr("Side by side")
                   }
                   onClick={() => {
                     preferences.change({ mode: "side" });
@@ -1325,9 +1354,9 @@ export function LibraryView({
                 </button>
                 <button
                   className="icon"
-                  aria-label="Top and bottom"
+                  aria-label={tr("Top and bottom")}
                   aria-pressed={mode === "stack"}
-                  title="Top and bottom"
+                  title={tr("Top and bottom")}
                   onClick={() => {
                     preferences.change({ mode: "stack" });
                   }}
@@ -1354,13 +1383,13 @@ export function LibraryView({
           )}
           {c.offline && (
             <div role="status" className="notice">
-              Disconnected. Retrying…
+              {tr("Disconnected. Retrying…")}
               <button
                 onClick={() => {
                   c.run(() => c.refresh());
                 }}
               >
-                Retry
+                {tr("Retry")}
               </button>
             </div>
           )}

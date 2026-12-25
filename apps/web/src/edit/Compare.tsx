@@ -1,3 +1,4 @@
+import { tr, labelText } from "../i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MergeView } from "@codemirror/merge";
 import { EditorView, lineNumbers } from "@codemirror/view";
@@ -48,7 +49,7 @@ export function Compare({ t, c }: { t: Tab; c: Client }) {
           });
         }}
       >
-        Compare
+        {tr("Compare")}
       </button>
       {latest && (
         <dialog
@@ -62,25 +63,27 @@ export function Compare({ t, c }: { t: Tab; c: Client }) {
         >
           <div className="line">
             <select
-              aria-label="Compare against"
+              aria-label={tr("Compare against")}
               value={original ? "Original" : "Latest"}
               onChange={(e) => {
                 base(e.target.value === "Original");
               }}
             >
-              <option>Latest</option>
-              {t.saved && <option>Original</option>}
+              <option value="Latest">{tr("Latest")}</option>
+              {t.saved && <option value="Original">{tr("Original")}</option>}
             </select>{" "}
-            ↔ Current draft
+            {tr("↔ Current draft")}
             <select
-              aria-label="Compare field"
+              aria-label={tr("Compare field")}
               value={key}
               onChange={(e) => {
                 choose(e.target.value as typeof key);
               }}
             >
               {Object.keys(sections(t.item)).map((k) => (
-                <option key={k}>{k}</option>
+                <option key={k} value={k}>
+                  {labelText(k)}
+                </option>
               ))}
             </select>
             <button
@@ -89,7 +92,7 @@ export function Compare({ t, c }: { t: Tab; c: Client }) {
                 set(null);
               }}
             >
-              Keep editing
+              {tr("Keep editing")}
             </button>
           </div>
           <div ref={host} />

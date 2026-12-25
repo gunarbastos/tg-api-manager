@@ -29,7 +29,13 @@
         color: var(--ui-detail);
         background: none;
         border: none;
-        white-space: nowrap;
+
+        white-space: normal;
+        text-align: left;
+        overflow-wrap: anywhere;
+        svg {
+          flex: none;
+        }
         &:hover {
           background: var(--ui-hover);
         }

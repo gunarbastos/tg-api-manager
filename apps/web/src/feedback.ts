@@ -1,3 +1,4 @@
+import { tr, notice } from "./i18n";
 import type { WarningKey } from "../../../common/api/preferences";
 import { account } from "./account-preferences";
 import { platform, desktop, prefix, call } from "./platform";
@@ -40,7 +41,7 @@ export function saveFeedback(value: FeedbackOptions) {
     window.dispatchEvent(new Event("tgam-feedback"));
     return true;
   } catch {
-    toast("Couldn’t save remote content preferences.");
+    toast(tr("Couldn’t save remote content preferences."));
     return false;
   }
 }
@@ -50,13 +51,13 @@ export async function muteWarning(key: WarningKey) {
     await call("/settings", { preferences: { [key]: false } });
     account[key] = false;
   } catch {
-    toast("Couldn’t save this warning preference.");
+    toast(tr("Couldn’t save this warning preference."));
   }
 }
 function button(label: string, action: () => void) {
   const el = document.createElement("button");
   el.type = "button";
-  el.textContent = label;
+  el.textContent = notice(label);
   el.addEventListener("click", action);
   return el;
 }
@@ -81,21 +82,21 @@ export function decide(input: Decision) {
     }
     const dialog = document.createElement("dialog");
     dialog.className = "feedback-dialog";
-    dialog.setAttribute("aria-label", input.title);
+    dialog.setAttribute("aria-label", notice(input.title));
     if (!input.accept) dialog.setAttribute("role", "alertdialog");
     const title = document.createElement("h2");
-    title.textContent = input.title;
+    title.textContent = notice(input.title);
     dialog.append(title);
     if (input.message) {
       const detail = document.createElement("p");
-      detail.textContent = input.message;
+      detail.textContent = notice(input.message);
       dialog.append(detail);
     }
     for (const group of input.groups ?? []) {
       if (!group.items.length) continue;
       const heading = document.createElement("h3");
       heading.textContent =
-        group.title + " (" + String(group.items.length) + ")";
+        notice(group.title) + " (" + String(group.items.length) + ")";
       const list = document.createElement("ul");
       for (const text of group.items) {
         const item = document.createElement("li");
@@ -109,7 +110,7 @@ export function decide(input: Decision) {
       const label = document.createElement("label");
       label.className = "check";
       mute.type = "checkbox";
-      label.append(mute, "Don’t ask again for this warning");
+      label.append(mute, tr("Don’t ask again for this warning"));
       dialog.append(label);
     }
     const actions = document.createElement("footer");
@@ -161,7 +162,7 @@ export async function copyText(
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    problem(failure, "Copy failed");
+    problem(failure, tr("Copy failed"));
   }
 }
 export function clearFeedback() {
@@ -186,6 +187,7 @@ export function toast(
   action?: { label: string; run: () => void },
 ) {
   if (!message) return;
+  message = notice(message);
   const host = surface();
   let stack = host.querySelector<HTMLElement>(":scope > .feedback-stack");
   if (!stack) {
@@ -224,7 +226,7 @@ export function toast(
       }),
     );
   const close = button("×", dismiss);
-  close.setAttribute("aria-label", "Dismiss");
+  close.setAttribute("aria-label", tr("Dismiss"));
   item.append(close);
   item.addEventListener("pointerenter", () => {
     window.clearTimeout(timer);

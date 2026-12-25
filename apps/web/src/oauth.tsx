@@ -1,3 +1,4 @@
+import { notice, tr, labelText, locale } from "./i18n";
 import { account } from "./account-preferences";
 import { copyText, invalid, decide, problem, toast } from "./feedback";
 import { useEffect, useState } from "react";
@@ -30,7 +31,8 @@ export function Familiar({ c, t }: EditorProps) {
   return (
     <div className="narrow oauth">
       <h3 className="scope-heading">
-        Familiar destinations <small>Shared</small>
+        {tr("Familiar destinations") + " "}
+        <small>{tr("Shared")}</small>
       </h3>
       {t.item.kind === "folder" && (
         <label className="check">
@@ -41,13 +43,13 @@ export function Familiar({ c, t }: EditorProps) {
               update(e.target.checked ? undefined : []);
             }}
           />
-          Inherit from parent
+          {tr("Inherit from parent")}
         </label>
       )}
       {(settings.familiar || t.item.kind === "collection") && (
         <>
           <label>
-            API origins, one per line
+            {tr("API origins, one per line")}
             <textarea
               rows={3}
               placeholder="https://api.example.com"
@@ -94,7 +96,7 @@ function Configuration({
   ) {
     return (
       <label>
-        {label}
+        {labelText(label)}
         <input
           spellCheck={false}
           value={draft[key]}
@@ -118,8 +120,8 @@ function Configuration({
           const outer = el?.parentElement?.closest("details");
           if (outer) outer.open = true;
           invalid(
-            "Choose a parameter name that TGAM doesn’t manage.",
-            "#oauth-" + group + ' [aria-label="Key ' + String(index + 1) + '"]',
+            tr("Choose a parameter name that TGAM doesn’t manage."),
+            "#oauth-" + group + ' [data-key-row="' + String(index) + '"]',
           );
           return;
         }
@@ -135,7 +137,7 @@ function Configuration({
       choose(saved.id ?? "");
       close();
     } catch (err) {
-      problem(errorMessage(err), "Couldn’t save OAuth configuration");
+      problem(errorMessage(err), tr("Couldn’t save OAuth configuration"));
     } finally {
       wait(false);
     }
@@ -144,11 +146,14 @@ function Configuration({
   return (
     <Modal close={close}>
       <div className="oauth">
-        <h2>{initial.id ? "Edit" : "New"} OAuth configuration</h2>
+        <h2>
+          {initial.id ? tr("Edit") : tr("New")}
+          {" " + tr("OAuth configuration")}
+        </h2>
 
         {input("name", "Name")}
         <label>
-          Grant type
+          {tr("Grant type")}
           <select
             value={draft.grant}
             onChange={(e) => {
@@ -168,7 +173,9 @@ function Configuration({
             }}
           >
             {grants.map((g) => (
-              <option key={g}>{g}</option>
+              <option key={g} value={g}>
+                {labelText(g)}
+              </option>
             ))}
           </select>
         </label>
@@ -183,7 +190,8 @@ function Configuration({
           return (
             <div className="oauth-registration" key={key}>
               <label>
-                {title} client ID
+                {labelText(title)}
+                {" " + tr("client ID")}
                 <input
                   value={r.client}
                   onChange={(e) => {
@@ -192,7 +200,8 @@ function Configuration({
                 />
               </label>
               <label>
-                {title} authentication
+                {labelText(title)}
+                {" " + tr("authentication")}
                 <select
                   value={r.auth}
                   onChange={(e) => {
@@ -202,7 +211,9 @@ function Configuration({
                   {clientMethods
                     .filter((m) => m !== "none" || draft.grant !== grants[1])
                     .map((m) => (
-                      <option key={m}>{m}</option>
+                      <option key={m} value={m}>
+                        {labelText(m)}
+                      </option>
                     ))}
                 </select>
               </label>
@@ -211,7 +222,7 @@ function Configuration({
         })}
         {input("scope", "Scopes", "Space separated")}
         <details>
-          <summary>Advanced settings</summary>
+          <summary>{tr("Advanced settings")}</summary>
           {draft.grant === grants[0] && (
             <>
               {input(
@@ -225,7 +236,7 @@ function Configuration({
                 "Use Authorization URL",
               )}
               <label>
-                Desktop callback port (0 for automatic)
+                {tr("Desktop callback port (0 for automatic)")}
                 <input
                   type="number"
                   min="0"
@@ -273,11 +284,11 @@ function Configuration({
                 else confirm(true);
               }}
             >
-              {deleting ? "Confirm deletion" : "Delete"}
+              {deleting ? tr("Confirm deletion") : tr("Delete")}
             </button>
           )}
           <button disabled={busy} onClick={close}>
-            Cancel
+            {tr("Cancel")}
           </button>
           <button
             className="primary"
@@ -286,7 +297,7 @@ function Configuration({
               void save();
             }}
           >
-            Save configuration
+            {tr("Save configuration")}
           </button>
         </footer>
       </div>
@@ -297,7 +308,12 @@ type Operation = Omit<OAuthCommand, "item" | "environment">;
 function send(c: Client, t: Tab, input: Operation, signal?: AbortSignal) {
   return c.call<OAuthStatus>(
     "/oauth",
-    { item: t.item, environment: c.environmentFor(t.item), ...input },
+    {
+      item: t.item,
+      environment: c.environmentFor(t.item),
+      ...input,
+      language: locale(),
+    },
     "POST",
     signal,
   );
@@ -327,9 +343,9 @@ export function PrivateSettings({
       clearsGrant &&
       account.warnAuthorization &&
       !(await decide({
-        title: "Clear current authorization?",
-        message: "You’ll need to authorize again.",
-        accept: "Save",
+        title: tr("Clear current authorization?"),
+        message: tr("You’ll need to authorize again."),
+        accept: tr("Save"),
         optOut: "warnAuthorization",
       }))
     )
@@ -345,14 +361,38 @@ export function PrivateSettings({
   return (
     <Modal close={close}>
       <div className="oauth">
-        <h2>Personal credentials · {desktop ? "Desktop" : "Server"}</h2>
-        <p>Client ID · {status.client}</p>
-        <p>Token endpoint · {status.token}</p>
-        {status.authorization && <p>Authorization · {status.authorization}</p>}
-        {status.device && <p>Device endpoint · {status.device}</p>}
-        {status.revoke && <p>Revocation · {status.revoke}</p>}
+        <h2>
+          {tr("Personal credentials ·") + " "}
+          {desktop ? tr("Desktop") : tr("Server")}
+        </h2>
+        <p>
+          {tr("Client ID ·") + " "}
+          {status.client}
+        </p>
+        <p>
+          {tr("Token endpoint ·") + " "}
+          {status.token}
+        </p>
+        {status.authorization && (
+          <p>
+            {tr("Authorization ·") + " "}
+            {status.authorization}
+          </p>
+        )}
+        {status.device && (
+          <p>
+            {tr("Device endpoint ·") + " "}
+            {status.device}
+          </p>
+        )}
+        {status.revoke && (
+          <p>
+            {tr("Revocation ·") + " "}
+            {status.revoke}
+          </p>
+        )}
         <label>
-          Client secret
+          {tr("Client secret")}
           <input
             autoComplete="new-password"
             type="password"
@@ -360,8 +400,8 @@ export function PrivateSettings({
             value={secret}
             placeholder={
               status.hasSecret
-                ? "Leave blank to keep current secret"
-                : "Optional for public clients"
+                ? tr("Leave blank to keep current secret")
+                : tr("Optional for public clients")
             }
             onChange={(e) => {
               set(e.target.value);
@@ -377,7 +417,7 @@ export function PrivateSettings({
                 erase(e.target.checked);
               }}
             />
-            Remove saved secret
+            {tr("Remove saved secret")}
           </label>
         )}
         <label className="check">
@@ -388,7 +428,7 @@ export function PrivateSettings({
               check(e.target.checked);
             }}
           />
-          Verify OAuth endpoint certificates
+          {tr("Verify OAuth endpoint certificates")}
         </label>
         <label className="check">
           <input
@@ -398,17 +438,17 @@ export function PrivateSettings({
               allow(e.target.checked);
             }}
           />
-          Allow HTTP for development
+          {tr("Allow HTTP for development")}
         </label>
         <footer>
-          <button onClick={close}>Cancel</button>
+          <button onClick={close}>{tr("Cancel")}</button>
           <button
             className="primary"
             onClick={() => {
               void commit();
             }}
           >
-            Save privately
+            {tr("Save privately")}
           </button>
         </footer>
       </div>
@@ -440,30 +480,46 @@ function Details({
       if (!token) throw Error();
       if (copy) {
         await navigator.clipboard.writeText(token);
-        toast("Copied");
+        toast(tr("Copied"));
       } else reveal(token);
     } catch {
-      problem(copy ? "Couldn’t copy the token." : "Couldn’t access the token.");
+      problem(
+        copy
+          ? tr("Couldn’t copy the token.")
+          : tr("Couldn’t access the token."),
+      );
     }
   }
   return (
     <Modal close={close}>
       <div className="oauth">
-        <h2>Bearer token</h2>
-        <p>Client · {status.client}</p>
-        <p>Acquired · {new Date(status.acquired ?? 0).toLocaleString()}</p>
+        <h2>{tr("Bearer token")}</h2>
         <p>
-          Expires ·{" "}
-          {status.expires
-            ? new Date(status.expires).toLocaleString()
-            : "Unknown"}
+          {tr("Client ·") + " "}
+          {status.client}
         </p>
-        <p>Scopes · {status.scope || "Unspecified"}</p>
-        <p>Renewal · {status.refreshable ? "Available" : "Unavailable"}</p>
+        <p>
+          {tr("Acquired ·") + " "}
+          {new Date(status.acquired ?? 0).toLocaleString(locale())}
+        </p>
+        <p>
+          {tr("Expires ·")}{" "}
+          {status.expires
+            ? new Date(status.expires).toLocaleString(locale())
+            : tr("Unknown")}
+        </p>
+        <p>
+          {tr("Scopes ·") + " "}
+          {status.scope || tr("Unspecified")}
+        </p>
+        <p>
+          {tr("Renewal ·") + " "}
+          {status.refreshable ? tr("Available") : tr("Unavailable")}
+        </p>
         <textarea
           readOnly
           rows={3}
-          aria-label="Access token"
+          aria-label={tr("Access token")}
           value={value || "••••••••"}
         />
 
@@ -474,16 +530,16 @@ function Details({
               else void read(false);
             }}
           >
-            {value ? "Hide" : "Reveal"}
+            {value ? tr("Hide") : tr("Reveal")}
           </button>
           <button
             onClick={() => {
               void read(true);
             }}
           >
-            Copy token
+            {tr("Copy token")}
           </button>
-          <button onClick={close}>Close</button>
+          <button onClick={close}>{tr("Close")}</button>
         </footer>
       </div>
     </Modal>
@@ -592,7 +648,7 @@ function Panel({
       const call = (op: Operation) =>
         c.call<OAuthStatus>(
           "/oauth",
-          { ...context, stamp: status.stamp, ...op },
+          { ...context, stamp: status.stamp, ...op, language: locale() },
           "POST",
           signal,
         );
@@ -612,7 +668,8 @@ function Panel({
       }
       update(s);
     } catch (err) {
-      if (!signal.aborted) problem(errorMessage(err), "Authorization failed");
+      if (!signal.aborted)
+        problem(errorMessage(err), tr("Authorization failed"));
       if (attempt)
         void c
           .call("/oauth", { ...context, op: "cancel", attempt })
@@ -633,7 +690,7 @@ function Panel({
     <div className="narrow oauth">
       <div className="oauth-line">
         <label>
-          Configuration
+          {tr("Configuration")}
           <select
             disabled={inherited || busy}
             value={id}
@@ -641,7 +698,7 @@ function Panel({
               choose(e.target.value);
             }}
           >
-            <option value="">Select a configuration</option>
+            <option value="">{tr("Select a configuration")}</option>
             {c.library.oauth?.map((cfg) => (
               <option key={cfg.id} value={cfg.id}>
                 {cfg.name}
@@ -657,7 +714,7 @@ function Panel({
                 show(config);
               }}
             >
-              Edit
+              {tr("Edit")}
             </button>
             <button
               disabled={busy}
@@ -665,7 +722,7 @@ function Panel({
                 show(blankOAuth());
               }}
             >
-              + New
+              {tr("+ New")}
             </button>
           </>
         )}
@@ -683,14 +740,15 @@ function Panel({
       {config && (
         <>
           <p className="note">
-            {config.grant} · {desktop ? "Desktop" : "Server"} ·{" "}
+            {labelText(config.grant)} · {desktop ? tr("Desktop") : tr("Server")}{" "}
+            ·{" "}
             {c.library.entries.find((e) => e.id === c.environment)?.name ??
-              "No environment"}
+              tr("No environment")}
           </p>
           {callback && (
             <div className="oauth-line">
               <label>
-                Callback URL
+                {tr("Callback URL")}
                 <input readOnly value={callback} />
               </label>
               <button
@@ -698,7 +756,7 @@ function Panel({
                   void copyText(callback);
                 }}
               >
-                Copy
+                {tr("Copy")}
               </button>
             </div>
           )}
@@ -712,32 +770,35 @@ function Panel({
                 }
               >
                 {busy
-                  ? "Authorization in progress…"
+                  ? tr("Authorization in progress…")
                   : status.changed
-                    ? "Configuration changed"
+                    ? tr("Configuration changed")
                     : active
                       ? remaining === null
-                        ? "Authorized · Expiry unknown"
+                        ? tr("Authorized · Expiry unknown")
                         : remaining <= 0
-                          ? "Token expired"
-                          : "Authorized · Expires in " +
+                          ? tr("Token expired")
+                          : tr("Authorized · Expires in") +
+                            " " +
                             (remaining >= 60
                               ? String(Math.floor(remaining / 60)) + "m "
                               : "") +
                             String(remaining % 60) +
                             "s"
-                      : "No token acquired"}
+                      : tr("No token acquired")}
               </p>
               {status.uncertain && (
                 <p className="warning">
-                  Refresh could not be confirmed. Get a replacement token before
-                  renewing again.
+                  {tr(
+                    "Refresh could not be confirmed. Get a replacement token before renewing again.",
+                  )}
                 </p>
               )}
               {status.scope && <p>{status.scope}</p>}
               {flow?.status?.code && (
                 <p>
-                  Device code <strong>{flow.status.code}</strong>{" "}
+                  {tr("Device code") + " "}
+                  <strong>{flow.status.code}</strong>{" "}
                   <button
                     className="mini"
                     onClick={() => {
@@ -745,10 +806,13 @@ function Panel({
                       void copyText(code);
                     }}
                   >
-                    Copy code
+                    {tr("Copy code")}
                   </button>{" "}
-                  · {flow.status.url} · Expires{" "}
-                  {new Date(flow.status.expires ?? 0).toLocaleTimeString()}
+                  · {flow.status.url}
+                  {" " + tr("· Expires")}{" "}
+                  {new Date(flow.status.expires ?? 0).toLocaleTimeString(
+                    locale(),
+                  )}
                 </p>
               )}
               {flow?.status?.url && !desktop && (
@@ -761,7 +825,7 @@ function Panel({
                     );
                   }}
                 >
-                  Open authorization page
+                  {tr("Open authorization page")}
                 </button>
               )}
               <div className="oauth-buttons">
@@ -772,7 +836,7 @@ function Panel({
                       flow.controller.abort();
                     }}
                   >
-                    Cancel authorization
+                    {tr("Cancel authorization")}
                   </button>
                 ) : (
                   <>
@@ -783,7 +847,7 @@ function Panel({
                         void run({ op: "get" });
                       }}
                     >
-                      {active ? "Replace token" : "Get token"}
+                      {active ? tr("Replace token") : tr("Get token")}
                     </button>
                     <button
                       disabled={!status.refreshable}
@@ -791,7 +855,7 @@ function Panel({
                         void run({ op: "refresh" });
                       }}
                     >
-                      Refresh
+                      {tr("Refresh")}
                     </button>
                     <button
                       disabled={!active}
@@ -799,7 +863,7 @@ function Panel({
                         open("details");
                       }}
                     >
-                      Details
+                      {tr("Details")}
                     </button>
                     {active && (
                       <button
@@ -807,7 +871,7 @@ function Panel({
                           open("remove");
                         }}
                       >
-                        Remove
+                        {tr("Remove")}
                       </button>
                     )}
                     {active && status.revoke && (
@@ -816,7 +880,7 @@ function Panel({
                           open("revoke");
                         }}
                       >
-                        Revoke
+                        {tr("Revoke")}
                       </button>
                     )}
                   </>
@@ -831,7 +895,7 @@ function Panel({
                     void run({ op: "settings", auto: e.target.checked });
                   }}
                 />
-                Automatically refresh before sending
+                {tr("Automatically refresh before sending")}
               </label>
               <button
                 disabled={busy}
@@ -839,7 +903,7 @@ function Panel({
                   open("personal");
                 }}
               >
-                Personal credentials
+                {tr("Personal credentials")}
               </button>
               {panel === "personal" && (
                 <PrivateSettings
@@ -862,11 +926,13 @@ function Panel({
                 <Modal close={close}>
                   <p>
                     {panel === "remove"
-                      ? "Remove this token here? It may remain valid at the provider."
-                      : "Ask the provider to revoke this authorization?"}
+                      ? tr(
+                          "Remove this token here? It may remain valid at the provider.",
+                        )
+                      : tr("Ask the provider to revoke this authorization?")}
                   </p>
                   <footer>
-                    <button onClick={close}>Cancel</button>
+                    <button onClick={close}>{tr("Cancel")}</button>
                     <button
                       onClick={() => {
                         void run({
@@ -875,14 +941,14 @@ function Panel({
                         close();
                       }}
                     >
-                      Confirm
+                      {tr("Confirm")}
                     </button>
                   </footer>
                 </Modal>
               )}
             </>
           )}
-          <div role="alert">{failure}</div>
+          <div role="alert">{notice(failure)}</div>
         </>
       )}
     </div>

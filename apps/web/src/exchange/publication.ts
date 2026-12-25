@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { Book, Snapshot, Unit } from "../../../../common/api/interchange";
 import type { Item } from "../../../../common/api/rest";
 import type { Client, Tab } from "../client";
@@ -145,16 +146,16 @@ export function exportZip(c: Client, id: string) {
     if (
       drafts.length &&
       !(await decide({
-        title: "Export the saved version?",
-        message: "Unsaved changes won’t be in the ZIP.",
+        title: tr("Export the saved version?"),
+        message: tr("Unsaved changes won’t be in the ZIP."),
         groups: [
           {
             title: "Unsaved",
             items: drafts.map((t) => t.item.name || "Untitled"),
           },
         ],
-        cancel: "Cancel",
-        accept: "Export saved",
+        cancel: tr("Cancel"),
+        accept: tr("Export saved"),
       }))
     )
       return;

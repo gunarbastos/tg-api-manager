@@ -1,3 +1,4 @@
+import { notice, tr, labelText } from "../i18n";
 import { account } from "../account-preferences";
 import { useMemo, useState } from "react";
 import type { Snapshot } from "../../../../common/api/interchange";
@@ -139,7 +140,7 @@ export function ExportFlow({
             exportOptions({ format: initial.format });
           }
         });
-      } else problem(message, "Cannot export selection");
+      } else problem(message, tr("Cannot export selection"));
     }
   }
   const exported = result?.exported;
@@ -156,7 +157,7 @@ export function ExportFlow({
           setView(label);
         }}
       >
-        {label}
+        {labelText(label)}
         {count !== undefined && <span>{count}</span>}
       </button>
     );
@@ -226,19 +227,19 @@ export function ExportFlow({
       <header>
         <b>
           {result
-            ? "Review export"
+            ? tr("Review export")
             : mode.view === "ZIP"
-              ? "Export Swagger UI"
-              : "Export"}
+              ? tr("Export Swagger UI")
+              : tr("Export")}
         </b>
-        <span>{result ? "2 of 2" : "1 of 2"}</span>
+        <span>{result ? tr("2 of 2") : tr("1 of 2")}</span>
       </header>
       {!result ? (
         <div className="grid" key="selection">
           <div className="export-options">
             {mode.view === "Export" ? (
               <label>
-                Format
+                {tr("Format")}
                 {select(settings.format, formats, (v) => {
                   const format = v as ExportOptions["format"];
                   const publishing =
@@ -254,14 +255,14 @@ export function ExportFlow({
               <b>{settings.format}</b>
             )}
             <details open>
-              <summary>Options</summary>
+              <summary>{tr("Options")}</summary>
               {check("Review sensitive values", sensitive, (on) => {
                 reset();
                 inspect(on);
               })}
               {!settings.format.startsWith("TGAM") && (
                 <label>
-                  JSON comments{" "}
+                  {tr("JSON comments")}{" "}
                   {select(
                     settings.comments ?? "Source",
                     ["Source", "Effective"],
@@ -289,7 +290,7 @@ export function ExportFlow({
                 settings.format !== "Swagger UI ZIP" && (
                   <>
                     <label>
-                      Structure
+                      {tr("Structure")}
                       {select(
                         settings.strategy,
                         ["Preserve hierarchy", "Flatten"],
@@ -301,7 +302,7 @@ export function ExportFlow({
                     {!settings.format.startsWith("TGAM") && (
                       <>
                         <label>
-                          OAuth registration
+                          {tr("OAuth registration")}
                           {select(
                             settings.registration,
                             ["", "Web", "Desktop"],
@@ -319,7 +320,7 @@ export function ExportFlow({
                         )}
                       </>
                     )}
-                    <h3>Exclude</h3>
+                    <h3>{tr("Exclude")}</h3>
                     {[
                       "Variables",
                       "Scripts",
@@ -360,7 +361,7 @@ export function ExportFlow({
         <div className="grid" key="review" inert={busy}>
           <div className="export-summary">
             <b>{settings.format}</b>
-            <nav aria-label="Export review">
+            <nav aria-label={tr("Export review")}>
               {section("Included items", result.exported.included.size)}
               {sensitive && section("Sensitive values", findings.length)}
               {!!imageKeys.length &&
@@ -403,16 +404,19 @@ export function ExportFlow({
               <>
                 {result.exported.issues.map((issue, i) => (
                   <p className="warning" key={i}>
-                    {issue}
+                    {notice(issue)}
                   </p>
                 ))}
                 {!!result.skipped.length && (
                   <>
-                    <h3>Not included in {settings.format}</h3>
+                    <h3>
+                      {tr("Not included in") + " "}
+                      {settings.format}
+                    </h3>
                     <ul>
                       {result.skipped.map((item) => (
                         <li key={item.id}>
-                          {item.name} · {item.kind}
+                          {item.name} · {labelText(item.kind)}
                         </li>
                       ))}
                     </ul>
@@ -422,7 +426,7 @@ export function ExportFlow({
             )}
             {view === "Output" && (
               <Code
-                label="Export preview"
+                label={tr("Export preview")}
                 value={result.exported.source}
                 lang={result.exported.yaml ? "YAML" : "JSON"}
               />
@@ -443,10 +447,11 @@ export function ExportFlow({
           {result
             ? filename
             : String(new Set([...selected, ...(required ?? [])]).size) +
-              " selected"}
+              " " +
+              tr("selected")}
         </span>
         <button disabled={busy} onClick={close}>
-          Cancel
+          {tr("Cancel")}
         </button>
         <button
           disabled={busy || !result}
@@ -454,7 +459,7 @@ export function ExportFlow({
             setResult(undefined);
           }}
         >
-          Back
+          {tr("Back")}
         </button>
         <button
           className="primary"
@@ -466,7 +471,11 @@ export function ExportFlow({
           }}
         >
           <span>
-            {busy ? "Working…" : !result ? reviewLabel : "Export file"}
+            {busy
+              ? tr("Working…")
+              : !result
+                ? labelText(reviewLabel)
+                : tr("Export file")}
           </span>
         </button>
       </footer>
@@ -487,7 +496,7 @@ export function ImageReview({
     <>
       {embedded.map((url, i) => (
         <div key={i}>
-          <img alt="Embedded raster" width="80" src={url} />
+          <img alt={tr("Embedded raster")} width="80" src={url} />
           {check(
             "Approve embedded image " + String(i + 1),
             approved.includes(url),

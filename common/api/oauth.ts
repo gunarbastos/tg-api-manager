@@ -93,6 +93,7 @@ export interface Plan
   callback: string;
 }
 export interface OAuthCommand {
+  language?: import("./languages.js").Language;
   item: Item;
   environment: string | null;
   op:

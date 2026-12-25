@@ -6,7 +6,7 @@ dialog:has(.settings) {
 }
 .settings {
   display: grid;
-  grid-template-columns: 175px minmax(0, 1fr);
+  grid-template-columns: 195px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: min(680px, 92dvh);
   font-size: 13px;
@@ -25,7 +25,7 @@ dialog:has(.settings) {
   .settings-top {
     border-bottom: 1px solid var(--ui-line);
     h2 {
-      flex: 0 0 155px;
+      flex: 0 0 175px;
     }
   }
   > footer {
@@ -99,6 +99,12 @@ dialog:has(.settings) {
     button {
       justify-content: flex-start;
       gap: 10px;
+      white-space: normal;
+      text-align: left;
+      overflow-wrap: anywhere;
+      svg {
+        flex: none;
+      }
       padding: 8px 10px;
       color: var(--ui-detail);
       border-color: transparent;

@@ -1,3 +1,4 @@
+import { formatNumber, quantity, notice, tr, labelText, locale } from "../i18n";
 import { account } from "../account-preferences";
 import { decide as ask, problem, toast } from "../feedback";
 import { reviewList, refreshAnalysis } from "./analysis";
@@ -77,7 +78,10 @@ function Templates({
   );
   return missing.size ? (
     <details>
-      <summary>{missing.size} variables outside this definition</summary>
+      <summary>
+        {missing.size}
+        {" " + tr("variables outside this definition")}
+      </summary>
 
       {[...missing].map((k) => (
         <div className="x-row" key={k}>
@@ -97,7 +101,8 @@ function Templates({
                 });
               }}
             >
-              Add to {scope.name}
+              {tr("Add to") + " "}
+              {scope.name}
             </button>
           )}
         </div>
@@ -150,9 +155,9 @@ function ImportSource({
           load(e.dataTransfer.files);
         }}
       >
-        Drop JSON or YAML files here
+        {tr("Drop JSON or YAML files here")}
         <input
-          aria-label="Import files"
+          aria-label={tr("Import files")}
           type="file"
           multiple
           disabled={busy}
@@ -162,7 +167,7 @@ function ImportSource({
           }}
         />
         <details>
-          <summary>Folder with references</summary>
+          <summary>{tr("Folder with references")}</summary>
           <input
             type="file"
             multiple
@@ -176,19 +181,19 @@ function ImportSource({
         </details>
       </div>
       <details className="paste-source">
-        <summary>Paste JSON or YAML</summary>
+        <summary>{tr("Paste JSON or YAML")}</summary>
         <Code
-          label="Paste JSON or YAML"
+          label={tr("Paste JSON or YAML")}
           lang={/^\s*[[{]/.test(paste) ? "JSON" : "YAML"}
           value={paste}
           set={type}
         />
         <button className="primary" disabled={!paste.trim()} onClick={analyze}>
-          Analyze
+          {tr("Analyze")}
         </button>
       </details>
       <details className="import-options">
-        <summary>Import options</summary>
+        <summary>{tr("Import options")}</summary>
         {check("Review sensitive values", reviewValues, inspect)}
         {check(
           "Infer Content-Type for vendor bodies",
@@ -209,26 +214,26 @@ function ImportSource({
         })}
         <div className="option-fields">
           <label>
-            OpenAPI grouping
+            {tr("OpenAPI grouping")}
             {select(options.group, ["Tags", "Paths", "Flat"], (v) => {
               configure({ group: v as Options["group"] });
             })}
           </label>
           <label>
-            URL differences
+            {tr("URL differences")}
             <select
               value={options.url}
               onChange={(e) => {
                 configure({ url: e.target.value as Options["url"] });
               }}
             >
-              <option>Ask</option>
-              <option value="Raw">Use URL</option>
-              <option value="Structured">Use qryParams</option>
+              <option value="Ask">{tr("Ask")}</option>
+              <option value="Raw">{tr("Use URL")}</option>
+              <option value="Structured">{tr("Use qryParams")}</option>
             </select>
           </label>
           <label>
-            OAuth registration
+            {tr("OAuth registration")}
             {select(
               options.registration,
               ["Both", "Web", "Desktop"],
@@ -238,7 +243,7 @@ function ImportSource({
             )}
           </label>
           <label>
-            Stable OpenAPI identity (optional)
+            {tr("Stable OpenAPI identity (optional)")}
             <input
               value={options.apiKey}
               onChange={(e) => {
@@ -255,26 +260,26 @@ function ImportSource({
               apply(options, reviewValues);
             }}
           >
-            Apply
+            {tr("Apply")}
           </button>
           {changed && (
             <span className="tag">
               {hasPreview
-                ? "Refresh the current preview"
-                : "Use for the next analysis"}
+                ? tr("Refresh the current preview")
+                : tr("Use for the next analysis")}
             </span>
           )}
         </div>
       </details>
       <label>
-        Destination
+        {tr("Destination")}
         <select
           value={destination}
           onChange={(e) => {
             into(e.target.value);
           }}
         >
-          <option value="">Workspace</option>
+          <option value="">{tr("Workspace")}</option>
           {items
             .filter((i) => ["folder", "collection"].includes(i.kind))
             .map((i) => (
@@ -307,9 +312,9 @@ function Rename({
       }}
     >
       <label>
-        Name
+        {tr("Name")}
         <input
-          aria-label="Item name"
+          aria-label={tr("Item name")}
           maxLength={150}
           value={draft}
           onChange={(e) => {
@@ -318,7 +323,7 @@ function Rename({
         />
       </label>
       <button type="submit" disabled={!valid}>
-        Save name
+        {tr("Save name")}
       </button>
     </form>
   );
@@ -335,10 +340,10 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       problem(
         message,
         mode.view === "Import"
-          ? "Import failed"
+          ? tr("Import failed")
           : exporting
-            ? "Export failed"
-            : "Exchange failed",
+            ? tr("Export failed")
+            : tr("Exchange failed"),
       );
   }
   const busy = working || parsing;
@@ -481,7 +486,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         return;
       }
       if (!fresh.items.length && !fresh.remote.length) {
-        toast("No supported items found.");
+        toast(tr("No supported items found."));
         return;
       }
       const next =
@@ -741,7 +746,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           openView(label);
         }}
       >
-        {label}
+        {labelText(label)}
         {count !== undefined && " (" + String(count) + ")"}
       </button>
     );
@@ -767,11 +772,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         ) : (
           <>
             <header>
-              <b>{fatal ? "Cannot load workspace" : "Loading…"}</b>
+              <b>{fatal ? tr("Cannot load workspace") : tr("Loading…")}</b>
             </header>
-            {fatal && <p className="blocked">{fatal}</p>}
+            {fatal && <p className="blocked">{notice(fatal)}</p>}
             <footer>
-              <button onClick={close}>{fatal ? "Close" : "Cancel"}</button>
+              <button onClick={close}>
+                {fatal ? tr("Close") : tr("Cancel")}
+              </button>
             </footer>
           </>
         )}
@@ -787,11 +794,11 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       }}
     >
       <header>
-        <b>{logs ? "Import history" : "Import"}</b>
+        <b>{logs ? tr("Import history") : tr("Import")}</b>
         <span>
           {snapshot
-            ? "Workspace revision " + String(snapshot.version)
-            : "Loading…"}
+            ? tr("Workspace revision") + " " + String(snapshot.version)
+            : tr("Loading…")}
         </span>
         {importing && batch && !sourcing && (
           <button
@@ -800,12 +807,12 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               changeSource(true);
             }}
           >
-            Change source
+            {tr("Change source")}
           </button>
         )}
         {!importing && (
           <button disabled={busy && !parsing} onClick={close}>
-            Cancel
+            {tr("Cancel")}
           </button>
         )}
       </header>
@@ -813,7 +820,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         <div className="source-stage">
           {batch && (
             <p className="source-label">
-              Current source · {sources.map((f) => f.name).join(", ")}
+              {tr("Current source ·") + " "}
+              {sources.map((f) => f.name).join(", ")}
             </p>
           )}
 
@@ -857,8 +865,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 <div className="list-tools">
                   <input
                     type="search"
-                    aria-label="Search items"
-                    placeholder="Search items"
+                    aria-label={tr("Search items")}
+                    placeholder={tr("Search items")}
                     value={search}
                     onChange={(e) => {
                       setSearch(e.target.value);
@@ -866,7 +874,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     }}
                   />
                   <select
-                    aria-label="Filter items"
+                    aria-label={tr("Filter items")}
                     value={currentFilter}
                     onChange={(e) => {
                       setFilter(e.target.value);
@@ -875,13 +883,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   >
                     {[...counts].map(([key, count]) => (
                       <option value={key} key={key} disabled={!count}>
-                        {key} ({count})
+                        {labelText(key)} ({formatNumber(count)})
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="item-list" ref={list}>
-                  {!visible.length && <p>No matching items</p>}
+                  {!visible.length && <p>{tr("No matching items")}</p>}
                   {visible.map((entry) => (
                     <div
                       key={entry.id}
@@ -896,22 +904,25 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       >
                         <span>
                           {entry.name}
-                          {entry.description && (
-                            <small>{entry.description}</small>
+                          {entry.childCount !== undefined && (
+                            <small>
+                              {labelText(entry.row.item.kind)} ·{" "}
+                              {quantity("items", entry.childCount)}
+                            </small>
                           )}
                         </span>
                         {!!entry.issues.length && (
                           <span
                             role="img"
                             className="warning"
-                            aria-label="Script warnings"
-                            title="Script warnings"
+                            aria-label={tr("Script warnings")}
+                            title={tr("Script warnings")}
                           >
                             ⚠
                           </span>
                         )}
                         <span className={entry.blocked ? "blocked" : "tag"}>
-                          {entry.status}
+                          {labelText(entry.status)}
                         </span>
                       </button>
                     </div>
@@ -922,7 +933,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           </div>
           <div ref={details} className={importing ? "review-pane" : undefined}>
             {importing && batch && (
-              <nav className="review-views" aria-label="Import review">
+              <nav className="review-views" aria-label={tr("Import review")}>
                 {!!rows.length && viewButton("Item")}
                 {viewButton("References", batch.remote.length)}
                 {sensitive && viewButton("Sensitive values")}
@@ -931,28 +942,30 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             )}
             {importing && planned.error && (
               <p className="blocked" role="status">
-                {planned.error}
+                {notice(planned.error)}
               </p>
             )}
             {!!drafts.length && (
               <p className="warning drafts">
-                Unsaved changes · {drafts.map((t) => t.item.name).join(", ")}
+                {tr("Unsaved changes ·") + " "}
+                {drafts.map((t) => t.item.name).join(", ")}
               </p>
             )}
             {(!importing || activeView === "Import log") &&
               issues.map((x, n) => (
                 <p className="warning" key={n}>
-                  {x}
+                  {notice(x)}
                 </p>
               ))}
             {logs ? (
               history.length ? (
                 history.map((h) => (
                   <article key={h.id}>
-                    {h.label} · {new Date(h.created).toLocaleString()} ·
-                    Revision {h.version}{" "}
+                    {h.label} · {new Date(h.created).toLocaleString(locale())}
+                    {" " + tr("· Revision") + " "}
+                    {h.version}{" "}
                     {h.undone
-                      ? "Undone"
+                      ? tr("Undone")
                       : h.version === snapshot?.version && (
                           <button
                             disabled={busy || !!drafts.length}
@@ -969,13 +982,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                               });
                             }}
                           >
-                            Undo import
+                            {tr("Undo import")}
                           </button>
                         )}
                   </article>
                 ))
               ) : (
-                "No imports yet."
+                tr("No imports yet.")
               )
             ) : (
               <>
@@ -1005,11 +1018,14 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                           });
                         }}
                       >
-                        Fetch once via {desktop ? "desktop" : "server"}
+                        {tr("Fetch once via") + " "}
+                        {desktop ? tr("desktop") : tr("server")}
                       </button>
                     </article>
                   ))}
-                {activeView === "Item" && !row && <p>No matching items</p>}
+                {activeView === "Item" && !row && (
+                  <p>{tr("No matching items")}</p>
+                )}
                 {activeView === "Sensitive values" && sensitive && valuePanel}
                 {row && (
                   <article
@@ -1017,20 +1033,23 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     hidden={activeView !== "Item"}
                   >
                     <b>
-                      {row.item.kind} · {choices[focus]?.name || row.item.name}
+                      {labelText(row.item.kind)} ·{" "}
+                      {choices[focus]?.name || row.item.name}
                     </b>{" "}
                     <span className={selectedItem.blocked ? "blocked" : "tag"}>
-                      {selectedItem.status}
+                      {labelText(selectedItem.status)}
                     </span>
-                    {row.blocked && <p className="blocked">{row.blocked}</p>}
+                    {row.blocked && (
+                      <p className="blocked">{notice(row.blocked)}</p>
+                    )}
                     {selectedItem.draft && (
-                      <p className="blocked">Unsaved changes</p>
+                      <p className="blocked">{tr("Unsaved changes")}</p>
                     )}
                     {mismatch && (
                       <article className="url-choice">
                         <p>URL</p>
                         <pre>{mismatch.raw}</pre>
-                        <p>URL using qryParams</p>
+                        <p>{tr("URL using qryParams")}</p>
                         <pre>{mismatch.structured}</pre>
                         <div className="x-row">
                           <button
@@ -1038,14 +1057,14 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                               resolveUrl(true);
                             }}
                           >
-                            Use URL
+                            {tr("Use URL")}
                           </button>
                           <button
                             onClick={() => {
                               resolveUrl(false);
                             }}
                           >
-                            Use qryParams
+                            {tr("Use qryParams")}
                           </button>
                         </div>
                       </article>
@@ -1055,12 +1074,12 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                         <strong className="warning">
                           ⚠{" "}
                           {issue.phase === "pre"
-                            ? "Pre-request"
-                            : "Post-response"}{" "}
-                          script
+                            ? tr("Pre-request")
+                            : tr("Post-response")}{" "}
+                          {tr("script")}
                         </strong>
                         <pre>{issue.expression}</pre>
-                        <p>{issue.message}</p>
+                        <p>{notice(issue.message)}</p>
                       </article>
                     ))}
                     <div className="x-row">
@@ -1085,7 +1104,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       )}
                       {!row.deletion && row.item.kind !== "workspace" && (
                         <select
-                          aria-label="Associate with existing"
+                          aria-label={tr("Associate with existing")}
                           value={choices[focus]?.target ?? ""}
                           onChange={(e) => {
                             choose({
@@ -1095,7 +1114,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                             advance();
                           }}
                         >
-                          <option value="">Automatic identity</option>
+                          <option value="">{tr("Automatic identity")}</option>
                           {items
                             .filter((i) => i.kind === row.item.kind)
                             .map((i) => (
@@ -1124,7 +1143,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                         u.kind === "environment") &&
                       batch && (
                         <label>
-                          Parent
+                          {tr("Parent")}
                           <select
                             value={
                               u.kind === "environment" &&
@@ -1152,13 +1171,16 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                               <>
                                 {!u.parent && (
                                   <option value="" disabled>
-                                    Default · {path(row.item.parent)}
+                                    {tr("Default ·") + " "}
+                                    {path(row.item.parent)}
                                   </option>
                                 )}
-                                <option value="workspace">Workspace</option>
+                                <option value="workspace">
+                                  {tr("Workspace")}
+                                </option>
                               </>
                             ) : (
-                              <option value="">Use destination</option>
+                              <option value="">{tr("Use destination")}</option>
                             )}
                             {[
                               ...batch.items,
@@ -1184,7 +1206,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       <article key={d.path}>
                         <strong>{d.path}</strong>
                         <details>
-                          <summary>Common base</summary>
+                          <summary>{tr("Common base")}</summary>
                           <pre>{json(d.base)}</pre>
                         </details>
                         <div className="versions">
@@ -1215,7 +1237,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                                     });
                                 }}
                               >
-                                Use {side}
+                                {tr("Use") + " "}
+                                {labelText(side)}
                               </button>
                             </div>
                           ))}
@@ -1231,7 +1254,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       />
                     )}
                     <details>
-                      <summary>Local and proposed versions</summary>
+                      <summary>{tr("Local and proposed versions")}</summary>
                       <div className="versions">
                         <pre>{json(row.local)}</pre>
                         <pre>{json(row.result ?? row.local)}</pre>
@@ -1255,16 +1278,19 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       >
         {fatal ? (
           <>
-            <h3>Cannot load workspace</h3>
-            <p>{fatal}</p>
-            <button onClick={close}>Close</button>
+            <h3>{tr("Cannot load workspace")}</h3>
+            <p>{notice(fatal)}</p>
+            <button onClick={close}>{tr("Close")}</button>
           </>
         ) : (
           <>
-            <h3>Confirm import</h3>
+            <h3>{tr("Confirm import")}</h3>
             {overwrites > 0 && (
               <details>
-                <summary>Update {overwrites}</summary>
+                <summary>
+                  {tr("Update") + " "}
+                  {overwrites}
+                </summary>
                 <ul>
                   {rows
                     .filter((r) => r.local && r.result)
@@ -1276,7 +1302,10 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             )}
             {!!out?.remove.length && (
               <details>
-                <summary>Delete {out.remove.length}</summary>
+                <summary>
+                  {tr("Delete") + " "}
+                  {out.remove.length}
+                </summary>
                 <ul>
                   {out.remove.map((id) => (
                     <li key={id}>{path(id)}</li>
@@ -1289,7 +1318,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 confirmation.current?.close();
               }}
             >
-              Back to review
+              {tr("Back to review")}
             </button>
             <button
               className="primary"
@@ -1298,28 +1327,31 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 task(() => commit());
               }}
             >
-              Confirm import
+              {tr("Confirm import")}
             </button>
           </>
         )}
       </dialog>
       <footer>
-        {sourcing && busy && <span>Analyzing…</span>}
+        {sourcing && busy && <span>{tr("Analyzing…")}</span>}
         {!sourcing && out && (
           <span>
             {!actionable && !problems ? (
-              "No changes to apply"
+              tr("No changes to apply")
             ) : (
               <>
-                {out.changes.length} changes · {out.remove.length} deletions ·{" "}
-                {problems} unresolved
+                {out.changes.length}
+                {" " + tr("changes ·") + " "}
+                {out.remove.length}
+                {" " + tr("deletions ·")} {problems}
+                {" " + tr("unresolved")}
               </>
             )}
           </span>
         )}
         {importing ? (
           <button disabled={busy && !parsing} onClick={close}>
-            Cancel
+            {tr("Cancel")}
           </button>
         ) : null}
         {sourcing && batch && (
@@ -1330,7 +1362,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               changeSource(false);
             }}
           >
-            Back to review
+            {tr("Back to review")}
           </button>
         )}
         {!logs && !sourcing && (
@@ -1343,7 +1375,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               else task(() => commit());
             }}
           >
-            {busy ? "Working…" : "Apply import"}
+            {busy ? tr("Working…") : tr("Apply import")}
           </button>
         )}
       </footer>
@@ -1363,8 +1395,13 @@ function Incoming({
   const [value, set] = useState(() => json(u));
   return (
     <details>
-      <summary>Inspect or edit incoming JSON</summary>
-      <Code label="Incoming definition" value={value} set={set} lang="JSON" />
+      <summary>{tr("Inspect or edit incoming JSON")}</summary>
+      <Code
+        label={tr("Incoming definition")}
+        value={value}
+        set={set}
+        lang="JSON"
+      />
       <button
         type="button"
         onClick={() => {
@@ -1383,7 +1420,7 @@ function Incoming({
           }
         }}
       >
-        Update preview
+        {tr("Update preview")}
       </button>
     </details>
   );

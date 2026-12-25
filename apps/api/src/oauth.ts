@@ -1,4 +1,9 @@
 import {
+  callbackMessages,
+  callbackLanguage,
+  type Language,
+} from "../../../common/api/languages.js";
+import {
   createCipheriv,
   createDecipheriv,
   randomBytes,
@@ -36,6 +41,7 @@ interface Private {
   grant?: Grant;
 }
 interface Attempt {
+  language: Language;
   id: string;
   key: string;
   session: string;
@@ -269,9 +275,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
     const a = [...pending.values()].find((a) => a.state === q.get("state"));
     const cookie = "tgam_flow_" + (a?.id ?? "");
     const fail = () =>
-      reply
-        .code(400)
-        .send("Invalid or expired OAuth callback. Return to TGAM.");
+      reply.code(400).send(callbackMessages[a?.language ?? "en-US"].expired);
     reply
       .header("Referrer-Policy", "no-referrer")
       .header(
@@ -302,9 +306,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
     const code = q.get("code");
     if (code && code.length <= 8192) a.code = code;
     else a.error = q.get("error") || "invalid_request";
-    return reply.send(
-      "Authorization response received. Return to TGAM. You may close this window.",
-    );
+    return reply.send(callbackMessages[a.language].received);
   });
   async function locked<T>(
     ctx: Context,
@@ -561,6 +563,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
             pending.delete(id);
           }
         const b: Attempt = {
+          language: callbackLanguage(input.language),
           id: random(),
           key,
           session,

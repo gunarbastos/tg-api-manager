@@ -1,3 +1,4 @@
+import { labelText } from "./i18n";
 import { useState, type ReactNode, type ComponentProps } from "react";
 import { Icon } from "./icons";
 import "./category-pane.less";
@@ -37,12 +38,12 @@ export function CategoryPane({
             }}
           >
             <Icon name={icon} />
-            {name}
+            {labelText(name)}
           </button>
         ))}
       </nav>
-      <section key={current.name} aria-label={current.name}>
-        <h3>{current.name}</h3>
+      <section key={current.name} aria-label={labelText(current.name)}>
+        <h3>{labelText(current.name)}</h3>
         {current.content}
       </section>
     </div>

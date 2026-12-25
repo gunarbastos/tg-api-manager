@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { Snapshot } from "../../../../common/api/interchange";
 import type { Client } from "../client";
 import { decide, problem } from "../feedback";
@@ -32,7 +33,10 @@ export function openPreview(
     const s = saved ? snapshot : overlay(snapshot, drafts);
     const api = s.items.find((x) => x.id === root);
     if (!api) {
-      problem("This API is no longer available.", "Cannot preview Swagger UI");
+      problem(
+        tr("This API is no longer available."),
+        tr("Cannot preview Swagger UI"),
+      );
       return;
     }
     const rows = branch(s.items, root);
@@ -60,22 +64,22 @@ export function openPreview(
 
       if (
         await decide({
-          title: "Cannot preview Swagger UI",
+          title: tr("Cannot preview Swagger UI"),
           message: empty
-            ? "No requests are included in " + api.name + "."
+            ? tr("No requests are included in") + " " + api.name + "."
             : message,
-          cancel: "Close",
+          cancel: tr("Close"),
           alternative: empty
             ? { label: "Review operations", action: review }
             : { label: "Set up Swagger UI", action: setup },
           accept:
             target?.section === "Parameters"
-              ? "Edit parameters"
+              ? tr("Edit parameters")
               : target
-                ? "Edit path"
+                ? tr("Edit path")
                 : empty
-                  ? "Set up Swagger UI"
-                  : "Review operations",
+                  ? tr("Set up Swagger UI")
+                  : tr("Review operations"),
         })
       ) {
         if (empty) setup();

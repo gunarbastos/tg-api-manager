@@ -1,3 +1,11 @@
+import {
+  notice,
+  tr,
+  labelText,
+  locale,
+  scriptLocale,
+  formatMessage,
+} from "./i18n";
 import { invalid, problem, toast } from "./feedback";
 import { useState, useEffect, type SubmitEvent } from "react";
 import qr from "qrcode-generator";
@@ -16,7 +24,11 @@ import { Modal } from "./controls";
 import { build } from "../../../common/api/version";
 
 export async function startProvider(key: string, link = false) {
-  const attempt = await api<OidcStart>("/auth/start", { key, link });
+  const attempt = await api<OidcStart>("/auth/start", {
+    key,
+    link,
+    language: locale(),
+  });
   if (!desktop) window.open(attempt.url, "_blank", "noopener,noreferrer");
   return attempt;
 }
@@ -60,14 +72,14 @@ function Providers({
 
   return (
     <section>
-      <h2>Authentication providers</h2>
+      <h2>{tr("Authentication providers")}</h2>
       <div className="actions">
         <button
           onClick={() => {
             set(blank);
           }}
         >
-          New provider
+          {tr("New provider")}
         </button>
         <button
           onClick={() => {
@@ -79,7 +91,7 @@ function Providers({
             });
           }}
         >
-          Google preset
+          {tr("Google preset")}
         </button>
         {directory.providers.map((x) => (
           <button
@@ -88,7 +100,7 @@ function Providers({
               set(x);
             }}
           >
-            {x.label} · {x.enabled ? "On" : "Off"}
+            {x.label} · {x.enabled ? tr("On") : tr("Off")}
           </button>
         ))}
       </div>
@@ -104,9 +116,12 @@ function Providers({
         {(["key", "label", "issuer", "client"] as const).map((k, i) => (
           <label key={k}>
             {
-              ["Provider key", "Display name", "HTTPS issuer URL", "Client ID"][
-                i
-              ]
+              [
+                tr("Provider key"),
+                tr("Display name"),
+                tr("HTTPS issuer URL"),
+                tr("Client ID"),
+              ][i]
             }
             <input
               required
@@ -119,7 +134,8 @@ function Providers({
           </label>
         ))}
         <label>
-          Client secret {p.callback && "· leave empty to keep"}
+          {tr("Client secret") + " "}
+          {p.callback && tr("· leave empty to keep")}
           <input
             name="secret"
             required={!p.callback}
@@ -127,12 +143,12 @@ function Providers({
             autoComplete="new-password"
           />
         </label>
-        <p>Register this callback URL</p>
+        <p>{tr("Register this callback URL")}</p>
         <code>
           {directory.base}/api/auth/oidc/{p.key || "KEY"}/callback
         </code>
         <label>
-          Icon · PNG up to 48 KiB
+          {tr("Icon · PNG up to 48 KiB")}
           <input
             type="file"
             accept="image/png"
@@ -140,7 +156,7 @@ function Providers({
               const file = e.currentTarget.files?.[0];
               if (!file) return;
               if (file.type !== "image/png" || file.size > 49152) {
-                invalid("Select a PNG up to 48 KiB.", 'input[type="file"]');
+                invalid(tr("Select a PNG up to 48 KiB."), 'input[type="file"]');
                 return;
               }
               const reader = new FileReader();
@@ -163,12 +179,12 @@ function Providers({
                 set({ ...p, icon: "" });
               }}
             >
-              Remove icon
+              {tr("Remove icon")}
             </button>
           )}
           {(["foreground", "background"] as const).map((k) => (
             <label key={k}>
-              {k}
+              {labelText(k)}
               <input
                 type="color"
                 value={p[k]}
@@ -188,23 +204,27 @@ function Providers({
               set({ ...p, enabled: e.target.checked });
             }}
           />
-          Enabled
+          {tr("Enabled")}
         </label>
         <div className="actions">
-          <button className="primary">Save provider</button>
+          <button className="primary">{tr("Save provider")}</button>
           {p.callback && (
             <button
               type="button"
               onClick={() => {
                 if (
-                  confirm("Remove " + p.label + " and all linked identities?")
+                  confirm(
+                    formatMessage("Remove {name} and all linked identities?", {
+                      name: p.label,
+                    }),
+                  )
                 ) {
                   send({ key: p.key, action: "provider", remove: true });
                   set(blank);
                 }
               }}
             >
-              Remove
+              {tr("Remove")}
             </button>
           )}
         </div>
@@ -293,7 +313,9 @@ export function Access({
     if (
       restore &&
       !confirm(
-        "Replace matching local records with this backup and reload TGAM? Unsaved edits may be lost.",
+        tr(
+          "Replace matching local records with this backup and reload TGAM? Unsaved edits may be lost.",
+        ),
       )
     )
       return;
@@ -302,7 +324,7 @@ export function Access({
         await local<boolean>(restore ? "import-backup" : "backup", password)
       ) {
         if (restore) window.location.reload();
-        else toast("Backup saved.");
+        else toast(tr("Backup saved."));
       }
       pass("");
     });
@@ -316,8 +338,8 @@ export function Access({
     <Modal close={close}>
       <div className="access">
         <div className="line">
-          <h1>{tab}</h1>
-          <button onClick={close}>Close</button>
+          <h1>{labelText(tab)}</h1>
+          <button onClick={close}>{tr("Close")}</button>
         </div>
         <div className="actions">
           {[
@@ -344,7 +366,7 @@ export function Access({
                   });
               }}
             >
-              {x}
+              {labelText(x)}
             </button>
           ))}
         </div>
@@ -355,8 +377,8 @@ export function Access({
               report("");
             }}
           >
-            <h2>Shown once</h2>
-            <pre>{note}</pre>
+            <h2>{tr("Shown once")}</h2>
+            <pre>{notice(note)}</pre>
             <footer>
               <button
                 type="button"
@@ -365,7 +387,7 @@ export function Access({
                   report("");
                 }}
               >
-                Done
+                {tr("Done")}
               </button>
             </footer>
           </Modal>
@@ -373,13 +395,23 @@ export function Access({
         <fieldset disabled={busy}>
           {tab === "About TGAM" && (
             <>
-              <h2>TG API Manager · {build.version}</h2>
+              <h2>
+                {tr("TG API Manager ·") + " "}
+                {build.version}
+              </h2>
               <p>
                 {build.variant} · {build.revision}
               </p>
               <p>
-                Server {platform.version}{" "}
-                {desktop && " · MCP companion " + build.version + " (packaged)"}
+                {tr("Server") + " "}
+                {platform.version}{" "}
+                {desktop &&
+                  " " +
+                    tr("· MCP companion") +
+                    " " +
+                    build.version +
+                    " " +
+                    tr("(packaged)")}
               </p>
               <div className="actions">
                 {["Release notes", "Licenses", "Scripting reference"].map(
@@ -394,7 +426,7 @@ export function Access({
                         )
                       }
                     >
-                      {label}
+                      {labelText(label)}
                     </button>
                   ),
                 )}
@@ -404,16 +436,15 @@ export function Access({
           {tab === "Backup" && (
             <>
               <details>
-                <summary>Backup contents</summary>
+                <summary>{tr("Backup contents")}</summary>
                 <p>
-                  Encrypted backup for this installation URL and account.
-                  Includes local authorizations, history, saved file bindings
-                  and recovery data. Original files, sessions and MCP
-                  registration are excluded.
+                  {tr(
+                    "Encrypted backup for this installation URL and account. Includes local authorizations, history, saved file bindings and recovery data. Original files, sessions and MCP registration are excluded.",
+                  )}
                 </p>
               </details>
               <label>
-                Backup password · at least 15 characters
+                {tr("Backup password · at least 15 characters")}
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -429,14 +460,14 @@ export function Access({
                     backup(false);
                   }}
                 >
-                  Create encrypted backup
+                  {tr("Create encrypted backup")}
                 </button>
                 <button
                   onClick={() => {
                     backup(true);
                   }}
                 >
-                  Restore from file
+                  {tr("Restore from file")}
                 </button>
               </div>
             </>
@@ -452,10 +483,10 @@ export function Access({
                 }}
               >
                 <label>
-                  Existing username
+                  {tr("Existing username")}
                   <input name="username" required />
                 </label>
-                <button>Add member</button>
+                <button>{tr("Add member")}</button>
               </form>
               {!members && (
                 <button
@@ -463,7 +494,7 @@ export function Access({
                     manage({});
                   }}
                 >
-                  List members
+                  {tr("List members")}
                 </button>
               )}
               {members?.members.map((u) => (
@@ -474,15 +505,16 @@ export function Access({
                       onClick={() => {
                         if (
                           confirm(
-                            "Remove @" +
-                              u.username +
-                              " and delete their private workspace overrides, TLS settings and web grants?",
+                            formatMessage(
+                              "Remove @{name} and delete their private workspace overrides, TLS settings and web grants?",
+                              { name: u.username },
+                            ),
                           )
                         )
                           manage({ remove: u.id });
                       }}
                     >
-                      Remove
+                      {tr("Remove")}
                     </button>
                   )}
                 </div>
@@ -494,14 +526,14 @@ export function Access({
               <form onSubmit={add}>
                 <div className="actions">
                   <label>
-                    Username
+                    {tr("Username")}
                     <input name="username" maxLength={64} required />
                   </label>
                   <label>
-                    Display name
+                    {tr("Display name")}
                     <input name="displayName" maxLength={100} required />
                   </label>
-                  <button className="primary">Create account</button>
+                  <button className="primary">{tr("Create account")}</button>
                 </div>
               </form>
               {directory.users.map((user) => (
@@ -509,12 +541,12 @@ export function Access({
                   <strong>
                     {user.displayName} · @{user.username}
                   </strong>{" "}
-                  · {user.administrator ? "Administrator" : "User"} ·{" "}
+                  · {user.administrator ? tr("Administrator") : tr("User")} ·{" "}
                   {!user.enabled
-                    ? "Disabled"
+                    ? tr("Disabled")
                     : user.activated
-                      ? "Active"
-                      : "Invited"}
+                      ? tr("Active")
+                      : tr("Invited")}
                   {user.id !== platform.user && (
                     <div className="actions">
                       {[
@@ -537,11 +569,18 @@ export function Access({
                           <button
                             key={action}
                             onClick={() => {
-                              if (confirm(label + " · @" + user.username + "?"))
+                              if (
+                                confirm(
+                                  labelText(label) +
+                                    " · @" +
+                                    user.username +
+                                    "?",
+                                )
+                              )
                                 send({ id: user.id, action });
                             }}
                           >
-                            {label}
+                            {labelText(label)}
                           </button>
                         );
                       })}
@@ -556,11 +595,11 @@ export function Access({
             <>
               <h2>
                 {info.factor
-                  ? "Two-factor authentication enabled"
-                  : "Protect your account"}
+                  ? tr("Two-factor authentication enabled")
+                  : tr("Protect your account")}
               </h2>
               <label>
-                Current password
+                {tr("Current password")}
                 <input
                   type="password"
                   autoComplete="current-password"
@@ -572,13 +611,14 @@ export function Access({
               </label>
               {pair && (
                 <>
-                  <img alt="Authenticator setup" src={image(pair.uri)} />
+                  <img alt={tr("Authenticator setup")} src={image(pair.uri)} />
                   <code>{pair.secret}</code>
                 </>
               )}
               {(pair || info.factor) && (
                 <label>
-                  Authenticator code {info.factor && "or backup code"}
+                  {tr("Authenticator code") + " "}
+                  {info.factor && tr("or backup code")}
                   <input
                     autoComplete="one-time-code"
                     value={code}
@@ -596,15 +636,17 @@ export function Access({
                         security("regenerate");
                       }}
                     >
-                      Replace backup codes ({info.remaining} left)
+                      {formatMessage("Replace backup codes ({count} left)", {
+                        count: info.remaining,
+                      })}
                     </button>
                     <button
                       onClick={() => {
-                        if (confirm("Turn off two-factor authentication?"))
+                        if (confirm(tr("Turn off two-factor authentication?")))
                           security("disable");
                       }}
                     >
-                      Disable 2FA
+                      {tr("Disable 2FA")}
                     </button>
                   </>
                 ) : (
@@ -613,7 +655,7 @@ export function Access({
                       security(pair ? "enable" : "begin");
                     }}
                   >
-                    {pair ? "Verify and enable" : "Enable 2FA"}
+                    {pair ? tr("Verify and enable") : tr("Enable 2FA")}
                   </button>
                 )}
                 <button
@@ -621,10 +663,12 @@ export function Access({
                     security("recovery");
                   }}
                 >
-                  New password recovery code
+                  {tr("New password recovery code")}
                 </button>
               </div>
-              {info.providers.length > 0 && <h2>Connected identities</h2>}
+              {info.providers.length > 0 && (
+                <h2>{tr("Connected identities")}</h2>
+              )}
               {info.providers.map((p) =>
                 info.linked.includes(p.key) ? (
                   <button
@@ -633,7 +677,8 @@ export function Access({
                       security("unlink", { key: p.key });
                     }}
                   >
-                    Unlink {p.label}
+                    {tr("Unlink") + " "}
+                    {p.label}
                   </button>
                 ) : (
                   <button
@@ -644,7 +689,8 @@ export function Access({
                       });
                     }}
                   >
-                    Link {p.label}
+                    {tr("Link") + " "}
+                    {p.label}
                   </button>
                 ),
               )}
@@ -665,14 +711,14 @@ export function Access({
                 >
                   {!desktop && (
                     <a href={attempt.url} target="_blank" rel="noreferrer">
-                      Open provider
+                      {tr("Open provider")}
                     </a>
                   )}
                   <label>
-                    Enter the code from your browser
+                    {tr("Enter the code from your browser")}
                     <input name="finish" required />
                   </label>
-                  <button>Confirm link</button>
+                  <button>{tr("Confirm link")}</button>
                 </form>
               )}
             </>
@@ -693,10 +739,9 @@ export function Help() {
   useEffect(() => {
     function help(e: Event) {
       const path = (e as CustomEvent<string>).detail || "";
-      const lang =
-        localStorage.getItem("tgam-help-language") === "pt-BR"
-          ? "pt-BR"
-          : "en-US";
+      const lang = ["release", "licenses"].includes(path)
+        ? locale()
+        : scriptLocale();
       const section = path.includes("headers")
         ? "headers"
         : path.includes("response")
@@ -711,9 +756,11 @@ export function Help() {
       open(
         prefix +
           "/docs/" +
+          lang +
+          "/" +
           (["release", "licenses"].includes(path)
             ? path + ".html"
-            : lang + "/scripting.html#" + section),
+            : "scripting.html#" + section),
       );
     }
     window.addEventListener("tgam-help", help);
@@ -732,9 +779,13 @@ export function Help() {
           open("");
         }}
       >
-        Close help
+        {tr("Close help")}
       </button>
-      <iframe className="reference" title="TGAM documentation" src={link} />
+      <iframe
+        className="reference"
+        title={tr("TGAM documentation")}
+        src={link}
+      />
     </Modal>
   ) : null;
 }

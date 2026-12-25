@@ -125,7 +125,27 @@ export async function smoke({
     button("Connect").click();
     return "navigation";
   }
+  const switchLanguage = async (language, expectedLanguage = language) => {
+    await click(".language-toggle");
+    await click(
+      "#languages:popover-open button" +
+        (language === "system" ? ":first-child" : '[lang="' + language + '"]'),
+    );
+    await wait(
+      () =>
+        document.documentElement.lang === expectedLanguage &&
+        !el("#languages:popover-open"),
+      "language " + language,
+    );
+  };
   if (el(".auth")) {
+    if (!mcp && !recovery) {
+      await switchLanguage("pt-BR");
+      await wait(() => button("Entrar"), "Portuguese sign-in");
+      await switchLanguage("ja-JP");
+      await wait(() => button("ログイン"), "Japanese sign-in");
+      await switchLanguage("en-US");
+    }
     if (recovery === "restore") throw Error("Session missing");
     if (el('[name="remember"]').checked !== desktop)
       throw Error("Wrong Remember me default");
@@ -277,6 +297,11 @@ export async function smoke({
       "active " + name,
     );
   };
+  const application = el('select[name="applicationLanguage"]');
+  const scripting = el('select[name="scriptingLanguage"]');
+  if (!application || !scripting || scripting.value !== "application")
+    throw Error("Missing account language preferences");
+  const originalLanguage = application.value;
   const initialSkin = document.documentElement.dataset.skin;
   await click(".settings .skin-grid button[aria-pressed=false]");
   await wait(
@@ -922,7 +947,7 @@ export async function smoke({
       () => el('[aria-label="Request body"] .tg-muted'),
       "highlighted comments",
     );
-    const body = el('[aria-label="Request body"]');
+    let body = el('[aria-label="Request body"]');
     const surface = body.closest(".source-edit");
     if (
       surface.querySelector(".code-host").clientHeight <
@@ -976,6 +1001,20 @@ export async function smoke({
     );
     if (el(".command").getBoundingClientRect().top !== before)
       throw Error("Diagnostic moved a control");
+    for (const [language, send] of [
+      ["pt-BR", "Enviar"],
+      ["ja-JP", "送信"],
+      [originalLanguage, "Send"],
+    ]) {
+      await switchLanguage(language, send === "Send" ? "en-US" : language);
+      await wait(() => button(send), "localized Send");
+      body = await wait(
+        () => el(".configuration .cm-content"),
+        "localized editor",
+      );
+      if (readCode(body) !== '{"unfinished":')
+        throw Error("Language change lost draft text");
+    }
     key(body, "z", { ctrlKey: true });
     await wait(
       () => !el(".crumb")?.textContent.includes("Unsaved"),

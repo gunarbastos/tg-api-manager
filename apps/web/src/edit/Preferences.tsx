@@ -1,3 +1,4 @@
+import { formatMessage, tr, labelText } from "../i18n";
 import { invalid } from "../feedback";
 import { useState, type ReactNode } from "react";
 import {
@@ -117,13 +118,14 @@ export function Preferences({
     if (
       conflicts.length &&
       !confirm(
-        "Assign " +
-          binding +
-          " to " +
-          record +
-          " and remove conflicting shortcuts from " +
-          conflicts.join(", ") +
-          "?",
+        formatMessage(
+          "Assign {binding} to {action} and remove conflicting shortcuts from {conflicts}?",
+          {
+            binding,
+            action: labelText(record),
+            conflicts: conflicts.map((k) => labelText(k)).join(", "),
+          },
+        ),
       )
     )
       return;
@@ -151,7 +153,7 @@ export function Preferences({
   }
   const heading = (name: string) => (
     <div className="line">
-      <h2>{name}</h2>
+      <h2>{labelText(name)}</h2>
       <div className="setting-scope">
         {[false, true].map((client) => (
           <button
@@ -172,7 +174,7 @@ export function Preferences({
               listen("");
             }}
           >
-            {client ? clientName + " overrides" : "Account"}
+            {client ? clientName + " " + tr("overrides") : tr("Account")}
           </button>
         ))}
       </div>
@@ -182,7 +184,11 @@ export function Preferences({
   const match = (name: Option) =>
     show(
       "Editor",
-      labels[name] + " " + (name === "font" ? fonts.join(" ") : name),
+      labelText(labels[name]) +
+        " " +
+        labels[name] +
+        " " +
+        (name === "font" ? fonts.join(" ") : name),
     );
   function render(name: Option) {
     if (Object.hasOwn(checks, name)) {
@@ -196,7 +202,7 @@ export function Preferences({
               update({ [name]: e.target.checked });
             }}
           />
-          {labels[name]}
+          {labelText(labels[name])}
         </label>
       );
     }
@@ -213,7 +219,7 @@ export function Preferences({
       const k = name as keyof typeof menus;
       return (
         <label>
-          {labels[name]}
+          {labelText(labels[name])}
           <select
             value={p[k]}
             onChange={(e) => {
@@ -221,7 +227,9 @@ export function Preferences({
             }}
           >
             {menus[k].map((v) => (
-              <option key={v}>{v}</option>
+              <option key={v} value={v}>
+                {labelText(v)}
+              </option>
             ))}
           </select>
         </label>
@@ -231,7 +239,7 @@ export function Preferences({
     const [min, max, step] = numbers[k];
     return (
       <label>
-        {labels[name]}
+        {labelText(labels[name])}
         <input
           type="number"
           required
@@ -260,7 +268,7 @@ export function Preferences({
   const overrides = editorNames.filter(
     (k) =>
       Object.hasOwn(value[device] ?? {}, k) &&
-      show("My overrides", clientName + " Editor " + labels[k]),
+      show("My overrides", clientName + " Editor " + labelText(labels[k])),
   );
   const bindings = Object.keys(value[device]?.shortcuts ?? {}).filter((k) =>
     show("My overrides", clientName + " Keybinds " + k),
@@ -276,8 +284,9 @@ export function Preferences({
               <input
                 autoFocus
                 readOnly
-                aria-label="Record shortcut"
-                placeholder="Press one or two shortcuts"
+                data-record-shortcut=""
+                aria-label={tr("Record shortcut")}
+                placeholder={tr("Press one or two shortcuts")}
                 value={binding}
                 onKeyDown={(e) => {
                   e.preventDefault();
@@ -290,8 +299,8 @@ export function Preferences({
                   if (!next || e.repeat) return;
                   if (!/^(Mod-|Alt-|F\d+$|Shift-F\d+$)/.test(next)) {
                     invalid(
-                      "Use a modifier or function key.",
-                      'input[placeholder="Press one or two shortcuts"]',
+                      tr("Use a modifier or function key."),
+                      "input[data-record-shortcut]",
                     );
                     return;
                   }
@@ -303,9 +312,9 @@ export function Preferences({
                   );
                 }}
               />
-              <span>{record}</span>
+              <span>{labelText(record)}</span>
               <button type="button" onClick={assign}>
-                Assign
+                {tr("Assign")}
               </button>
               <button
                 type="button"
@@ -313,7 +322,7 @@ export function Preferences({
                   listen("");
                 }}
               >
-                Cancel
+                {tr("Cancel")}
               </button>
             </div>
           )}
@@ -321,10 +330,10 @@ export function Preferences({
             {actions.map((k) => (
               <div key={k}>
                 <span>
-                  {k} · {context(k)}
+                  {labelText(k)} · {labelText(context(k))}
                   {shortcuts[k] ? " *" : ""}
                   <br />
-                  {title(k, p) || "Unbound"}
+                  {title(k, p) || tr("Unbound")}
                 </span>
                 <button
                   type="button"
@@ -333,7 +342,7 @@ export function Preferences({
                     capture("");
                   }}
                 >
-                  Add
+                  {tr("Add")}
                 </button>
                 <button
                   type="button"
@@ -341,7 +350,7 @@ export function Preferences({
                     update({ shortcuts: { ...shortcuts, [k]: [] } });
                   }}
                 >
-                  Clear
+                  {tr("Clear")}
                 </button>
                 <button
                   type="button"
@@ -349,7 +358,7 @@ export function Preferences({
                     resetShortcut(k, key);
                   }}
                 >
-                  {local ? "Use account" : "Reset"}
+                  {local ? tr("Use account") : tr("Reset")}
                 </button>
               </div>
             ))}
@@ -360,7 +369,7 @@ export function Preferences({
               update({ shortcuts: {} });
             }}
           >
-            Reset all shortcuts
+            {tr("Reset all shortcuts")}
           </button>
         </section>
       </div>
@@ -374,7 +383,10 @@ export function Preferences({
                 {local &&
                   (Object.hasOwn(value[device] ?? {}, name) ? (
                     <>
-                      <small>Account · {display(base[name])}</small>
+                      <small>
+                        {tr("Account ·") + " "}
+                        {labelText(display(base[name]))}
+                      </small>
                       <button
                         type="button"
                         className="use-account"
@@ -382,11 +394,11 @@ export function Preferences({
                           removeOption(name);
                         }}
                       >
-                        Use account
+                        {tr("Use account")}
                       </button>
                     </>
                   ) : (
-                    <small>From account</small>
+                    <small>{tr("From account")}</small>
                   ))}
               </div>
               {name === "font" && (
@@ -411,22 +423,28 @@ export function Preferences({
               set({ ...value, [key]: next });
             }}
           >
-            Reset {key} editor settings
+            {key === "account"
+              ? tr("Reset account editor settings")
+              : key === "web"
+                ? tr("Reset web editor settings")
+                : tr("Reset desktop editor settings")}
           </button>
         </section>
       </div>
       <div data-category="My overrides">
-        <h2>My overrides</h2>
+        <h2>{tr("My overrides")}</h2>
         <section hidden={!overrides.length && !bindings.length}>
           <h3>
-            {clientName} <small>Account</small>
+            {clientName} <small>{tr("Account")}</small>
           </h3>
           {overrides.map((k) => (
             <div key={k} className="line">
               <span>
-                Editor · {labels[k]}
+                {tr("Editor ·") + " "}
+                {labelText(labels[k])}
                 <small>
-                  {display(base[k])} → {display(applied[k])}
+                  {labelText(display(base[k]))} →{" "}
+                  {labelText(display(applied[k]))}
                 </small>
               </span>
               <button
@@ -435,17 +453,18 @@ export function Preferences({
                   removeOption(k);
                 }}
               >
-                Use account
+                {tr("Use account")}
               </button>
             </div>
           ))}
           {bindings.map((k) => (
             <div key={k} className="line">
               <span>
-                Keybinds · {k}
+                {tr("Keybinds ·") + " "}
+                {labelText(k)}
                 <small>
-                  {title(k, base) || "Unbound"} →{" "}
-                  {title(k, applied) || "Unbound"}
+                  {title(k, base) || tr("Unbound")} →{" "}
+                  {title(k, applied) || tr("Unbound")}
                 </small>
               </span>
               <button
@@ -454,7 +473,7 @@ export function Preferences({
                   resetShortcut(k, device);
                 }}
               >
-                Use account
+                {tr("Use account")}
               </button>
             </div>
           ))}
@@ -488,12 +507,12 @@ function Font({
   }
   return (
     <label>
-      Font
+      {tr("Font")}
       <span className="font-picker">
         <input
           role="combobox"
           autoComplete="off"
-          aria-label="Font"
+          aria-label={tr("Font")}
           aria-controls="editor-fonts"
           aria-expanded={open}
           aria-autocomplete="list"

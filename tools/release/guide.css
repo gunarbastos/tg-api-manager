@@ -112,3 +112,10 @@ table {
     overflow: auto;
   }
 }
+#language {
+  margin-block: 1em;
+  font-size: 0.9em;
+}
+#language a {
+  display: inline;
+}
