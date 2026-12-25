@@ -343,6 +343,7 @@ fn route(method: &str, path: &str) -> bool {
                     | "items"
                     | "personal"
                     | "personal-environments"
+                    | "environment-values"
                     | "environment"
                     | "scripts"
                     | "variables"
@@ -789,6 +790,32 @@ async fn local(
             return Err(EXPIRED.into());
         }
         match text(&data, "action") {
+            "retry-storage" => {
+                let server = s.server.clone();
+                let user = s.user.clone();
+                let remember = s.remember;
+                let token = s.token.clone();
+                let key = d.store.retry_key(&server, &user)?;
+                let vault = Vault {
+                    server: &server,
+                    user: &user,
+                    key: &key,
+                    db: &d.store.db,
+                };
+                let preferences = vault.get("", "state", "settings")?;
+                let layout = vault.get("", "state", "layout")?;
+                let mut saved = vault.get("", "state", "window")?;
+                if remember && !token.is_empty() {
+                    d.store.remember(&server, Some(&token))?;
+                }
+                let s = d.windows.get_mut(window.label()).ok_or(EXPIRED)?;
+                if let Some(contexts) = saved.get_mut("contexts").and_then(Value::as_array_mut) {
+                    contexts.retain(|ctx| s.workspaces.contains(text(ctx, "workspace")));
+                }
+                s.key = Some(key);
+                s.warning.clear();
+                return Ok(json!({"preferences":preferences,"layout":layout,"saved":saved}));
+            }
             "bridge-on" => {
                 s.bridge = None;
                 s.bridge = Some(bridge::Bridge::start(window, &data["value"])?);
@@ -947,6 +974,8 @@ mod tests {
         let base = format!("/workspaces/{w}/rest");
         assert!(route("GET", &format!("{base}?settings=1&since=-1")));
         assert!(route("POST", &format!("{base}/execute")));
+        assert!(route("POST", &format!("{base}/environment-values")));
+        assert!(!route("GET", &format!("{base}/environment-values")));
         assert!(route("POST", "/settings/skin"));
         assert!(!route("POST", "/settings/other"));
         assert!(route(

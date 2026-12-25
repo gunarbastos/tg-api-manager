@@ -114,10 +114,7 @@ function auth(
         cfg.oauth = c;
         a.mode = "OAuth 2.0";
         a.key = c.id;
-        b.issues.push(
-          name +
-            " · check registrations and provider settings. Grant and secret excluded.",
-        );
+        b.issues.push(name + " · OAuth grant and secret excluded.");
         return;
       }
     }
@@ -417,10 +414,6 @@ function requestlyHttp(input: unknown, u: Unit, b: Batch): Obj {
       book.docs = [book.docs, str(p.key) + " — " + description]
         .filter(Boolean)
         .join("\n\n");
-      b.issues.push(
-        u.name +
-          " · long query parameter description moved to internal Markdown.",
-      );
       return { ...p, description: "" };
     });
   }
@@ -550,9 +543,6 @@ export function collection(
       if (modern && u.description.length > 4000) {
         (u.settings.book ??= {}).docs = u.description;
         u.description = "";
-        b.issues.push(
-          u.name + " · long description retained in internal Markdown.",
-        );
       }
       u.settings.variables = variables(data.variables);
       u.settings.headers = rows(data.headers);

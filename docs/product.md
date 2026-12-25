@@ -7,11 +7,22 @@ and possible use by a trusted company team. It is not a public SaaS product.
 
 Administrators create, recover and disable accounts and configure trusted sign-in providers. Workspace owners manage membership. Users choose whether to enable an authenticator app, store recovery codes and link a provider. The [installation guide](installation.md) and [desktop guide](desktop.md) cover access, deployment and local data.
 
+## Settings
+
+Open **Account → Settings**. Search across categories or choose one in the sidebar. **Save settings** applies the draft. **Cancel** also restores the previous skin after a preview.
+
+- **General** sets the skin, request and script timeouts, starting tabs, response fallback, export format and OpenAPI grouping. GET and DELETE start on Params, other methods on Body, and collections and folders on Headers. Responses use the declared format first. TGAM checks unknown content for recognizable JSON, HTML or XML before using your fallback. Desktop session and history options stay on the device.
+- **Warnings** controls each confirmation separately. To restore a prompt you dismissed with **Don’t ask again**, enable its checkbox and save. Disabling the discard warning lets closing a modified tab discard the draft without asking.
+- **Keybinds** and **Editor** let you use account defaults or override individual choices for web or desktop. Pick a font from the suggestions or enter a family installed on your device.
+- **Security** sets target certificate verification and separate defaults for reviewing sensitive values on import and export. Remote image rules stay in this browser or desktop profile.
+- **My overrides** lists personal settings by workspace. Use **Inherit** to clear a TLS exception when you save settings. Personal variables and OAuth credentials have their own editors and save actions.
+- **MCP** on Desktop manages access, agent registrations and activity. The toolbar displays the current mode and opens the category directly.
+
 ## App skins
 
 Use the palette beside your profile to preview a skin. Filter by **Light** or **Dark**, then choose **Apply** to save it for your account across web and desktop. **Cancel**, Escape or a click outside the picker restores the saved skin. New accounts start with **TGAM Dark**. All 35 daisyUI palettes are available offline in the app bundle.
 
-Editors follow the app skin by default. To keep a separate editor palette, choose a theme in **Settings → Editors & keyboard shortcuts**. Choose **Follow app** to match the app again.
+Editors follow the app skin by default. To keep a separate editor palette, choose a theme in **Settings → Editor**. Choose **Follow app** to match the app again.
 
 ## Core REST
 
@@ -51,13 +62,23 @@ and check the destination and inherited settings before sending. The
 
 Use **New environment** on a collection or folder to define a local set of variables. **Manage environments** lets you select one for that scope or open a definition. Each collection or folder with local definitions has a collapsible **Environments** node above its requests. Workspace environments appear above the collections. The node shows the active choice even when collapsed.
 
-Click an environment to highlight it. Double-click, press Enter or choose **Use** to activate it for that scope. The checkmark follows the selection without closing the branch or opening an editor. The toolbar shows the environment name. Hover for the full path or open the list to see choices grouped by source.
+Click an environment to open its editor without changing the active environment. Double-click, press Enter or choose **Use** to activate it for that scope. The checkmark shows which environment is active. The toolbar shows the environment name. Hover for the full path or open the list to see choices grouped by source.
 
-Right-click an environment or use its **···** menu to open or edit it. Use **Move to** or drag an environment onto a folder to keep its identity and personal values. **Duplicate to** copies the definition with its current visibility and leaves personal overrides behind.
+Right-click a collection, folder, request, example or environment to open its **···** menu. Press Escape to dismiss it. Use **Move to** or drag an environment onto a folder to keep its identity and personal values. **Duplicate to** copies the definition with its current visibility and leaves personal overrides behind.
 
 A folder with local environments starts with **No environment**. Choose one of its own environments or one from an ancestor, including the workspace. Only one environment contributes values. A nested folder without environments follows the nearest ancestor's selection. Changing the request toolbar selector updates that ancestor. To override just the nested folder, use its **Manage environments** action. Choose **Inherit** there to follow the ancestor again.
 
 For example, set **Orders** to **Development** and **Billing** to **Staging** in the same collection. Open **Orders / Authentication / Login**, then **Billing / Invoice**. The selector follows the request. Selections sync across browsers and desktop sessions for your account. Your teammates choose independently. A deleted selection becomes **No environment**.
+
+### Personal overrides
+
+Type a private value in **My override** on the **Variables** tab of a workspace, root API, folder or environment and choose **Save**. On an environment, the override applies to that environment. Elsewhere, **Personal overrides** shows the selected environment or **All environments** if none is active. That destination stays fixed until you save or clear your pending overrides. Overrides apply to the same key across the workspace within that scope.
+
+A masked placeholder means you have a saved value. **Inherited** means your value for **All environments** applies until you set a more specific one. Clearing typed text cancels a pending replacement. To remove a saved override, open **Personal overrides** and choose **Delete**.
+
+The definition and any private edits save together. Editing only a private value leaves the shared revision unchanged. Unsaved private values stay in memory and are excluded from recovery snapshots.
+
+Use **Personal overrides** to manage other keys. Choose a known variable or select **Other name…** to supply a key used only in a template. **Save override** or **Replace value** saves your private choice independently of the shared definition. **Cancel** closes the editor without saving.
 
 ### Personal environments
 
@@ -139,7 +160,32 @@ normal exit is opt-in. See [desktop behavior and checks](desktop-qa.md).
 
 Use [Native JSON](interchange.md) for shared TGAM work. Review imports before
 applying them. Keep internal Markdown separate from published OpenAPI and
-Swagger UI documentation. Export and review use saved versions.
+Swagger UI documentation.
+
+Use the green Swagger UI icon beside an API in Collections or **Preview Swagger UI**
+on an API, folder or request. Each API reuses one preview tab. Opening it from
+an included request expands that operation. **Draft** includes unsaved changes
+from this workspace tab. **Saved** reads the shared version. Reopen the preview
+to refresh it. Review images before displaying them and confirm each **Try it out**
+request before sending it.
+
+Choose **Set up** on an API or folder to prepare Swagger UI for several
+requests at once. You can also start setup from a blocked preview. Select
+requests, choose which parts to update, then review the proposed changes
+by request. **Apply to drafts** lets you preview the result before saving.
+
+In **Swagger UI → Operations**, selecting or clearing a folder affects its
+whole branch. Including a request also includes its parents. Open a row to
+edit the individual settings. **Save all** saves the current item, descendants
+with publication-only edits and parents changed only to enable inclusion,
+one at a time.
+If a save fails, earlier saves remain in place. Other request edits stay in
+their own tabs. Export and ZIP review use saved versions.
+
+Configure servers, security schemes and requirements, parameters, schemas,
+request bodies and responses in their respective categories. Use **OpenAPI JSON**
+for advanced definitions. Choose which sides of each example to publish in
+**Examples** and check whether they use original values or a public copy.
 
 ## Advanced Editing
 

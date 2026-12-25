@@ -8,6 +8,7 @@
   }
 }
 .studio .x-preview {
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -446,5 +447,41 @@
     span {
       margin-right: auto;
     }
+  }
+}
+.studio {
+  .preview-images > div {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    overflow-wrap: anywhere;
+  }
+  .preview-images img {
+    max-height: 85px;
+    object-fit: contain;
+  }
+  .preview-bar {
+    padding: 8px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    border-bottom: 1px solid var(--ui-line);
+    strong {
+      font-weight: 600;
+      font-family: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .configure {
+      margin-left: auto;
+    }
+  }
+  .preview-issues {
+    padding: 8px 16px;
+    cursor: pointer;
   }
 }

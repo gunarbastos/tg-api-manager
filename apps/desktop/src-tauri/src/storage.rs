@@ -40,6 +40,14 @@ impl Store {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| STORAGE)?;
         }
+        let secure = Self::connect_keyring();
+        Self::init(
+            Connection::open(dir.join("desktop.sqlite")).map_err(sql)?,
+            service,
+            secure,
+        )
+    }
+    fn connect_keyring() -> bool {
         #[cfg(target_os = "macos")]
         let secure = true; // Keychain access is checked on each operation.
         #[cfg(not(target_os = "macos"))]
@@ -54,11 +62,13 @@ impl Store {
             }
             secure
         };
-        Self::init(
-            Connection::open(dir.join("desktop.sqlite")).map_err(sql)?,
-            service,
-            secure,
-        )
+        secure
+    }
+    pub fn retry_key(&mut self, server: &str, user: &str) -> Result<Aes256Gcm> {
+        if !self.secure {
+            self.secure = Self::connect_keyring();
+        }
+        self.key(server, user)
     }
     fn init(db: Connection, service: String, secure: bool) -> Result<Self> {
         db.execute_batch(
@@ -323,7 +333,7 @@ impl Vault<'_> {
     // Listing history must not decrypt hundreds of MiB of response bodies.
     fn summary(r: &str, v: &Value) -> Value {
         json!({"id":r,"mcp":v["mcp"],"method":v["item"]["request"]["method"],"name":v["item"]["name"],
-               "time":v["time"],"status":v["result"]["status"]})
+               "time":v["time"],"status":v["result"]["status"],"cancelled":v["cancelled"]==true,"executionFailed":v["executionFailed"]==true})
     }
     pub fn append(&self, w: &str, v: &Value, p: &Value) -> Result<()> {
         let tx = self.db.unchecked_transaction().map_err(sql)?;
@@ -370,6 +380,22 @@ impl Vault<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_keeps_execution_and_http_outcomes_separate() {
+        let failed = Vault::summary(
+            "1",
+            &json!({"result":{"status":200}, "executionFailed":true,"failure":"private"}),
+        );
+        assert_eq!(failed["status"], 200);
+        assert_eq!(failed["executionFailed"], true);
+        assert!(failed.get("failure").is_none());
+        let cancelled = Vault::summary("2", &json!({"cancelled":true}));
+        assert_eq!(cancelled["cancelled"], true);
+        assert!(cancelled["status"].is_null());
+        let old = Vault::summary("3", &json!({"result":{"status":404}}));
+        assert_eq!(old["cancelled"], false);
+        assert_eq!(old["executionFailed"], false);
+    }
     #[test]
     fn encrypted_records_are_bound_and_retention_excludes_drafts() {
         let store =

@@ -47,6 +47,9 @@ export const defaults = {
 };
 export const preferences = { ...defaults };
 export interface HistoryEntry {
+  cancelled?: boolean;
+  executionFailed?: boolean;
+  scriptErrors?: import("../../../common/api/scripts").EventLine[];
   item: Item;
   environment: string | null;
   result: Result | null;
@@ -83,7 +86,12 @@ export async function local<T = void>(
   workspace = "",
   record = "",
 ) {
-  if (!desktop || (!platform.access && !action.startsWith("bridge-")))
+  if (
+    !desktop ||
+    (!platform.access &&
+      action !== "retry-storage" &&
+      !action.startsWith("bridge-"))
+  )
     throw new RequestError(0, "Secure local storage unavailable.");
   return invoke<T>("local", {
     data: {
@@ -132,8 +140,10 @@ export async function call<T>(
           },
         });
         if (response.warning) {
+          const lost = platform.access;
           platform.warning = response.warning;
           platform.access = false;
+          if (lost) window.dispatchEvent(new Event("tgam-storage-lost"));
         }
         signal?.throwIfAborted();
         if (response.status >= 400)

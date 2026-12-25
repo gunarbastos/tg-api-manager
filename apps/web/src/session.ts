@@ -1,3 +1,5 @@
+import { account } from "./account-preferences";
+import { clearFeedback, toast, problem } from "./feedback";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Workspace } from "../../../common/api";
 import { clearFiles, restoreBindings } from "./files";
@@ -32,11 +34,53 @@ export class Session {
   clients: Client[] = [];
   active: Client | undefined;
   locked = false;
-  warning = platform.warning;
+  storageError = platform.warning;
+  retrying = false;
+  private storageLost = () => {
+    this.storageError = platform.warning;
+    if (this.storageError.startsWith("Could not restore local data"))
+      problem(this.storageError, "Recovery unavailable");
+    else
+      toast("Request history and draft recovery are unavailable.", {
+        label: "Retry",
+        run: () => {
+          void this.retryStorage();
+        },
+      });
+    this.changed();
+  };
+  async retryStorage() {
+    if (this.retrying || platform.access || this.locked) return;
+    this.retrying = true;
+    this.changed();
+    try {
+      const result = await local<{
+        preferences: Partial<typeof preferences> | null;
+        layout: string | null;
+        saved: Snapshot | null;
+      }>("retry-storage");
+      if (platform.locked || platform.user !== this.user) return;
+      const saved = result.saved;
+      if (saved?.contexts.some((c) => c.tabs.some((t) => t.draft)))
+        this.recovery = saved;
+      Object.assign(preferences, result.preferences);
+      platform.layout = result.layout;
+      platform.warning = "";
+      this.storageError = "";
+      platform.access = true;
+    } catch (e) {
+      this.storageError = errorMessage(e);
+      if (!this.active?.historyOpen) toast(this.storageError);
+    } finally {
+      this.retrying = false;
+      this.changed();
+    }
+  }
   recovery: Snapshot | null = null;
   private serial = 0;
   private listeners = new Set<() => void>();
   private checkpoint: Promise<void> = Promise.resolve();
+  private checkpointFailed = false;
   private timer: number | undefined;
   constructor(
     readonly user: string,
@@ -76,12 +120,20 @@ export class Session {
     ) {
       this.timer = window.setTimeout(() => {
         this.timer = undefined;
-        void this.write(false).catch(this.warn);
+        void this.write(false).then(
+          () => {
+            this.checkpointFailed = false;
+          },
+          (err: unknown) => {
+            if (!this.checkpointFailed) this.warn(err);
+            this.checkpointFailed = true;
+          },
+        );
       }, 1000);
     }
   };
   warn = (err: unknown) => {
-    this.warning = errorMessage(err);
+    problem(errorMessage(err), "Couldn’t save desktop state");
     this.serial++;
     this.listeners.forEach((f) => {
       f();
@@ -103,13 +155,14 @@ export class Session {
       contexts,
     };
     const result = this.checkpoint.then(() => local("checkpoint", snapshot));
-    this.checkpoint = result.catch(this.warn);
+    this.checkpoint = result.catch(() => undefined);
     return result;
   }
   private restore(s: Snapshot) {
+    const start = this.clients.length;
     for (const state of s.contexts)
       this.open(state.workspace, state.collection, state);
-    this.focus(this.clients[s.active]);
+    this.focus(s.active < 0 ? this.active : this.clients[start + s.active]);
   }
   recover(selected: Set<string>) {
     const saved = this.recovery;
@@ -192,7 +245,7 @@ export class Session {
       } catch (err) {
         if (!(err instanceof RequestError && err.status === 404)) throw err;
         c.reset();
-        c.report("Workspace unavailable.");
+        problem("Workspace unavailable.");
       }
     }
     platform.locked = false;
@@ -200,8 +253,11 @@ export class Session {
     this.changed();
   }
   start() {
+    window.addEventListener("tgam-storage-lost", this.storageLost);
+    if (desktop && !platform.access) this.storageLost();
     const lock = () => {
       this.locked = true;
+      clearFeedback();
       window.clearTimeout(this.timer);
       this.timer = undefined;
       document
@@ -239,9 +295,9 @@ export class Session {
           };
           if (this.locked || this.recovery) {
             if (
-              this.recovery ||
               !this.clients.some((c) => c.tabs.some((t) => t.modified)) ||
-              confirm("Close with unsaved changes? Sign in first to save them.")
+              !account.warnDiscard ||
+              confirm("Close with unsaved changes?")
             )
               void finish().catch(this.warn);
             return;
@@ -263,6 +319,7 @@ export class Session {
       : null;
     return () => {
       window.removeEventListener("tgam-lock", lock);
+      window.removeEventListener("tgam-storage-lost", this.storageLost);
       window.clearInterval(timer);
       void close?.then((unlisten) => {
         unlisten();

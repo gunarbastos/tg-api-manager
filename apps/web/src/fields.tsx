@@ -1,14 +1,17 @@
+import { account } from "./account-preferences";
+import { copyText } from "./feedback";
 import { Template } from "./edit/Template";
 import { Description } from "./edit/Markdown";
 import { shortcut } from "./edit/options";
 import { Code } from "./edit/Code";
-import { detect } from "./edit/language";
+import { responseLanguage } from "./edit/language";
 import { ReportView } from "./scripts";
 import type { Report } from "../../../common/api/scripts";
 import { formatJson } from "../../../common/api/json";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   field,
+  methods,
   bodyModes,
   authModes,
   type Field,
@@ -18,8 +21,8 @@ import {
   type Entry,
   type Result,
 } from "../../../common/api/rest";
-import { effective } from "../../../common/api/prepare";
-import { Icon } from "./icons";
+import { effective, editUrl, urlText } from "../../../common/api/prepare";
+import { Icon, PaneIcon } from "./icons";
 
 export function Rows({
   reorder = false,
@@ -27,24 +30,27 @@ export function Rows({
   change,
   params = false,
   variables = false,
+  personal,
 }: {
   reorder?: boolean;
   rows: Field[];
   change: (rows: Field[]) => void;
   params?: boolean;
   variables?: boolean;
+  personal?: (key: string) => ReactNode;
 }) {
   const update = (i: number, patch: Partial<Field>) => {
     change(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   };
   return (
     <>
-      <div className="pairs">
+      <div className="pairs" data-personal-column={personal ? true : undefined}>
         <div className="pair heading">
           <span />
           <span>Key</span>
           <span>Value</span>
           <span>Description</span>
+          {personal && <span>My override</span>}
           <span />
         </div>
         {rows.map((r, i) => (
@@ -100,6 +106,7 @@ export function Rows({
                 update(i, { description });
               }}
             />
+            {personal?.(r.key)}
             <button
               className="icon"
               title={
@@ -281,10 +288,6 @@ export function Headers({
       </div>
       <h3>Local headers</h3>
       <Rows rows={local} change={set} />
-      <p className="note">
-        Remove a local override or suppression to restore inheritance. Use
-        personal variables for secrets.
-      </p>
     </>
   );
 }
@@ -379,10 +382,6 @@ export function Auth({
                 }}
               />
             </label>
-            <p className="note">
-              These fields are shared. Reference a personal override such as{" "}
-              {"{{token}}"} to keep its value private.
-            </p>
           </>
         )}
     </div>
@@ -391,8 +390,46 @@ export function Auth({
 import { PayloadEditor } from "./payload";
 import type { Client, Tab } from "./client";
 import { Hex, fromBase64 } from "./edit/Hex";
-import { binary, download } from "./files";
+import { download } from "./files";
 import { emptyPayload } from "../../../common/api/payload";
+export function RequestAddress({
+  d,
+  change,
+  example = false,
+}: {
+  d: Definition;
+  change: (patch: Partial<Definition>) => void;
+  example?: boolean;
+}) {
+  return (
+    <div className="address">
+      <select
+        aria-label={example ? "Example method" : "HTTP method"}
+        className={d.method}
+        value={d.method}
+        onChange={(e) => {
+          const method = e.target.value as Definition["method"];
+          change({ method });
+        }}
+      >
+        {methods.map((m) => (
+          <option className={m} key={m}>
+            {m}
+          </option>
+        ))}
+      </select>
+      <Template
+        aria-label={example ? "Example URL" : "Request URL"}
+        placeholder="Enter URL"
+        spellCheck={false}
+        value={urlText(d)}
+        onChange={(e) => {
+          change(editUrl(d, e.target.value));
+        }}
+      />
+    </div>
+  );
+}
 export function Body({
   editorId = "request",
   context,
@@ -436,10 +473,7 @@ export function Body({
           ))}
         </select>
         {d.mode === "JSON" && (
-          <label
-            className="check"
-            title="Remove // and /* */ comments on the execution copy before scripts and substitution"
-          >
+          <label className="check">
             <input
               type="checkbox"
               checked={d.stripComments === true}
@@ -494,24 +528,41 @@ export function ResponseView({
   capture?: () => void;
   report?: Report | undefined;
 }) {
-  const [tab, select] = useState("Body");
-  const [copied, feedback] = useState("");
+  const language = useMemo(
+    () =>
+      responseLanguage(
+        result.headers.find(([k]) => k.toLowerCase() === "content-type")?.[1] ??
+          "",
+        result.body,
+        result.raw !== undefined,
+      ),
+    [result],
+  );
+  const [choice, select] = useState<{ result: Result; tab: string }>();
+  const tab =
+    choice?.result === result
+      ? choice.tab
+      : language || account.response === "Formatted"
+        ? "Body"
+        : "Raw";
+
+  const hex = tab === "Hex" || (tab === "Body" && language === "Hex");
   const text = useMemo(
     () =>
       tab === "Sent request"
         ? JSON.stringify(result.trace, null, 2)
-        : (tab === "Hex" || (tab === "Body" && binary(result))) && result.raw
+        : hex && result.raw
           ? fromBase64(result.raw)
           : tab === "Headers"
             ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
-            : tab === "Body"
+            : tab === "Body" && (language === "JSON" || !language)
               ? (formatJson(result.body) ?? result.body)
               : result.body,
-    [tab, result],
+    [tab, result, language, hex],
   );
   return (
     <section className="response">
-      <div className="line">
+      <div className="response-summary">
         <b
           className={
             (
@@ -539,21 +590,23 @@ export function ResponseView({
               ? " · Preview only"
               : ""}
         </small>
-        {client && result.download && (
-          <button
-            className="mini"
-            onClick={() => {
-              client.run(() => download(client, result));
-            }}
-          >
-            Download
-          </button>
-        )}
-        {capture && (
-          <button className="mini" onClick={capture}>
-            Save as example
-          </button>
-        )}
+        <span className="pane-actions">
+          {client && result.download && (
+            <button
+              className="mini"
+              onClick={() => {
+                client.run(() => download(client, result));
+              }}
+            >
+              <Icon name="import" /> Download
+            </button>
+          )}
+          {capture && (
+            <button className="mini" onClick={capture}>
+              <Icon name="bookmark" /> Save as example
+            </button>
+          )}
+        </span>
       </div>
       <div className="tabs">
         {["Body", "Raw", "Headers"].map((label) => (
@@ -561,10 +614,10 @@ export function ResponseView({
             key={label}
             aria-pressed={tab === label}
             onClick={() => {
-              select(label);
-              feedback("");
+              select({ result, tab: label });
             }}
           >
+            <PaneIcon label={label} />
             {label}
           </button>
         ))}
@@ -572,9 +625,10 @@ export function ResponseView({
           <button
             aria-pressed={tab === "Scripts"}
             onClick={() => {
-              select("Scripts");
+              select({ result, tab: "Scripts" });
             }}
           >
+            <PaneIcon label="Results" />
             Results
             {report.verdict?.status === "failure" ||
             report.events.some((e) => e.kind === "fail" || e.kind === "error")
@@ -589,55 +643,43 @@ export function ResponseView({
               key={k}
               aria-pressed={tab === k}
               onClick={() => {
-                select(k);
+                select({ result, tab: k });
               }}
             >
+              <PaneIcon label={k} />
               {k}
             </button>
           ))}
-        <button
-          className="mini"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(
+        <span className="pane-actions">
+          <button
+            className="mini"
+            title="Copy displayed content"
+            onClick={() => {
+              void copyText(
                 report && tab === "Scripts"
                   ? report.events.map((e) => e.message).join("\n")
                   : text,
-              )
-              .then(
-                () => {
-                  feedback("Copied");
-                },
-                () => {
-                  feedback("Copy failed");
-                },
               );
-          }}
-        >
-          {copied || (result.truncated ? "Copy preview" : "Copy")}
-        </button>
-        {tab === "Body" && !binary(result) && (
-          <button
-            className="mini"
-            onClick={() =>
-              void navigator.clipboard.writeText(result.body).then(
-                () => {
-                  feedback("Copied");
-                },
-                () => {
-                  feedback("Copy failed");
-                },
-              )
-            }
+            }}
           >
-            Copy raw{result.truncated ? " preview" : ""}
+            <Icon name="copy" />
+            {result.truncated ? "Copy preview" : "Copy"}
           </button>
-        )}
+          {tab === "Body" && language !== "Hex" && (
+            <button
+              className="mini"
+              title="Copy the original response text"
+              onClick={() => void copyText(result.body)}
+            >
+              <Icon name="copyRaw" />
+              Copy raw{result.truncated ? " preview" : ""}
+            </button>
+          )}
+        </span>
       </div>
       {report && tab === "Scripts" ? (
         <ReportView report={report} />
-      ) : (tab === "Hex" || (tab === "Body" && binary(result))) &&
-        result.raw ? (
+      ) : hex && result.raw ? (
         <Hex key={tab} value={text} />
       ) : (
         <Code
@@ -649,14 +691,11 @@ export function ResponseView({
               ? "HTTP"
               : tab === "Sent request"
                 ? "JSON"
-                : tab === "Hex" || (tab === "Body" && binary(result))
+                : hex
                   ? "Hex"
-                  : detect(
-                      result.headers.find(
-                        ([k]) => k.toLowerCase() === "content-type",
-                      )?.[1] ?? "",
-                      text,
-                    )
+                  : tab === "Raw"
+                    ? "Text"
+                    : (language ?? "Text")
           }
         />
       )}

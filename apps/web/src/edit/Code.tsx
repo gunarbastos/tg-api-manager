@@ -1,3 +1,4 @@
+import { copyText, toast } from "../feedback";
 import {
   useContext,
   useLayoutEffect,
@@ -137,21 +138,12 @@ export function Code(p: Props) {
         return true;
       }
       if (key === "Copy") {
-        void navigator.clipboard
-          .writeText(
-            doc.text.slice(
-              sourceOffset(doc.text, sel.from),
-              sourceOffset(doc.text, sel.to),
-            ) || doc.text,
-          )
-          .then(
-            () => {
-              report("Copied");
-            },
-            () => {
-              report("Copy failed");
-            },
-          );
+        void copyText(
+          doc.text.slice(
+            sourceOffset(doc.text, sel.from),
+            sourceOffset(doc.text, sel.to),
+          ) || doc.text,
+        );
         return true;
       }
       if (key === "Undo" || key === "Redo") {
@@ -184,7 +176,7 @@ export function Code(p: Props) {
           }
           if (sel.empty) v.dispatch({ selection: { anchor: 0, head: to } });
           cmds.indentSelection(v);
-        } else report("No safe formatter for this language.");
+        } else toast("No safe formatter for this language.");
         return true;
       }
       if (
@@ -211,7 +203,7 @@ export function Code(p: Props) {
       custom(key);
       return true;
     } catch (e) {
-      report(e instanceof Error ? e.message : "Cannot format safely");
+      toast(e instanceof Error ? e.message : "Cannot format safely");
       return true;
     }
   };

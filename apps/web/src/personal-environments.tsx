@@ -1,3 +1,5 @@
+import { account } from "./account-preferences";
+import { decide } from "./feedback";
 import { useState } from "react";
 import type { Entry } from "../../../common/api/rest";
 import type {
@@ -30,6 +32,38 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
     setBusy(true);
     c.run(async () => {
       try {
+        if (
+          keep &&
+          account.warnPublish &&
+          !(await decide({
+            title: "Publish this personal environment?",
+            message: name,
+            groups: [
+              { title: "Values shared with the workspace", items: include },
+            ],
+            accept: "Publish",
+            optOut: "warnPublish",
+          }))
+        )
+          return;
+        if (
+          !keep &&
+          !(await decide({
+            title: "Publish and delete the personal copy?",
+            message:
+              "This removes " +
+              item.name +
+              " and its personal overrides and saved grants.",
+            accept: "Publish and delete",
+            groups: [
+              {
+                title: "Values that will be lost",
+                items: keys.filter((k) => !include.includes(k)),
+              },
+            ],
+          }))
+        )
+          return;
         await c.call("/personal-environments/publish", input);
         c.show(null);
         if (!keep)
@@ -44,11 +78,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
   return (
     <div className="environment-action">
       <h2>Publish to workspace</h2>
-      <p className="note">
-        All members can read the new environment. Variable names are shared.
-        Only checked values are copied. Personal overrides and descriptions stay
-        private.
-      </p>
+
       <label>
         Name
         <input
@@ -78,7 +108,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
                 choose(e.target.checked ? keys : []);
               }}
             />
-            Include all values
+            Publish all values (names are always shared)
           </label>
           {keys.map((k) => (
             <label key={k}>
@@ -108,17 +138,7 @@ export function Publish({ c, item }: { c: Client; item: Entry }) {
         />
         Keep personal environment
       </label>
-      {!keep && (
-        <p className="note">
-          Publishing will delete the personal copy, its overrides and saved
-          grants. Any unchecked values will be lost.
-        </p>
-      )}
-      {c.message && (
-        <div role="alert" className="form-error">
-          {c.message}
-        </div>
-      )}
+
       <footer>
         <button
           disabled={busy}
@@ -178,16 +198,8 @@ export function DeleteUnassigned({
           </li>
         ))}
       </ul>
-      <p className="note">
-        This permanently deletes the selected{" "}
-        {count === 1 ? "environment" : "environments"}, including all values,
-        overrides and saved grants. You can’t undo this.
-      </p>
-      {c.message && (
-        <div className="form-error" role="alert">
-          {c.message}
-        </div>
-      )}
+      <p className="note">Includes all values, overrides and saved grants.</p>
+
       <footer>
         <button
           disabled={busy}
@@ -238,7 +250,7 @@ export function Unassigned({ c }: { c: Client }) {
     const dest =
       scope === c.workspace ? "Workspace" : pathName(c.library.entries, scope);
     const message = String(input.items.length) + " moved to " + dest;
-    c.report("");
+
     setBusy(true);
     c.run(async () => {
       try {
@@ -259,11 +271,7 @@ export function Unassigned({ c }: { c: Client }) {
     <div className="overview environment-action" hidden={!c.unassignedOpen}>
       <div className="detail">
         <h2>Unassigned environments</h2>
-        <p className="note">
-          {items.length
-            ? "Their folders or collections were deleted. Only you can see these environments."
-            : "No unassigned environments."}
-        </p>
+        {!items.length && <p>No unassigned environments.</p>}
         {last && (
           <div className="line" role="status">
             <Icon name="check" />
@@ -351,7 +359,7 @@ export function Unassigned({ c }: { c: Client }) {
               >
                 Delete selected…
               </button>
-              <small>Stays personal · No automatic activation</small>
+
               <button
                 className="primary"
                 disabled={!selected.length || !scope || busy}

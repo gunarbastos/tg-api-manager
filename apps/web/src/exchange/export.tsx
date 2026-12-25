@@ -1,0 +1,518 @@
+import { account } from "../account-preferences";
+import { useMemo, useState } from "react";
+import type { Snapshot } from "../../../../common/api/interchange";
+import type { Client } from "../client";
+import { Code } from "../edit/Code";
+import { decide as ask, problem } from "../feedback";
+import { errorMessage } from "../platform";
+
+import { check, select, Sensitive } from "./options";
+import { applyReview, decision, scan, type Decisions } from "./review";
+import {
+  download,
+  formats,
+  generate,
+  initial,
+  portable,
+  requiredItems,
+  type ExportOptions,
+} from "./write";
+import { ExportTree, exportTree } from "./ExportTree";
+import "./export.less";
+
+type Section =
+  "Included items" | "Sensitive values" | "Images" | "Warnings" | "Output";
+
+function prepare(
+  snapshot: Snapshot,
+  selected: Set<string>,
+  settings: ExportOptions,
+  sensitive: boolean,
+  choices: Decisions,
+) {
+  const publishing =
+    settings.format.startsWith("OpenAPI") ||
+    settings.format === "Swagger UI ZIP";
+  const canExtract = !publishing && !settings.omit.includes("Variables");
+  let findings: ReturnType<typeof scan> = [];
+  const exported = generate(snapshot, selected, settings, (units) => {
+    if (!sensitive) return units;
+    findings = scan(units).map((f) => (canExtract ? f : { ...f, scope: "" }));
+    return applyReview(units, findings, choices, snapshot.items);
+  });
+  const skipped = snapshot.items.filter(
+    (i) => selected.has(i.id) && !exported.included.has(i.id),
+  );
+  return { exported, findings, skipped };
+}
+
+export function ExportFlow({
+  c,
+  mode,
+  snapshot,
+  task,
+  busy,
+}: {
+  c: Client;
+  mode: NonNullable<Client["exchange"]>;
+  snapshot: Snapshot;
+  task: (action: () => Promise<void>) => void;
+  busy: boolean;
+}) {
+  const reviewLabel = "Review export";
+  const items = snapshot.items;
+  const tree = useMemo(() => exportTree(items), [items]);
+  const [picked, mark] = useState(() => {
+    if (!mode.id) return new Set(items.map((i) => i.id));
+    const branch = new Set([mode.id]);
+    function collect(nodes: typeof tree) {
+      for (const node of nodes) {
+        if (node.item.id === mode.id) for (const id of node.ids) branch.add(id);
+        else collect(node.children);
+      }
+    }
+    collect(tree);
+    return branch;
+  });
+  const [settings, configure] = useState<ExportOptions>({
+    ...initial,
+    format: mode.view === "ZIP" ? "Swagger UI ZIP" : account.format,
+  });
+  const selected = useMemo(() => {
+    if (!settings.omit.includes("OAuth")) return picked;
+    const next = new Set(picked);
+    for (const item of items) if (item.kind === "oauth") next.delete(item.id);
+    return next;
+  }, [picked, items, settings.omit]);
+  const required = useMemo(
+    () =>
+      settings.format.startsWith("TGAM")
+        ? requiredItems(items, selected, settings)
+        : undefined,
+    [items, selected, settings],
+  );
+  const [sensitive, inspect] = useState(account.reviewExport);
+  const [valueChoices, decide] = useState<Decisions>(new Map());
+  const [approved, review] = useState<string[]>([]);
+  const [result, setResult] = useState<ReturnType<typeof prepare>>();
+  const [view, setView] = useState<Section>("Included items");
+  function close() {
+    c.dismissExchange();
+  }
+  function reset() {
+    review([]);
+    decide(new Map());
+  }
+  function exportOptions(patch: Partial<ExportOptions>) {
+    reset();
+    configure({ ...settings, ...patch });
+  }
+  function analyze(choices: Decisions, start = false) {
+    try {
+      const next = prepare(snapshot, selected, settings, sensitive, choices);
+      if (start)
+        setView(
+          next.exported.embedded.length ||
+            Object.keys(next.exported.assets).length
+            ? "Images"
+            : "Included items",
+        );
+      setResult(next);
+      decide(choices);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : errorMessage(err);
+      if (
+        mode.view === "Export" &&
+        settings.format !== initial.format &&
+        /TGAM Native/.test(message)
+      ) {
+        task(async () => {
+          if (
+            await ask({
+              title: "Cannot export selection",
+              message,
+              accept: "Switch to TGAM Native",
+              cancel: "Back",
+            })
+          ) {
+            setResult(undefined);
+            exportOptions({ format: initial.format });
+          }
+        });
+      } else problem(message, "Cannot export selection");
+    }
+  }
+  const exported = result?.exported;
+  const findings = result?.findings ?? [];
+  const assets = result?.exported.assets ?? {};
+  const embedded = exported?.embedded ?? [];
+  const imageKeys = [...embedded, ...Object.keys(assets)];
+  const unreviewed = imageKeys.some((key) => !approved.includes(key));
+  function section(label: Section, count?: number) {
+    return (
+      <button
+        aria-pressed={view === label}
+        onClick={() => {
+          setView(label);
+        }}
+      >
+        {label}
+        {count !== undefined && <span>{count}</span>}
+      </button>
+    );
+  }
+  const root = items.find(
+    (item) => item.id === mode.id && selected.has(item.id),
+  );
+  const roots = items.filter(
+    (item) =>
+      selected.has(item.id) &&
+      (item.kind === "collection" || item.kind === "environment"),
+  );
+  const name =
+    root?.name ??
+    (roots.length === 1 ? roots[0]?.name : undefined) ??
+    "workspace";
+  const filename =
+    (name
+      .replace(/[^\w.-]/g, "_")
+      .replace(/^\.+/, "")
+      .slice(0, 80) || "tgam") +
+    "." +
+    (exported?.extension ?? "");
+  async function save() {
+    if (!exported || unreviewed) return;
+    const { source } = exported;
+    const { enabled, omitted, original } = exported.impacts;
+    const credentials = sensitive
+      ? findings
+          .filter((f) => decision(f, valueChoices) !== "Clear")
+          .map((f) => f.label)
+      : [];
+    if (
+      (credentials.length ||
+        enabled.length ||
+        omitted.length ||
+        original.length) &&
+      !(await ask({
+        title: "Continue with this export?",
+        accept: "Continue",
+        cancel: "Abort",
+        groups: [
+          { title: "Possible credentials retained", items: credentials },
+          { title: "Requestly may run these disabled scripts", items: enabled },
+          { title: "Scripts omitted", items: omitted },
+          { title: "Original scripts replace local edits", items: original },
+        ],
+      }))
+    )
+      return;
+    if (
+      await download(filename, () =>
+        exported.extension === "zip"
+          ? portable(
+              source,
+              assets,
+              settings.format === "Swagger UI ZIP",
+              exported.yaml,
+            )
+          : source,
+      )
+    )
+      close();
+  }
+  return (
+    <>
+      <header>
+        <b>
+          {result
+            ? "Review export"
+            : mode.view === "ZIP"
+              ? "Export Swagger UI"
+              : "Export"}
+        </b>
+        <span>{result ? "2 of 2" : "1 of 2"}</span>
+      </header>
+      {!result ? (
+        <div className="grid" key="selection">
+          <div className="export-options">
+            {mode.view === "Export" ? (
+              <label>
+                Format
+                {select(settings.format, formats, (v) => {
+                  const format = v as ExportOptions["format"];
+                  const publishing =
+                    format.startsWith("OpenAPI") || format === "Swagger UI ZIP";
+                  exportOptions(
+                    publishing
+                      ? { format, omit: [], strategy: initial.strategy }
+                      : { format },
+                  );
+                })}
+              </label>
+            ) : (
+              <b>{settings.format}</b>
+            )}
+            <details open>
+              <summary>Options</summary>
+              {check("Review sensitive values", sensitive, (on) => {
+                reset();
+                inspect(on);
+              })}
+              {!settings.format.startsWith("TGAM") && (
+                <label>
+                  JSON comments{" "}
+                  {select(
+                    settings.comments ?? "Source",
+                    ["Source", "Effective"],
+                    (v) => {
+                      exportOptions({
+                        comments: v === "Effective" ? "Effective" : "Source",
+                      });
+                    },
+                  )}
+                </label>
+              )}
+              {settings.format.startsWith("OpenAPI") &&
+                check(
+                  "Include image files (ZIP)",
+                  !!settings.assetZip,
+                  (assetZip) => {
+                    exportOptions({ assetZip });
+                  },
+                )}
+              {settings.format.startsWith("OpenAPI") &&
+                check("YAML", settings.yaml, (yaml) => {
+                  exportOptions({ yaml });
+                })}
+              {!settings.format.startsWith("OpenAPI") &&
+                settings.format !== "Swagger UI ZIP" && (
+                  <>
+                    <label>
+                      Structure
+                      {select(
+                        settings.strategy,
+                        ["Preserve hierarchy", "Flatten"],
+                        (strategy) => {
+                          exportOptions({ strategy });
+                        },
+                      )}
+                    </label>
+                    {!settings.format.startsWith("TGAM") && (
+                      <>
+                        <label>
+                          OAuth registration
+                          {select(
+                            settings.registration,
+                            ["", "Web", "Desktop"],
+                            (registration) => {
+                              exportOptions({ registration });
+                            },
+                          )}
+                        </label>
+                        {check(
+                          "Restore original vendor scripts",
+                          settings.original,
+                          (original) => {
+                            exportOptions({ original });
+                          },
+                        )}
+                      </>
+                    )}
+                    <h3>Exclude</h3>
+                    {[
+                      "Variables",
+                      "Scripts",
+                      "OAuth",
+                      "Schemas",
+                      "Internal docs",
+                      "Examples",
+                      "Publication",
+                    ].map((x) => (
+                      <div key={x}>
+                        {check(x, settings.omit.includes(x), (on) => {
+                          exportOptions({
+                            omit: on
+                              ? [...settings.omit, x]
+                              : settings.omit.filter((y) => y !== x),
+                          });
+                        })}
+                      </div>
+                    ))}
+                  </>
+                )}
+            </details>
+          </div>
+          <div className="tree-pane">
+            <ExportTree
+              tree={tree}
+              selected={picked}
+              required={required}
+              omitOAuth={settings.omit.includes("OAuth")}
+              change={(next) => {
+                reset();
+                mark(next);
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="grid" key="review" inert={busy}>
+          <div className="export-summary">
+            <b>{settings.format}</b>
+            <nav aria-label="Export review">
+              {section("Included items", result.exported.included.size)}
+              {sensitive && section("Sensitive values", findings.length)}
+              {!!imageKeys.length &&
+                section(
+                  "Images",
+                  imageKeys.filter((k) => !approved.includes(k)).length,
+                )}
+              {!!(result.exported.issues.length || result.skipped.length) &&
+                section(
+                  "Warnings",
+                  result.exported.issues.length + result.skipped.length,
+                )}
+              {section("Output")}
+            </nav>
+          </div>
+          <div
+            className={
+              view === "Included items" ? "tree-pane" : "export-details"
+            }
+            key={view}
+          >
+            {view === "Included items" && (
+              <ExportTree
+                tree={tree}
+                selected={selected}
+                included={result.exported.included}
+              />
+            )}
+            {view === "Sensitive values" && (
+              <Sensitive
+                findings={findings}
+                choices={valueChoices}
+                change={(next) => {
+                  review([]);
+                  analyze(next);
+                }}
+              />
+            )}
+            {view === "Warnings" && (
+              <>
+                {result.exported.issues.map((issue, i) => (
+                  <p className="warning" key={i}>
+                    {issue}
+                  </p>
+                ))}
+                {!!result.skipped.length && (
+                  <>
+                    <h3>Not included in {settings.format}</h3>
+                    <ul>
+                      {result.skipped.map((item) => (
+                        <li key={item.id}>
+                          {item.name} · {item.kind}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            )}
+            {view === "Output" && (
+              <Code
+                label="Export preview"
+                value={result.exported.source}
+                lang={result.exported.yaml ? "YAML" : "JSON"}
+              />
+            )}
+            {view === "Images" && (
+              <ImageReview
+                embedded={embedded}
+                assets={assets}
+                approved={approved}
+                review={review}
+              />
+            )}
+          </div>
+        </div>
+      )}
+      <footer>
+        <span>
+          {result
+            ? filename
+            : String(new Set([...selected, ...(required ?? [])]).size) +
+              " selected"}
+        </span>
+        <button disabled={busy} onClick={close}>
+          Cancel
+        </button>
+        <button
+          disabled={busy || !result}
+          onClick={() => {
+            setResult(undefined);
+          }}
+        >
+          Back
+        </button>
+        <button
+          className="primary"
+          data-width-label={reviewLabel}
+          disabled={busy || (result ? unreviewed : !selected.size)}
+          onClick={() => {
+            if (result) task(save);
+            else analyze(valueChoices, true);
+          }}
+        >
+          <span>
+            {busy ? "Working…" : !result ? reviewLabel : "Export file"}
+          </span>
+        </button>
+      </footer>
+    </>
+  );
+}
+
+export function ImageReview({
+  embedded,
+  assets,
+  approved,
+  review,
+}: Pick<ReturnType<typeof generate>, "embedded" | "assets"> & {
+  approved: string[];
+  review: (keys: string[]) => void;
+}) {
+  return (
+    <>
+      {embedded.map((url, i) => (
+        <div key={i}>
+          <img alt="Embedded raster" width="80" src={url} />
+          {check(
+            "Approve embedded image " + String(i + 1),
+            approved.includes(url),
+            (on) => {
+              review(
+                on ? [...approved, url] : approved.filter((k) => k !== url),
+              );
+            },
+          )}
+        </div>
+      ))}
+      {Object.entries(assets).map(([path, img]) => (
+        <div key={path}>
+          <img
+            alt={path}
+            width="80"
+            src={"data:" + img.type + ";base64," + img.data}
+          />
+          {check("Approve image " + path, approved.includes(path), (on) => {
+            review(
+              on ? [...approved, path] : approved.filter((k) => k !== path),
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}

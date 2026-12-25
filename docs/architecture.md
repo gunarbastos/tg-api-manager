@@ -207,8 +207,10 @@ the browser's trust policy. Installation TLS rules are independent.
 The target retains the existing redirect, timeout, TLS and method behavior.
 A nonempty list of familiar origins warns on a scheme, host or effective port
 mismatch. Only collection and folder settings supply this list. The nearest
-explicit setting wins, including an empty list. HTTP and unverified targets
-have an independent confirmation. Workspace editors can change both URLs
+explicit setting wins, including an empty list. HTTP always requires confirmation. An explicit verification bypass on an
+HTTPS request to a listed origin adds no prompt by itself when scripts
+are bypassed or absent. A script-controlled bypass still requires review.
+Token expiry is checked independently. Workspace editors can change both URLs
 and warnings. Inspect shared changes and trust the installation and editors.
 
 Refresh is manual by default. Opt-in renewal runs before Send within the
@@ -311,8 +313,9 @@ response. No target operation is rolled back.
 
 No database rewrite is needed for old items. Optional script fields use the
 existing revisioned JSON settings. Existing encrypted history and recovery
-keep their original formats. They can include source with the draft and
-response data with history. Live workers, console reports and session maps
+remain readable. New desktop history records keep cancellation, execution
+failure, and HTTP status separately. They include available script error
+events and failure text. Live workers, full console reports and session maps
 are excluded. A session key is scoped to the workspace tab and environment.
 Host preparation receives only referenced temporary substitutions. The web
 worker also receives the tab's selected session map for script reads.
@@ -419,6 +422,22 @@ CodeMirror 6 handles editable and read-only source. ProseMirror handles the visu
 
 An in-memory journal per tab and field holds source deltas and selection offsets across views. The journal trims older changes after 500 entries or about four million changed UTF-16 units, keeping the latest operation. Recovery stores the draft separately. The byte grid virtualizes rows and falls back to hex source for incomplete pairs. Above 300,000 units or a line over 32,000, source assistance starts reduced. Visual editing switches to source above 300,000 units. Fence highlighting loads on demand and skips individual blocks over 32,768 units. These thresholds bound editor work independently of transfer and database limits.
 
-Clipboard HTML is parsed with parse5 outside the live DOM. Only supported elements produce Markdown. Remote image references stay inert until a user approves a bounded transfer through the selected client. Links are limited to HTTP(S) without embedded credentials. The desktop opens an approved target through its system launcher. No editor evaluates a script, an HTML response or an imported expression. Completion and diagnostics are local and can be wrong about runtime values. Personal override values remain hidden.
+Clipboard HTML is parsed with parse5 outside the live DOM. Only supported elements produce Markdown. Remote images are blocked by default. A document banner grants access to the listed URLs for that view. Users can also opt in by domain or allow all in Settings. Domain rules include subdomains and block rules take precedence. Only validated raster data from the existing preview transport reaches the editor. Links are limited to HTTP(S) without embedded credentials. The desktop opens an approved target through its system launcher. No editor evaluates a script, an HTML response or an imported expression. Completion and diagnostics are local and can be wrong about runtime values. Personal override values remain hidden.
 
 Migration 011 adds a nullable JSON comment flag and private editor preferences. Shared assets use the existing revisioned book field. Use public Markdown fields and referenced image identities for publication. The Swagger frame and ZIP use a data-only image policy. Reviewed image bytes are supplied separately from the canonical OpenAPI file and resolved locally by the renderer. Shared API consumers can use the plain Markdown, asset map, request flags and existing revision checks without an editor dependency.
+
+## User feedback
+
+Leave ordinary successful actions silent. Keep progress and connection state in the interface. Validation uses a toast and a cue on the affected control. A toast does not move focus. It appears at the bottom right of the workspace or top right of an open dialog. Blocking failures and consequential choices use dialogs. Group affected items in one decision before exporting. A target HTTP error still has an inspectable response.
+
+Migration 016 stores account defaults and warning choices in the user’s preferences column. Settings sends changed preference keys, and the API validates and merges them for the signed-in user. Missing keys use the shared defaults. All eight optional warnings start enabled, including for accounts with a previous device-only opt-out. Accepting a prompt with its opt-out checked disables only that warning. Cancelling leaves the preference unchanged. A lock dismisses outstanding feedback.
+
+Remote content rules remain local to the signed-in account and installation. Desktop history, recovery, window and MCP settings remain local. The workspace override list uses OAuth binding flags so request summaries can omit the credentials.
+
+If Desktop cannot open account storage, Retry is available on the initial toast, the workspace home and the History tab. The native operation rechecks the credential store and opens the current account's preferences, layout and saved snapshot. Pending draft recovery suspends checkpoint writes. Other open workspaces stay open.
+
+### Further UI work
+
+- Keep the current environment choice independent in each open session, with a remembered default for new sessions. Send currently asks before using a different valid selection found during preparation.
+- Review capture of complete JavaScript errors, stacks and locations, history in the browser, and the privacy and storage implications of saving prepared cancelled requests and bodies. Desktop still records the request template.
+- Trace ownership of transfer and preview limits separately before changing either. A future control center could host persistent recovery actions.

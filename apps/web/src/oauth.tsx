@@ -1,6 +1,9 @@
+import { account } from "./account-preferences";
+import { copyText, invalid, decide, problem, toast } from "./feedback";
 import { useEffect, useState } from "react";
 import {
   blankOAuth,
+  validParameterName,
   grants,
   clientMethods,
   extras,
@@ -26,7 +29,9 @@ export function Familiar({ c, t }: EditorProps) {
   };
   return (
     <div className="narrow oauth">
-      <h3>Familiar destinations · OAuth 2.0</h3>
+      <h3 className="scope-heading">
+        Familiar destinations <small>Shared</small>
+      </h3>
       {t.item.kind === "folder" && (
         <label className="check">
           <input
@@ -52,10 +57,6 @@ export function Familiar({ c, t }: EditorProps) {
               }}
             />
           </label>
-          <p className="note">
-            Shared with this workspace. Warn before sending OAuth tokens
-            elsewhere. An empty list disables these warnings. Save to apply.
-          </p>
         </>
       )}
     </div>
@@ -73,7 +74,6 @@ function Configuration({
   choose: (id: string) => void;
 }) {
   const [draft, set] = useState(initial);
-  const [error, report] = useState("");
   const [busy, wait] = useState(false);
   function patch(update: Partial<OAuth>) {
     set({ ...draft, ...update });
@@ -107,6 +107,23 @@ function Configuration({
     );
   }
   async function save(remove = false) {
+    if (!remove)
+      for (const group of extras) {
+        const index = draft[group].findIndex(
+          (row) => !validParameterName(group, row.key),
+        );
+        if (index >= 0) {
+          const el = document.getElementById("oauth-" + group);
+          if (el instanceof HTMLDetailsElement) el.open = true;
+          const outer = el?.parentElement?.closest("details");
+          if (outer) outer.open = true;
+          invalid(
+            "Choose a parameter name that TGAM doesn’t manage.",
+            "#oauth-" + group + ' [aria-label="Key ' + String(index + 1) + '"]',
+          );
+          return;
+        }
+      }
     wait(true);
     try {
       const saved = await c.call<{ id?: string }>(
@@ -118,7 +135,7 @@ function Configuration({
       choose(saved.id ?? "");
       close();
     } catch (err) {
-      report(errorMessage(err));
+      problem(errorMessage(err), "Couldn’t save OAuth configuration");
     } finally {
       wait(false);
     }
@@ -128,10 +145,7 @@ function Configuration({
     <Modal close={close}>
       <div className="oauth">
         <h2>{initial.id ? "Edit" : "New"} OAuth configuration</h2>
-        <p className="note">
-          Shared with workspace members. Enter secrets only under Personal
-          credentials after saving.
-        </p>
+
         {input("name", "Name")}
         <label>
           Grant type
@@ -227,7 +241,7 @@ function Configuration({
           {input("revoke", "Revocation URL")}
           {input("resources", "Resource URIs", "Space separated")}
           {extras.map((k) => (
-            <details key={k}>
+            <details id={"oauth-" + k} key={k}>
               <summary>
                 {
                   {
@@ -249,7 +263,7 @@ function Configuration({
             </details>
           ))}
         </details>
-        <div role="alert">{error}</div>
+
         <footer>
           {initial.id && (
             <button
@@ -288,7 +302,7 @@ function send(c: Client, t: Tab, input: Operation, signal?: AbortSignal) {
     signal,
   );
 }
-function PrivateSettings({
+export function PrivateSettings({
   status,
   close,
   save,
@@ -301,6 +315,33 @@ function PrivateSettings({
   const [clear, erase] = useState(false);
   const [verify, check] = useState(status.verify);
   const [allowHttp, allow] = useState(status.allowHttp);
+  async function commit() {
+    const clearsGrant =
+      status.acquired !== undefined &&
+      (clear ||
+        secret ||
+        verify !== status.verify ||
+        allowHttp !== status.allowHttp ||
+        status.changed);
+    if (
+      clearsGrant &&
+      account.warnAuthorization &&
+      !(await decide({
+        title: "Clear current authorization?",
+        message: "You’ll need to authorize again.",
+        accept: "Save",
+        optOut: "warnAuthorization",
+      }))
+    )
+      return;
+    close();
+    void save({
+      op: "settings",
+      verify,
+      allowHttp,
+      ...(clear || secret ? { secret: clear ? "" : secret } : {}),
+    });
+  }
   return (
     <Modal close={close}>
       <div className="oauth">
@@ -359,26 +400,12 @@ function PrivateSettings({
           />
           Allow HTTP for development
         </label>
-        <p className="warning">
-          {(!verify || allowHttp) &&
-            "Insecure connections can expose credentials and tokens."}
-        </p>
-        <p className="note">
-          Changes to credentials or trust settings clear this authorization. The
-          browser controls certificate checks on consent pages.
-        </p>
         <footer>
           <button onClick={close}>Cancel</button>
           <button
             className="primary"
             onClick={() => {
-              close();
-              void save({
-                op: "settings",
-                verify,
-                allowHttp,
-                ...(clear || secret ? { secret: clear ? "" : secret } : {}),
-              });
+              void commit();
             }}
           >
             Save privately
@@ -394,8 +421,7 @@ function Details({
   c,
   t,
 }: { status: OAuthStatus; close: () => void } & EditorProps) {
-  const [value, reveal] = useState(""),
-    [error, report] = useState("");
+  const [value, reveal] = useState("");
   useEffect(() => {
     if (value) {
       const timer = setTimeout(() => {
@@ -414,10 +440,10 @@ function Details({
       if (!token) throw Error();
       if (copy) {
         await navigator.clipboard.writeText(token);
-        report("Copied to clipboard.");
+        toast("Copied");
       } else reveal(token);
     } catch {
-      report("Could not access or copy the token.");
+      problem(copy ? "Couldn’t copy the token." : "Couldn’t access the token.");
     }
   }
   return (
@@ -434,17 +460,13 @@ function Details({
         </p>
         <p>Scopes · {status.scope || "Unspecified"}</p>
         <p>Renewal · {status.refreshable ? "Available" : "Unavailable"}</p>
-        <p className="warning">
-          Anyone with this token may access your API. Clipboard managers may
-          retain copies.
-        </p>
         <textarea
           readOnly
           rows={3}
           aria-label="Access token"
           value={value || "••••••••"}
         />
-        <div role="alert">{error}</div>
+
         <footer>
           <button
             onClick={() => {
@@ -503,7 +525,7 @@ function Panel({
   const flow = t.oauth;
   const version = t.oauthVersion,
     revision = c.library.version;
-  const [copied, copy] = useState("");
+
   useEffect(() => {
     if (!config || flow) return;
     let closed = false;
@@ -547,7 +569,7 @@ function Panel({
         ? window.open("about:blank", "_blank")
         : null;
     if (popup) popup.opener = null;
-    c.patch(t, { oauth: { controller, status }, oauthMessage: "" });
+    c.patch(t, { oauth: { controller, status } });
     let attempt = "",
       opened = false;
     // A browser navigation can outlive React. Cancel outstanding attempts
@@ -590,11 +612,7 @@ function Panel({
       }
       update(s);
     } catch (err) {
-      c.patch(t, {
-        oauthMessage: signal.aborted
-          ? "Authorization cancelled."
-          : errorMessage(err),
-      });
+      if (!signal.aborted) problem(errorMessage(err), "Authorization failed");
       if (attempt)
         void c
           .call("/oauth", { ...context, op: "cancel", attempt })
@@ -677,17 +695,10 @@ function Panel({
               </label>
               <button
                 onClick={() => {
-                  void navigator.clipboard
-                    .writeText(callback)
-                    .then(() => {
-                      copy(callback);
-                    })
-                    .catch(() => {
-                      report("Select and copy the callback URL manually.");
-                    });
+                  void copyText(callback);
                 }}
               >
-                {copied === callback ? "Copied" : "Copy"}
+                Copy
               </button>
             </div>
           )}
@@ -703,12 +714,12 @@ function Panel({
                 {busy
                   ? "Authorization in progress…"
                   : status.changed
-                    ? "Configuration changed. Review personal credentials."
+                    ? "Configuration changed"
                     : active
                       ? remaining === null
                         ? "Authorized · Expiry unknown"
                         : remaining <= 0
-                          ? "Token expired · Manual Send is available"
+                          ? "Token expired"
                           : "Authorized · Expires in " +
                             (remaining >= 60
                               ? String(Math.floor(remaining / 60)) + "m "
@@ -724,12 +735,6 @@ function Panel({
                 </p>
               )}
               {status.scope && <p>{status.scope}</p>}
-              {(!status.verify || status.allowHttp) && (
-                <p className="warning">
-                  {!status.verify && "OAuth TLS checks disabled. "}
-                  {status.allowHttp && "HTTP allowed for development."}
-                </p>
-              )}
               {flow?.status?.code && (
                 <p>
                   Device code <strong>{flow.status.code}</strong>{" "}
@@ -737,17 +742,10 @@ function Panel({
                     className="mini"
                     onClick={() => {
                       const code = flow.status?.code ?? "";
-                      void navigator.clipboard
-                        .writeText(code)
-                        .then(() => {
-                          copy(code);
-                        })
-                        .catch(() => {
-                          report("Select the code to copy it manually.");
-                        });
+                      void copyText(code);
                     }}
                   >
-                    {copied === flow.status.code ? "Copied" : "Copy code"}
+                    Copy code
                   </button>{" "}
                   · {flow.status.url} · Expires{" "}
                   {new Date(flow.status.expires ?? 0).toLocaleTimeString()}
@@ -884,7 +882,7 @@ function Panel({
               )}
             </>
           )}
-          <div role="alert">{failure || t.oauthMessage}</div>
+          <div role="alert">{failure}</div>
         </>
       )}
     </div>

@@ -10,6 +10,7 @@ import {
   savePersonal,
 } from "./personal-environments.js";
 import type {
+  VariableSave,
   PersonalEnvironmentSelection,
   PublishEnvironment,
   ReassignEnvironments,
@@ -556,6 +557,65 @@ export function restRoutes(
         detail(c.db, c.w, req.params.id),
     ),
   );
+  app.post<{
+    Params: Params;
+    Body: VariableSave | null;
+  }>(
+    path + "/environment-values",
+    { bodyLimit: 32 * 1024 * 1024 },
+    async (req) => {
+      if (automated(req)) unavailable();
+      const body = req.body;
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !Array.isArray(body.overrides) ||
+        !body.overrides.length
+      )
+        throw new Problem("Expected a definition and personal values.");
+      const own = "environment" in body;
+      const source = own ? body.environment : body.source;
+      if (
+        Object.is(source, null) ||
+        typeof source !== "object" ||
+        (!own &&
+          body.target !== null &&
+          (typeof body.target !== "string" || !uuid.test(body.target)))
+      )
+        throw new Problem("Choose where to save the personal values.");
+      const definition = source.kind !== undefined ? source : undefined;
+      const allowed = (kind: string) =>
+        own
+          ? kind === "environment"
+          : ["workspace", "collection", "folder"].includes(kind);
+      if (definition && !allowed(definition.kind)) unavailable();
+      return scoped(
+        req,
+        definition && !definition.personal ? "write" : "personal",
+        async (c) => {
+          const { db, w, user } = c;
+          const item = definition
+            ? definition.personal
+              ? await savePersonal(c, master, definition)
+              : await save(db, w, user, definition)
+            : ((own ? await personalDetail(c, master, source.id) : undefined) ??
+              (await detail(db, w, source.id)));
+          if (!item || !allowed(item.kind)) unavailable();
+          if (!definition && item.revision !== source.revision) conflict();
+          const keys = new Set(item.settings.variables.map((v) => v.key));
+          for (const change of body.overrides) {
+            if (Object.is(change, null) || !keys.delete(change.key))
+              throw new Problem("Choose a variable in this definition.");
+            await storeValue(db, master, w, user, {
+              ...change,
+              environment: own ? item.id : body.target,
+            });
+          }
+          return item;
+        },
+      );
+    },
+  );
   app.post<{ Params: Params; Body: Item }>(
     path + "/personal-environments",
     large,
@@ -837,6 +897,7 @@ export function restRoutes(
             prepared.oauth.familiar,
             prepared.verify,
             req.body?.confirmed,
+            req.body?.verify === false && !req.body.script?.hooks,
           );
           if ("confirm" in auth) return auth;
           values = auth.values;

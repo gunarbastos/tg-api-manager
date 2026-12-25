@@ -332,9 +332,7 @@ export function openapi(
         } else {
           a.mode = "No Auth";
           r.settings.book.unsupportedAuth = json({ requirements, scheme });
-          b.issues.push(
-            path + " · review security requirements before sending.",
-          );
+          b.issues.push(path + " · Unsupported authentication omitted.");
         }
       } else a.mode = "No Auth";
     }
@@ -449,6 +447,20 @@ function example(target: Obj, type: string, name: string, body: string) {
   content[type] = m;
   target.content = content;
 }
+// Keep editor navigation metadata out of the public OpenAPI document.
+export class OperationError extends Error {
+  readonly id: string;
+  readonly section: "General" | "Parameters";
+  constructor(
+    message: string,
+    id: string,
+    section: "General" | "Parameters" = "General",
+  ) {
+    super(message);
+    this.id = id;
+    this.section = section;
+  }
+}
 export function publish(items: Unit[], version: string, issues: string[]) {
   const collections = items.filter((i) => i.kind === "collection");
   const c = collections[0];
@@ -459,6 +471,8 @@ export function publish(items: Unit[], version: string, issues: string[]) {
   const paths: Obj = {},
     schemas: Obj = {},
     schemes: Obj = {};
+  const operations: { id: string; method: string; path: string }[] = [];
+  const included = new Set([c.id]);
   let interactive = false;
   for (const i of items) {
     if (i.kind !== "request") continue;
@@ -482,7 +496,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       p.path.includes("?") ||
       p.path.includes("{{")
     )
-      throw Error("Set a public path on " + i.name);
+      throw new OperationError("Set a public path on " + i.name, i.id);
     const path = (p.prefix ?? "") + p.path;
     const method = i.request.method.toLowerCase(),
       group = obj(paths[path]);
@@ -491,9 +505,19 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         "QUERY requires OpenAPI 3.2.0. Change format or exclude " + i.name,
       );
     if (Object.hasOwn(group, method))
-      throw Error("Duplicate operation: " + method + " " + path);
+      throw new OperationError(
+        "Duplicate operation: " +
+          method.toUpperCase() +
+          " " +
+          path +
+          " on " +
+          i.name,
+        i.id,
+      );
     if (!path.startsWith("/") || path.includes("?") || path.includes("#"))
-      throw Error("Invalid published path " + path);
+      throw new OperationError("Invalid published path " + path, i.id);
+    for (const item of chain)
+      if (item.kind !== "workspace") included.add(item.id);
     if (p.tryIt) interactive = true;
     const op: Obj = {
       summary: p.summary || undefined,
@@ -565,7 +589,11 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       }));
     for (const m of path.matchAll(/\{([^{}]+)\}/g))
       if (!params.some((f) => f.location === "path" && f.key === m[1]))
-        throw Error("Document path parameter " + String(m[1]) + " on " + path);
+        throw new OperationError(
+          "Document path parameter " + String(m[1]) + " on " + path,
+          i.id,
+          "Parameters",
+        );
     for (const e of i.settings.book?.examples ?? []) {
       const input = e.publicInput ?? e.input,
         output = e.publicOutput ?? e.output;
@@ -599,6 +627,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         schemas[model.name] = fragment(model.source);
       }
     Object.assign(schemes, securitySchemes);
+    operations.push({ id: i.id, method, path });
     group[method] = op;
     paths[path] = group;
   }
@@ -637,6 +666,6 @@ export function publish(items: Unit[], version: string, issues: string[]) {
   refs(doc);
   if (!validTree(doc))
     throw Error("Publication is too large or contains unsafe keys.");
-  issues.push("Only published operations and referenced models are included.");
-  return { doc, interactive };
+
+  return { doc, interactive, included, operations };
 }

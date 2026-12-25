@@ -17,19 +17,8 @@ import type { Snapshot, Unit } from "../../../../common/api/interchange";
 import { hierarchy, publish } from "./spec";
 import { json, type Obj } from "./data";
 
-export const formats = [
-  "TGAM Native JSON",
-  "Postman Collection 2.1",
-  "Postman Environment",
-  "Requestly Collection 1.0.0",
-  "Requestly Environment",
-  "OpenAPI 3.2.0",
-  "OpenAPI 3.1.0",
-  "Swagger UI ZIP",
-  "TGAM Native JSON 1.2",
-  "TGAM Native JSON 1.1",
-  "TGAM Native JSON 1.0",
-] as const;
+import { formats } from "../../../../common/api/preferences";
+export { formats };
 export type Format = (typeof formats)[number];
 export interface ExportOptions {
   format: Format;
@@ -49,25 +38,52 @@ export const initial: ExportOptions = {
   omit: [],
   original: true,
 };
+// Ancestors and referenced registrations travel with a native branch. Use
+// the same dependency set in the selection tree and in the serialized file.
+export function requiredItems(
+  items: Unit[],
+  selected: Set<string>,
+  opts: ExportOptions,
+) {
+  const required = new Set<string>();
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const workspace = items.find((item) => item.kind === "workspace");
+  for (const id of selected) {
+    let item = byId.get(id);
+    if (!item) continue;
+    if (workspace && item !== workspace) required.add(workspace.id);
+    const chain = new Set([item.id]);
+    while (item.parent) {
+      const parent = byId.get(item.parent);
+      if (!parent) break;
+      if (chain.has(parent.id)) throw Error("Folder cycle");
+      if (required.has(parent.id)) break;
+      chain.add(parent.id);
+      required.add(parent.id);
+      item = parent;
+    }
+  }
+  if (!opts.omit.includes("OAuth")) {
+    for (const item of items) {
+      if (
+        (required.has(item.id) || selected.has(item.id)) &&
+        item.settings.auth.mode === "OAuth 2.0"
+      )
+        required.add(item.settings.auth.key);
+    }
+  }
+  return required;
+}
+
 export function selectItems(
   s: Snapshot,
   selected: Set<string>,
   opts: ExportOptions,
   issues: string[],
 ) {
-  const inc = new Set(selected);
-  for (const i of s.items)
-    if (selected.has(i.id)) {
-      for (const a of hierarchy(s.items, i)) inc.add(a.id);
-    }
-  for (const i of s.items) {
-    if (i.kind === "oauth" && opts.omit.includes("OAuth")) inc.delete(i.id);
-    if (
-      inc.has(i.id) &&
-      i.settings.auth.mode === "OAuth 2.0" &&
-      !opts.omit.includes("OAuth")
-    )
-      inc.add(i.settings.auth.key);
+  const inc = new Set([...selected, ...requiredItems(s.items, selected, opts)]);
+  if (opts.omit.includes("OAuth")) {
+    for (const item of s.items) if (item.kind === "oauth") inc.delete(item.id);
   }
   const data = structuredClone(s.items.filter((i) => inc.has(i.id)));
   for (const u of data) {
@@ -94,10 +110,6 @@ export function selectItems(
       ];
       if (e.auth) settings.auth = e.auth.config;
       settings.variables = [];
-      issues.push(
-        u.name +
-          " · flattened inherited headers and authorization. Variable expressions remain unresolved.",
-      );
     }
     if (u.kind === "environment" && u.parent && !opts.format.startsWith("TGAM"))
       issues.push(
@@ -110,9 +122,7 @@ export function selectItems(
       );
     if (u.parent && !inc.has(u.parent)) {
       u.parent = null;
-      issues.push(
-        u.name + " · parent omitted. Choose destination during import.",
-      );
+      issues.push(u.name + " · Parent omitted.");
     }
     if (opts.omit.includes("Variables")) settings.variables = [];
     if (opts.omit.includes("Scripts")) delete settings.scripts;
@@ -136,15 +146,8 @@ export function selectItems(
         if (d.stripComments || jsonComments(d.body).ranges.length) {
           if (opts.comments === "Effective" && d.stripComments) {
             d.body = activeJson(d.body);
-            issues.push(
-              u.name +
-                " · removed enabled JSON comments on the export copy only.",
-            );
-          } else
-            issues.push(
-              u.name +
-                " · source retained. The receiver may handle comments differently. Review disabled values and secrets.",
-            );
+            issues.push(u.name + " · JSON comments removed from export.");
+          } else issues.push(u.name + " · JSON comments retained.");
         }
       }
     }
@@ -242,7 +245,17 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
           : { mode: "raw", raw: d.body, options: { raw: { language } } }),
   };
 }
-function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
+interface ScriptImpacts {
+  enabled: string[];
+  omitted: string[];
+  original: string[];
+}
+function foreign(
+  items: Unit[],
+  opts: ExportOptions,
+  issues: string[],
+  impacts: ScriptImpacts,
+) {
   const rq = opts.format.startsWith("Requestly");
   const vars = (s: Settings) =>
     Object.fromEntries(
@@ -294,35 +307,8 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
       a = s.auth,
       request = u.kind === "request",
       d = u.request;
-    if (request && d.method === "QUERY" && !rq)
-      issues.push(
-        u.name +
-          " · QUERY and its body are preserved. Check target client support.",
-      );
-    if (request && rq && d.method === "QUERY")
-      throw Error(
-        "Requestly QUERY unsupported. Exclude " + u.name + " or change format.",
-      );
-    if (book?.unsupportedBody || book?.unsupportedAuth)
-      throw Error(
-        u.name +
-          " · unsupported definition. Preserve with TGAM Native or exclude.",
-      );
-    if (
-      request &&
-      (d.paths?.length ||
-        (!s.headers.some((h) => h.key.toLowerCase() === "content-type") &&
-          d.mode !== "None"))
-    )
-      issues.push(
-        u.name +
-          " · verify path encoding and automatic Content-Type in destination.",
-      );
     if ((!request && s.headers.length) || s.headers.some((h) => h.suppress))
-      issues.push(
-        u.name +
-          " · inherited header rules unavailable. Choose Flatten for effective headers.",
-      );
+      issues.push(u.name + " · Inherited header rules omitted.");
     const authMap = {
       "No Auth": "noauth",
       Inherit: "inherit",
@@ -401,12 +387,21 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
       const original = book?.foreign?.[phase],
         hook = s.scripts?.[phase];
       if (!hook?.code) continue;
+      const where =
+        hierarchy(items, u)
+          .map((part) => part.name)
+          .join(" / ") +
+        (phase === "pre" ? " · Pre-request" : " · Post-response");
       if (
         opts.original &&
         original?.format === (rq ? "Requestly" : "Postman")
       ) {
-        if (original.converted !== hook.code)
-          issues.push(u.name + " · original script differs from local edits.");
+        if (original.converted !== hook.code) {
+          impacts.original.push(where);
+          issues.push(
+            where + " · Using original script instead of local edits.",
+          );
+        }
         scripts[phase === "pre" ? "preRequest" : "postResponse"] =
           original.source;
         const parts = original.events;
@@ -418,18 +413,22 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
             disabled: !hook.enabled || (mixed && !part.enabled),
             script: { type: "text/javascript", exec: part.code.split("\n") },
           });
-        if (rq && !hook.enabled)
-          issues.push(
-            u.name +
-              " · Requestly script strings cannot store disabled state. The destination may enable this script.",
-          );
-      } else issues.push(u.name + " · " + phase + " script omitted.");
+        if (rq && !hook.enabled) {
+          impacts.enabled.push(where);
+          issues.push(where + " · Disabled state unavailable.");
+        }
+      } else {
+        const reason = !opts.original
+          ? "Original scripts disabled for this export"
+          : original
+            ? "Original script belongs to another format"
+            : "No original script for this format";
+        impacts.omitted.push(where + " · " + reason);
+        issues.push(where + " · Script omitted.");
+      }
     }
     if (d.mode === "Multipart" || d.mode === "Binary")
-      issues.push(
-        u.name +
-          " · reselect local files. Check the receiver’s media and file support. Original source is preserved only in Native.",
-      );
+      issues.push(u.name + " · Local files and original source omitted.");
     const payload = req(d, s.headers, rq, book?.media);
     if (rq) {
       if (book?.examples?.length) issues.push(u.name + " · examples omitted.");
@@ -486,6 +485,43 @@ function foreign(items: Unit[], opts: ExportOptions, issues: string[]) {
   const library = items.filter(
     (i) => !["environment", "workspace", "oauth"].includes(i.kind),
   );
+  const blockers: string[] = [];
+  for (const item of library) {
+    const path = hierarchy(items, item)
+      .map((row) => row.name)
+      .join(" / ");
+    const book = item.settings.book;
+    if (rq && item.kind === "request" && item.request.method === "QUERY")
+      blockers.push(path + " · Requestly does not support QUERY.");
+    if (book?.unsupportedBody || book?.unsupportedAuth)
+      blockers.push(path + " · Unsupported definition.");
+    const candidates = [
+      { label: path, definition: item.request },
+      ...(rq
+        ? []
+        : (book?.examples ?? []).map((e) => ({
+            label: path + " / " + e.name,
+            definition: e.input?.request,
+          }))),
+    ];
+    for (const { label, definition } of candidates)
+      if (definition?.payload) {
+        try {
+          external(definition, rq);
+        } catch (e) {
+          if (!(e instanceof Error)) throw e;
+          blockers.push(
+            label + " · " + e.message.replace(/\. Use .*$/, "") + ".",
+          );
+        }
+      }
+  }
+  if (blockers.length)
+    throw Error(
+      ["Choose TGAM Native or exclude the affected items.", ...blockers].join(
+        "\n",
+      ),
+    );
   if (items.some((i) => i.settings.book?.docs || i.settings.book?.publish))
     issues.push(
       "Internal documentation and publication settings require Native export.",
@@ -508,34 +544,44 @@ export function generate(
     items = review(selectItems(s, selected, opts, issues));
   const spec =
     opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
+  const impacts: ScriptImpacts = { enabled: [], omitted: [], original: [] };
   let data: unknown;
-  if (spec)
-    data = publish(
+  let included: Set<string>;
+  let operations: ReturnType<typeof publish>["operations"] = [];
+  if (spec) {
+    const publication = publish(
       items,
       opts.format.includes("3.1") ? "3.1.0" : "3.2.0",
       issues,
-    ).doc;
-  else if (opts.format.startsWith("TGAM Native")) {
+    );
+    data = publication.doc;
+    operations = publication.operations;
+    included = publication.included;
+  } else if (opts.format.startsWith("TGAM Native")) {
+    included = new Set(items.map((u) => u.id));
     const packet = pack(
       {
         ...s,
         items: s.items.map((u) => items.find((i) => i.id === u.id) ?? u),
       },
-      new Set(items.map((u) => u.id)),
+      included,
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
-    if (
-      opts.format !== "TGAM Native JSON" &&
-      packet.items.some((i) => i.kind === "environment" && i.parent)
-    )
-      throw Error("Scoped environments require TGAM Native 1.3.");
+    const blockers: string[] = [];
+    if (opts.format !== "TGAM Native JSON")
+      for (const unit of packet.items) {
+        if (unit.kind === "environment" && unit.parent)
+          blockers.push(
+            unit.name + " · Scoped environments require TGAM Native 1.3.",
+          );
+      }
     if (opts.format.endsWith("1.2")) packet.version = "1.2";
     if (opts.format.endsWith("1.1") || opts.format.endsWith("1.0")) {
       for (const u of packet.items) {
         const b = u.settings.book;
         if (Object.keys(b?.assets ?? {}).length)
-          throw Error("Managed images require TGAM Native 1.2.");
+          blockers.push(u.name + " · Managed images require TGAM Native 1.2.");
         if (b) delete b.assets;
         for (const d of [
           u.request,
@@ -545,45 +591,54 @@ export function generate(
           ]),
         ]) {
           if (d?.stripComments)
-            throw Error("JSON comment removal requires TGAM Native 1.2.");
+            blockers.push(
+              u.name + " · JSON comment removal requires TGAM Native 1.2.",
+            );
           if (d) delete d.stripComments;
         }
       }
       packet.version = "1.1";
     }
     if (opts.format.endsWith("1.0")) {
-      if (
-        packet.items.some(
-          (i) =>
-            i.request.payload ||
-            i.settings.book?.originalBody ||
-            i.settings.book?.examples?.some(
-              (e) =>
-                e.input?.request.payload ||
-                e.publicInput?.request.payload ||
-                e.output?.bytes !== undefined ||
-                e.publicOutput?.bytes !== undefined,
-            ),
+      for (const i of packet.items)
+        if (
+          i.request.payload ||
+          i.settings.book?.originalBody ||
+          i.settings.book?.examples?.some(
+            (e) =>
+              e.input?.request.payload ||
+              e.publicInput?.request.payload ||
+              e.output?.bytes !== undefined ||
+              e.publicOutput?.bytes !== undefined,
+          )
         )
-      )
-        throw Error("New payloads require TGAM Native 1.1.");
+          blockers.push(i.name + " · New payloads require TGAM Native 1.1.");
       packet.version = "1.0";
     }
+    if (blockers.length) throw Error([...new Set(blockers)].join("\n"));
     data = packet;
-  } else data = foreign(items, opts, issues);
-  const assets = spec ? pictures(data, items, issues) : {};
-  if (
-    Object.keys(assets).length &&
-    opts.format.startsWith("OpenAPI") &&
-    !opts.assetZip
-  )
-    issues.push(
-      "Standalone OpenAPI keeps relative image links. Choose ZIP to include the image files.",
+  } else {
+    data = foreign(items, opts, issues, impacts);
+    included = new Set(
+      items
+        .filter((i) =>
+          opts.format.endsWith("Environment")
+            ? i.kind === "environment"
+            : i.kind === "collection" ||
+              i.kind === "folder" ||
+              i.kind === "request",
+        )
+        .map((i) => i.id),
     );
+  }
+  const assets = spec ? pictures(data, items, issues) : {};
   const yaml = spec && opts.yaml && opts.format !== "Swagger UI ZIP";
   return {
     data,
+    operations,
+    included,
     assets,
+    impacts,
     embedded: spec ? embeddedImages(data) : [],
     yaml,
     source: yaml ? stringify(data) : json(data),
@@ -648,8 +703,41 @@ export async function portable(
   );
   return zipSync(files, { level: 6 });
 }
-export async function download(name: string, data: string | Uint8Array) {
+type SaveWindow = Window & {
+  showSaveFilePicker?: (options: {
+    suggestedName: string;
+  }) => Promise<FileSystemFileHandle>;
+};
+
+export async function download(
+  name: string,
+  content: () => string | Promise<Uint8Array>,
+) {
+  const browser: SaveWindow = window;
+  let file: FileSystemFileHandle | undefined;
+  // Ask during the click. Fetching ZIP assets first can exhaust user activation.
+  if (!desktop && browser.showSaveFilePicker) {
+    try {
+      file = await browser.showSaveFilePicker({ suggestedName: name });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError")
+        return false;
+      throw err;
+    }
+  }
+  const data = await content();
   const bytes = typeof data === "string" ? strToU8(data) : data;
+  if (file) {
+    const stream = await file.createWritable();
+    try {
+      await stream.write(new Uint8Array(bytes));
+      await stream.close();
+    } catch (err) {
+      await stream.abort().catch(() => undefined);
+      throw err;
+    }
+    return true;
+  }
   if (desktop) {
     let encoded = "";
     for (let n = 0; n < bytes.length; n += 24576)

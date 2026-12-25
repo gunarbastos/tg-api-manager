@@ -788,6 +788,90 @@ dialog:has(.reference) {
     height: 36px;
   }
 }
+.auth .check:has(input[name="remember"]) {
+  margin-block: 6px 15px;
+}
 .auth .card button + button {
   margin-top: 9px;
+}
+
+.feedback-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 1000;
+  width: min(380px, calc(100vw - 36px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.feedback-stack .feedback-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-inline-start: 3px solid var(--ui-link);
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 24px #0004;
+  pointer-events: auto;
+  span {
+    flex: 1;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow: auto;
+  }
+  button {
+    min-height: 28px;
+    width: auto;
+    padding: 0 8px;
+    margin: 0;
+  }
+  button:last-child {
+    background: transparent;
+    border: 0;
+    color: var(--ui-muted);
+    font-size: 18px;
+  }
+}
+dialog.feedback-dialog {
+  width: min(500px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  h2 {
+    margin: 0 0 12px;
+  }
+  h3 {
+    font-size: 14px;
+    margin: 16px 0 6px;
+  }
+  p {
+    white-space: pre-wrap;
+    color: var(--ui-detail);
+  }
+  ul {
+    max-height: 26vh;
+    overflow: auto;
+    padding: 8px 12px 8px 28px;
+    background: var(--ui-inset);
+    border-radius: 6px;
+  }
+  footer {
+    margin-top: 20px;
+    flex-wrap: wrap;
+  }
+  label {
+    margin-top: 16px;
+  }
+  &[role="alertdialog"] h2 {
+    color: var(--ui-error);
+  }
+}
+[aria-invalid="true"] {
+  outline: 2px solid var(--ui-error) !important;
+  outline-offset: 1px;
 }

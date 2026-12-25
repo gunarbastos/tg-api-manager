@@ -824,7 +824,10 @@ impl Context<'_> {
         if !familiar.is_empty() && !familiar.iter().any(|v| v == &origin) {
             reasons.push("Unfamiliar destination")
         }
-        if url.scheme() == "http" || prepared["verify"] != true {
+        let deliberate_override = input["verify"] == false
+            && input["script"]["hooks"] != true
+            && familiar.iter().any(|v| v == &origin);
+        if url.scheme() == "http" || (prepared["verify"] != true && !deliberate_override) {
             reasons.push("Unverified connection")
         }
         if !p.auto && g.expires.is_some_and(|e| e <= now()) {

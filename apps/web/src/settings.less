@@ -1,0 +1,357 @@
+dialog:has(.settings) {
+  width: min(900px, 96vw);
+  padding: 0;
+  max-height: 94dvh;
+  overflow: hidden;
+}
+.settings {
+  display: grid;
+  grid-template-columns: 175px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(680px, 92dvh);
+  font-size: 13px;
+  [hidden] {
+    display: none !important;
+  }
+  .settings-top,
+  > footer {
+    display: flex;
+    align-items: center;
+    grid-column: 1/-1;
+    padding: 14px 18px;
+    margin: 0;
+    gap: 9px;
+  }
+  .settings-top {
+    border-bottom: 1px solid var(--ui-line);
+    h2 {
+      flex: 0 0 155px;
+    }
+  }
+  > footer {
+    border-top: 1px solid var(--ui-line);
+  }
+  .settings-search {
+    display: flex;
+    align-items: center;
+    position: relative;
+    flex: 1;
+    max-width: 440px;
+    svg {
+      position: absolute;
+      left: 10px;
+      color: var(--ui-muted);
+    }
+    input {
+      padding-left: 36px;
+    }
+  }
+  h2 {
+    font-size: 17px;
+  }
+  h3,
+  .skin-options > .line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 10px;
+    padding: 0 0 9px;
+    border-bottom: 1px solid var(--ui-line);
+    font-size: 13px;
+    font-weight: 600;
+    gap: 8px;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font-size: 13px;
+  }
+  button {
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+  input,
+  select,
+  textarea {
+    margin: 0;
+    border-radius: 6px;
+    border: 1px solid var(--ui-border);
+    min-width: 0;
+    padding: 7px 9px;
+  }
+  input[type="number"] {
+    width: 86px;
+  }
+  input[type="checkbox"] {
+    min-width: 14px;
+    height: 14px;
+    padding: 0;
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--ui-bg);
+    padding: 14px 9px;
+    border-right: 1px solid var(--ui-line);
+    overflow: auto;
+    button {
+      justify-content: flex-start;
+      gap: 10px;
+      padding: 8px 10px;
+      color: var(--ui-detail);
+      border-color: transparent;
+      background: transparent;
+    }
+    button:hover {
+      background: var(--ui-hover);
+    }
+    [aria-current="page"] {
+      background: var(--ui-selected);
+      box-shadow: inset 2px 0 var(--ui-link);
+      color: var(--ui-text);
+      svg {
+        color: var(--ui-link);
+      }
+    }
+    button:last-child {
+      margin-top: 10px;
+    }
+  }
+  .settings-pane {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    padding: 18px 20px;
+    scrollbar-width: thin;
+    scroll-padding: 18px;
+    fieldset {
+      min-width: 0;
+    }
+  }
+  [data-category] {
+    margin-bottom: 20px;
+  }
+  [data-category]:not(
+    :has(
+      section:not([hidden], .filtered),
+      section.filtered > label:not([hidden])
+    )
+  ),
+  section.filtered:not(:has(> label:not([hidden]))),
+  .settings-pane:has(
+      section:not([hidden], .filtered),
+      section.filtered > label:not([hidden])
+    )
+    .no-settings {
+    display: none;
+  }
+  section {
+    margin: 17px 0 22px;
+  }
+  label {
+    margin: 0;
+  }
+  label.check {
+    padding: 7px 0;
+  }
+  label:has(textarea) {
+    margin-top: 10px;
+    textarea {
+      margin-top: 5px;
+    }
+  }
+  .setting-row,
+  .preference-line > label:not(.check),
+  .settings-pane section > label:has(> select) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 0;
+    select,
+    input:not([type="number"]) {
+      width: min(205px, 100%);
+    }
+  }
+  .preference-line,
+  .bindings > div,
+  .record {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    > label,
+    > span {
+      flex: 1;
+      min-width: 110px;
+    }
+    small {
+      overflow-wrap: anywhere;
+    }
+  }
+  .font-sample {
+    border-radius: 6px;
+    border: 1px solid var(--ui-line);
+    color: var(--ui-link);
+    padding: 12px;
+    margin: 5px 0;
+    background: var(--ui-inset);
+    overflow-wrap: anywhere;
+  }
+  .settings-pane .line {
+    flex-wrap: wrap;
+    label {
+      flex: 1;
+      input {
+        margin-top: 5px;
+        width: 100%;
+      }
+    }
+  }
+  .line + .danger {
+    margin-top: 12px;
+  }
+  .line span small {
+    display: block;
+  }
+  .record {
+    position: sticky;
+    top: -18px;
+    background: var(--ui-panel);
+    padding: 10px 0;
+    z-index: 1;
+    input {
+      flex: 1 1 180px;
+    }
+  }
+  .bindings > div,
+  [data-category="My overrides"] section > .line {
+    padding: 9px 0;
+    border-bottom: 1px solid var(--ui-line);
+    overflow-wrap: anywhere;
+  }
+  .bindings {
+    margin-bottom: 12px;
+  }
+  .setting-scope {
+    background: var(--ui-inset);
+    border-radius: 7px;
+    padding: 3px;
+    display: flex;
+    flex-wrap: wrap;
+    button {
+      background: none;
+      border: none;
+      font-size: 12px;
+      color: var(--ui-muted);
+      min-height: 26px;
+    }
+    button[aria-pressed="true"] {
+      color: var(--ui-text);
+      background: var(--ui-selected);
+    }
+  }
+  .use-account {
+    color: var(--ui-link);
+    border: none;
+    background: transparent;
+  }
+  .skin-options .skin-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+    max-height: 189px;
+  }
+  .no-settings {
+    color: var(--ui-muted);
+    text-align: center;
+    margin: 30px 0;
+  }
+}
+@media (max-width: 660px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    .settings-top h2 {
+      flex-basis: auto;
+    }
+    nav {
+      flex-flow: row wrap;
+      padding: 6px 8px;
+      gap: 2px;
+      border-right: 0;
+      border-bottom: 1px solid var(--ui-line);
+      button {
+        padding: 5px 7px;
+        font-size: 12px;
+        svg {
+          display: none;
+        }
+      }
+      button:last-child {
+        margin: 0;
+      }
+    }
+    .settings-pane {
+      padding: 14px;
+    }
+    .skin-options .skin-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      button {
+        padding-inline: 6px;
+        font-size: 12px;
+      }
+    }
+  }
+}
+
+.settings .font-picker {
+  position: relative;
+  width: min(205px, 100%);
+  input[role="combobox"] {
+    width: 100%;
+    padding-right: 23px;
+  }
+  &::after {
+    content: "▾";
+    position: absolute;
+    right: 9px;
+    top: 7px;
+    pointer-events: none;
+  }
+  [role="listbox"] {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    background: var(--ui-inset);
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    z-index: 3;
+    max-height: 190px;
+    overflow: auto;
+    box-shadow: 0 8px 16px #0003;
+    padding: 4px;
+  }
+  [role="option"] {
+    display: block;
+    padding: 7px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    &[aria-selected="true"],
+    &:hover {
+      background: var(--ui-selected);
+    }
+  }
+}
+.settings .workspace-overrides {
+  select {
+    max-width: 100%;
+    margin-bottom: 10px;
+  }
+  .line span {
+    overflow-wrap: anywhere;
+    flex: 1;
+    min-width: 120px;
+  }
+}

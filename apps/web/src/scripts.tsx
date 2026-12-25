@@ -1,3 +1,5 @@
+import { invalid, problem, toast } from "./feedback";
+import { Icon } from "./icons";
 import { Code } from "./edit/Code";
 import { Scope } from "./edit/journal";
 import { useState, useContext } from "react";
@@ -23,7 +25,7 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
   const [value, set] = useState(() =>
     JSON.stringify(Object.fromEntries(initial), null, 2),
   );
-  const [error, report] = useState("");
+
   function save() {
     try {
       const parsed: unknown = JSON.parse(value);
@@ -45,7 +47,10 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
         if (
           JSON.stringify(original) !== JSON.stringify(c.sessions.get(env) ?? [])
         ) {
-          report("Session changed. Reopen to review.");
+          problem(
+            "Reopen session variables to review the changes.",
+            "Session changed",
+          );
           return;
         }
         c.sessions.set(env, rows);
@@ -53,20 +58,19 @@ function SessionEditor({ c, close }: { c: Client; close: () => void }) {
         close();
       });
     } catch (e) {
-      report(e instanceof Error ? e.message : "Invalid JSON.");
+      invalid(e instanceof Error ? e.message : "Invalid JSON.", ".cm-content");
     }
   }
   return (
     <Modal close={close}>
       <h2>Session variables</h2>
       <p className="note">
-        {c.library.entries.find((e) => e.id === env)?.name ?? "No environment"}{" "}
-        · This workspace tab only. Enter a JSON object.
+        <code>tgam.session</code> · This workspace tab ·{" "}
+        {c.library.entries.find((e) => e.id === env)?.name ??
+          "No environment"}{" "}
       </p>
       <Code label="Session JSON" lang="JSON" value={value} set={set} />
-      <div role="alert" className="session-error">
-        {error}
-      </div>
+
       <footer>
         <button
           onClick={() => {
@@ -126,20 +130,23 @@ export function Scripts({
             {p === "pre" ? "Pre-request" : "Post-response"}
           </button>
         ))}
-        <button
-          className="mini"
-          onClick={() => {
-            show(true);
-          }}
-        >
-          Session variables
-        </button>
-        <button
-          className="mini"
-          onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
-        >
-          Reference
-        </button>
+        <span className="pane-actions">
+          <button
+            className="mini"
+            title="Edit temporary tgam.session values shared between sends in this tab and environment"
+            onClick={() => {
+              show(true);
+            }}
+          >
+            <Icon name="database" /> Session variables
+          </button>
+          <button
+            className="mini"
+            onClick={() => window.dispatchEvent(new CustomEvent("tgam-help"))}
+          >
+            <Icon name="book" /> Reference
+          </button>
+        </span>
       </div>
       {session && (
         <SessionEditor
@@ -277,9 +284,7 @@ export function ReportView({ report }: { report: Report }) {
                 ).filter((x) => x.name === e.source);
                 const origin = sources[0];
                 if (!origin || sources.length !== 1) {
-                  c.report(
-                    "Check script source · ambiguous or changed since Send.",
-                  );
+                  toast("Couldn’t locate this line in the current script.");
                   return;
                 }
                 c.run(async () => {

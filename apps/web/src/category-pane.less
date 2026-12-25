@@ -1,0 +1,290 @@
+.studio .configuration {
+  > fieldset:has(> .category-pane) {
+    height: 100%;
+  }
+  > fieldset > .category-pane {
+    flex: 1 0 240px;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 165px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    margin-top: 14px;
+    border: 1px solid var(--ui-line);
+    border-radius: 7px;
+    overflow: hidden;
+    nav {
+      background: var(--ui-panel);
+      padding: 8px;
+      border-right: 1px solid var(--ui-line);
+      overflow: auto;
+      scrollbar-width: thin;
+      button {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        justify-content: flex-start;
+        font-size: 12px;
+        padding: 8px;
+        width: 100%;
+        color: var(--ui-detail);
+        background: none;
+        border: none;
+        white-space: nowrap;
+        &:hover {
+          background: var(--ui-hover);
+        }
+        &[aria-current] {
+          background: var(--ui-selected);
+          color: var(--ui-text);
+        }
+        svg {
+          width: 16px;
+          height: 16px;
+          flex: none;
+        }
+      }
+    }
+    > section {
+      overflow: auto;
+      padding: 16px;
+      > h3:first-child {
+        font-size: 15px;
+        margin: 0 0 16px;
+      }
+      > small {
+        display: block;
+        margin: 8px 0;
+        color: var(--ui-muted);
+      }
+      > label {
+        max-width: 420px;
+      }
+      > .book {
+        max-width: 900px;
+      }
+      > .book > label {
+        display: block;
+        margin-bottom: 10px;
+      }
+      > .book > .x-row {
+        justify-content: flex-start;
+        gap: 12px;
+      }
+      > .book > .x-row > select:only-of-type {
+        max-width: 170px;
+      }
+      > .book label:has(> input[type="checkbox"]) {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        input {
+          margin: 0;
+        }
+      }
+      > .book > .x-row > label:has(select) {
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        white-space: nowrap;
+      }
+      > .source-edit,
+      > .md-editor {
+        height: calc(100% - 42px);
+        min-height: 190px;
+        resize: none;
+      }
+      .scope-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 0 0 12px;
+        flex-wrap: wrap;
+      }
+      .scope-heading small {
+        font-weight: 400;
+        color: var(--ui-muted);
+      }
+    }
+    @container (max-width: 640px) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      nav {
+        display: flex;
+        border-right: 0;
+        border-bottom: 1px solid var(--ui-line);
+        padding: 4px;
+        button {
+          flex: none;
+          width: auto;
+        }
+      }
+      > section {
+        padding: 12px;
+      }
+    }
+  }
+}
+
+.studio :is(.configuration, .x-preview, .setup-wizard) {
+  .publish-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    + .category-pane {
+      margin-top: 10px;
+    }
+  }
+  .publish-options {
+    max-width: 100%;
+    isolation: isolate;
+    .publish-marker {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background: var(--ui-selected);
+      border-radius: 4px;
+      box-shadow: inset 0 0 0 1px var(--ui-accent);
+    }
+    display: inline-flex;
+    flex-wrap: wrap;
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    padding: 3px;
+    gap: 2px;
+    background: var(--ui-inset);
+    button {
+      font-size: 12px;
+      position: relative;
+      white-space: nowrap;
+      min-height: 28px;
+      border-radius: 4px;
+      padding: 4px 10px;
+      background: transparent;
+      border: none;
+      color: var(--ui-muted);
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+      &:enabled:not([aria-pressed="true"]):hover {
+        background: var(--ui-hover);
+        color: var(--ui-text);
+      }
+      &[aria-pressed="true"] {
+        color: var(--ui-text);
+      }
+      &:disabled {
+        opacity: 0.45;
+      }
+    }
+  }
+  .example-source {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .publish-examples {
+    container-type: inline-size;
+    .publish-row > span {
+      flex: 1;
+      min-width: 125px;
+      overflow-wrap: anywhere;
+      small {
+        color: var(--ui-muted);
+      }
+    }
+    .publish-row > .mini {
+      display: flex;
+      align-items: center;
+    }
+    .publish-row {
+      justify-content: space-between;
+      margin: 0;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--ui-line);
+    }
+    .publish-row > span {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    @container (max-width:580px) {
+      .publish-options {
+        order: 3;
+        flex-basis: 100%;
+        button {
+          flex: 1;
+        }
+      }
+    }
+  }
+  .publish-examples,
+  .example-heading {
+    @container (max-width:430px) {
+      .publish-options {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+      }
+      .publish-options button {
+        white-space: normal;
+        padding-inline: 3px;
+      }
+    }
+  }
+}
+.studio .configuration {
+  .publish-row .zip {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+  }
+  .publication-tree .operation {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-top: 1px solid var(--ui-line);
+    > input {
+      flex: none;
+      margin: 0;
+      width: 15px;
+      height: 15px;
+    }
+    button {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      gap: 9px;
+      padding: 9px 5px;
+      svg {
+        flex: none;
+      }
+    }
+    strong {
+      min-width: 45px;
+    }
+    span {
+      color: var(--ui-text);
+      flex: 1;
+      overflow-wrap: anywhere;
+    }
+    code,
+    small {
+      display: block;
+      color: var(--ui-muted);
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+    small {
+      max-width: 35%;
+    }
+  }
+}

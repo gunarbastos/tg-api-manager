@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
   blankOAuth,
+  validParameterName,
+  managed,
   clientMethods,
   extras,
   grants,
@@ -27,10 +29,6 @@ import {
   validate,
 } from "./library.js";
 
-const managed =
-  /^(grant_type|response_type|response_mode|redirect_uri|state|code|code_challenge(_method)?|code_verifier|client(_id|_secret|_assertion(_type)?)|token(_type_hint)?|refresh_token|access_token|scope|resource|device_code|request(_uri)?|iss)$/i;
-const blockedHeader =
-  /^(authorization|cookie|proxy-.*|host|connection|content-.*|transfer-encoding|x-tgam-.*|expect|upgrade|accept-encoding|te|trailer|keep-alive)$/i;
 export async function configure(
   db: PoolClient,
   w: string,
@@ -101,9 +99,7 @@ export async function configure(
       rows.length > 50 ||
       rows.some(
         (r) =>
-          !r.key ||
-          !/^[\w.!#$%&'*+^|~-]+$/.test(r.key) ||
-          (k === "tokenHeaders" ? blockedHeader : managed).test(r.key) ||
+          !validParameterName(k, r.key) ||
           Object.keys(r).some(
             (x) => !["key", "value", "description", "enabled"].includes(x),
           ),

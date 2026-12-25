@@ -1,3 +1,4 @@
+import { account, accountValues } from "./account-preferences";
 import { desktopProtocol } from "../../../common/api/accounts";
 import { configure } from "./edit/options";
 import {
@@ -15,6 +16,7 @@ import {
   preferences,
   local,
   RequestError,
+  errorMessage,
 } from "./platform";
 export { RequestError, errorMessage } from "./platform";
 export const api = call;
@@ -59,25 +61,24 @@ export async function load() {
     const { user } = await api<AuthResponse>("/auth/me");
     platform.user = user.id;
     await api("/auth/renew", {});
-    const settings = await api<Partial<SkinSelection> & { editor?: unknown }>(
-      "/settings",
-    );
+    const settings = await api<
+      Partial<SkinSelection> & { editor?: unknown; preferences?: unknown }
+    >("/settings");
     configure(settings.editor);
+    Object.assign(account, accountValues(settings.preferences));
     if (desktop) {
       try {
         Object.assign(preferences, await local<object>("preferences"));
         platform.layout = await local<string | null>("layout");
-      } catch {
+      } catch (err) {
         platform.access = false;
-        platform.warning =
-          "Secure storage unavailable. Local history and recovery are disabled.";
+        platform.warning = errorMessage(err);
       }
     }
     const { workspaces } = await api<WorkspaceList>("/workspaces");
-    const saved = await restore(workspaces).catch(() => {
+    const saved = await restore(workspaces).catch((err: unknown) => {
       platform.access = false;
-      platform.warning =
-        "Could not restore local data. History and recovery are disabled to protect existing drafts.";
+      platform.warning = "Could not restore local data. " + errorMessage(err);
       return null;
     });
     let current;

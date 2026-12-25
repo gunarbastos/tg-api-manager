@@ -1,4 +1,13 @@
-import { useLayoutEffect, useContext, useMemo, useState, useRef } from "react";
+import { Icon } from "../icons";
+import { toast as warn, problem } from "../feedback";
+import {
+  useCallback,
+  useLayoutEffect,
+  useContext,
+  useMemo,
+  useState,
+  useRef,
+} from "react";
 import { Code } from "./Code";
 import { Visual } from "./Visual";
 import { journal, Scope } from "./journal";
@@ -9,7 +18,7 @@ import {
   raster,
   type Picture,
 } from "../../../../common/api/images";
-import type { Result } from "../../../../common/api/rest";
+import { RemoteImages } from "./RemoteImages";
 import { title, options } from "./options";
 
 type Props = {
@@ -32,25 +41,31 @@ const table = [
   "Center",
   "Right",
 ];
-const commands = [
-  "Undo",
-  "Redo",
-  "Bold",
-  "Italic",
-  "Strike",
-  "Code",
-  "Link",
-  "Image",
-  "Block",
-];
-const blockCommands = [
-  "Bullets",
-  "Numbered",
-  "Task",
-  "Indent",
-  "Outdent",
-  "Quote",
-];
+const commandGroups = [
+  [
+    ["Undo", "undo"],
+    ["Redo", "redo"],
+  ],
+  [
+    ["Bold", "bold"],
+    ["Italic", "italic"],
+    ["Strike", "strike", "Strikethrough"],
+    ["Code", "code", "Inline code"],
+  ],
+  [
+    ["Bullets", "bullets", "Bulleted list"],
+    ["Numbered", "numbered", "Numbered list"],
+    ["Task", "task", "Task list"],
+    ["Outdent", "outdent"],
+    ["Indent", "indent"],
+    ["Quote", "quote", "Blockquote"],
+  ],
+  [
+    ["Link", "link"],
+    ["Image", "image"],
+    ["Block", "block", "Code block"],
+  ],
+] as const;
 const marks: Record<string, string> = {
   Bold: "**",
   Italic: "_",
@@ -58,17 +73,23 @@ const marks: Record<string, string> = {
   Code: "`",
 };
 export function Markdown(p: Props) {
+  const scope = useContext(Scope);
+  return <Document key={(scope?.t.key ?? "") + ":" + p.id} {...p} />;
+}
+function Document(p: Props) {
   const scope = useContext(Scope),
     tab = scope?.t ?? null,
     doc = journal(tab, p.id, p.value);
   const [display, show] = useState(doc.mode),
-    [message, warn] = useState(""),
     [menu, open] = useState(""),
     [url, link] = useState(""),
     [alt, name] = useState(""),
     [caption, describe] = useState(""),
     [expanded, expand] = useState(false),
     [remote, loaded] = useState<Record<string, Picture>>({});
+  const add = useCallback((images: Record<string, Picture>) => {
+    loaded((prev) => ({ ...prev, ...images }));
+  }, []);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = root.current;
@@ -176,47 +197,13 @@ export function Markdown(p: Props) {
     open("");
   }
   function follow(target: string, image: boolean) {
+    if (image || !scope) return;
     const address = safeUrl(target.replace(/^<|>$/g, ""));
-    if (!address) {
-      warn("Unavailable image or unsupported URL. Check Markdown source.");
-      return;
-    }
-    if (
-      !scope ||
-      !confirm(
-        (image
-          ? desktop
-            ? "Load once from this desktop? "
-            : "Load once via the TGAM server? "
-          : "Open in your browser? ") + address,
-      )
-    )
-      return;
-    if (!image) {
-      if (desktop) scope.c.run(() => local("external", address));
-      else window.open(address, "_blank", "noopener,noreferrer");
-      return;
-    }
-    scope.c.run(async () => {
-      const result = await scope.c.call<Result>("/transfer", {
-        method: "GET",
-        address,
-        body: "",
-        headers: [],
-      });
-      const type =
-        result.headers
-          .find(([k]) => k.toLowerCase() === "content-type")?.[1]
-          .split(";")[0] ?? "";
-      if (!result.raw || result.truncated || !raster(type, result.raw)) {
-        warn("Remote image unavailable or unsafe.");
-        return;
-      }
-      loaded((r) => ({ ...r, [target]: { type, data: result.raw ?? "" } }));
-    });
+    if (!address) return;
+    if (desktop) scope.c.run(() => local("external", address));
+    else window.open(address, "_blank", "noopener,noreferrer");
   }
   function action(key: string) {
-    warn("");
     open("");
     const [a, b] = range(),
       text = doc.text,
@@ -231,22 +218,22 @@ export function Markdown(p: Props) {
     if (key === "Copy from") {
       if (
         p.copy !== undefined &&
-        confirm(
-          "Replace this field with a copy from the other audience? Review images and private data before publishing.",
-        )
+        confirm("Replace this field with a copy from the other audience?")
       )
         save(p.copy, 0);
       return;
     }
     if (key === "Paste Markdown") {
-      void navigator.clipboard.readText().then(
-        (s) => {
-          if (doc.text === text && root.current) insert(s);
-        },
-        () => {
-          warn("Clipboard access unavailable. Paste in Markdown.");
-        },
-      );
+      void Promise.resolve()
+        .then(() => navigator.clipboard.readText())
+        .then(
+          (s) => {
+            if (doc.text === text && root.current) insert(s);
+          },
+          () => {
+            problem("Clipboard access unavailable. Paste in Markdown.");
+          },
+        );
       return;
     }
     if (key === "Link" || key === "Image" || key === "Block") {
@@ -285,15 +272,17 @@ export function Markdown(p: Props) {
       return;
     }
     if (key === "Paste plain text") {
-      void navigator.clipboard.readText().then(
-        (s) => {
-          if (doc.text === text && root.current)
-            insert(s.replace(/([\\\x60*_[\]<>~|])/g, "\\$1"));
-        },
-        () => {
-          warn("Clipboard access unavailable.");
-        },
-      );
+      void Promise.resolve()
+        .then(() => navigator.clipboard.readText())
+        .then(
+          (s) => {
+            if (doc.text === text && root.current)
+              insert(s.replace(/([\\\x60*_[\]<>~|])/g, "\\$1"));
+          },
+          () => {
+            problem("Couldn’t paste from the clipboard.");
+          },
+        );
       return;
     }
     const marker = marks[key];
@@ -413,7 +402,6 @@ export function Markdown(p: Props) {
         if (e.key === "Escape") {
           if (menu) open("");
           else expand(false);
-          warn("");
         }
       }}
     >
@@ -428,7 +416,6 @@ export function Markdown(p: Props) {
               doc.display(m);
               show(m);
               open("");
-              warn("");
             }}
           >
             {m}
@@ -436,58 +423,77 @@ export function Markdown(p: Props) {
         ))}
         <button
           type="button"
+          className="doc-expand"
           onClick={() => {
             expand(!expanded);
           }}
-          aria-label="Expand documentation"
+          title={expanded ? "Restore documentation" : "Expand documentation"}
+          aria-label={
+            expanded ? "Restore documentation" : "Expand documentation"
+          }
         >
-          ⛶
+          <Icon name={expanded ? "collapse" : "expand"} />
         </button>
-        {mode !== "Preview" && (
-          <>
-            <select
-              aria-label="Paragraph style"
-              value=""
-              onChange={(e) => {
-                action(e.target.value);
-              }}
-            >
-              <option value="">Style</option>
-              {["Paragraph", "H1", "H2", "H3", "H4", "H5", "H6"].map((h) => (
-                <option key={h}>{h}</option>
-              ))}
-            </select>
-            {commands.map((k) => (
-              <button
-                type="button"
-                key={k}
-                title={k + " " + title(k)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                }}
-                onClick={() => {
-                  action(k);
-                }}
-              >
-                {k}
-              </button>
+      </div>
+      {mode !== "Preview" && (
+        <div
+          className="edit-bar formatting"
+          role="group"
+          aria-label="Format documentation"
+        >
+          <select
+            aria-label="Paragraph style"
+            value=""
+            onChange={(e) => {
+              action(e.target.value);
+            }}
+          >
+            <option value="">Style</option>
+            {["Paragraph", "H1", "H2", "H3", "H4", "H5", "H6"].map((h) => (
+              <option key={h}>{h}</option>
             ))}
-            {(
+          </select>
+          {commandGroups.map((group) => (
+            <span className="format-group" key={group[0][0]}>
+              {group.map(([k, icon, label]) => (
+                <button
+                  type="button"
+                  key={k}
+                  aria-label={label ?? k}
+                  title={[label ?? k, title(k)].filter(Boolean).join(" · ")}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                  }}
+                  onClick={() => {
+                    action(k);
+                  }}
+                >
+                  <Icon name={icon} />
+                </button>
+              ))}
+            </span>
+          ))}
+          {(
+            [
+              ["Table", ["Table", ...table]],
               [
-                ["List", blockCommands],
-                ["Table", ["Table", ...table]],
+                "More",
                 [
-                  "More",
-                  [
-                    "Paste Markdown",
-                    "Paste plain text",
-                    ...(p.copy !== undefined ? ["Copy from"] : []),
-                  ],
+                  "Paste Markdown",
+                  "Paste plain text",
+                  ...(p.copy !== undefined ? ["Copy from"] : []),
                 ],
-              ] as const
-            ).map(([label, values]) => (
+              ],
+            ] as const
+          ).map(([label, values]) => (
+            <span
+              key={label}
+              className="format-menu"
+              title={label + " actions"}
+            >
+              <Icon name={label === "Table" ? "table" : "more"} />
+              <Icon name="down" />
               <select
-                key={label}
                 aria-label={label + " actions"}
                 value=""
                 onChange={(e) => {
@@ -501,10 +507,13 @@ export function Markdown(p: Props) {
                   </option>
                 ))}
               </select>
-            ))}
-          </>
-        )}
-      </div>
+            </span>
+          ))}
+        </div>
+      )}
+      {mode !== "Markdown" && scope && (
+        <RemoteImages client={scope.c} value={p.value} root={root} add={add} />
+      )}
       {mode === "Markdown" ? (
         <Code
           doc={doc}
@@ -601,18 +610,6 @@ export function Markdown(p: Props) {
             Cancel
           </button>
         </div>
-      )}
-      {(message || large) && (
-        <button
-          type="button"
-          role="status"
-          className="floating-note"
-          onClick={() => {
-            warn("");
-          }}
-        >
-          {message || "Large document · Markdown source only"}
-        </button>
       )}
     </div>
   );

@@ -1,12 +1,10 @@
+import { toast } from "./feedback";
 import { useState, useRef } from "react";
-import { effective } from "../../../common/api/prepare";
-import { lineage } from "../../../common/api/rest";
 import { type Definition } from "../../../common/api/rest";
 import {
   part,
   generated,
   emptyPayload,
-  delimiter,
   slots,
   type Payload,
   type Part,
@@ -53,9 +51,7 @@ function FileCell({
       rest.length
     ) {
       files.forEach(forget);
-      c.patch(t, {
-        failure: "Select fewer files. Multipart supports up to 500 parts.",
-      });
+      toast("Select up to 500 multipart parts.");
       return;
     }
     forget(override);
@@ -108,6 +104,8 @@ function FileCell({
       <button
         disabled={!!t.running}
         className="mini"
+        key={b ? "bound" : "empty"}
+        data-file-slot={id}
         title={b?.name ?? "Choose file"}
         onClick={() => {
           pick(false);
@@ -240,25 +238,6 @@ export function PayloadEditor({
       update({ parts });
     }
   }
-  const contentTypes = context
-    ? effective([
-        ...lineage(context.c.library.entries, context.t.item.parent),
-        context.t.item,
-      ]).headers.filter((h) => h.row.key.toLowerCase() === "content-type")
-    : [];
-  const mismatch =
-    d.mode === "Multipart" &&
-    (p.content === "Omit" ||
-      contentTypes.length > 1 ||
-      contentTypes.some(({ row }) => {
-        const declared =
-          /^multipart\/form-data\s*;.*?boundary\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(
-            row.value,
-          );
-        return (
-          !declared || (p.custom && p.boundary !== (declared[1] ?? declared[2]))
-        );
-      }));
   const missing = context
     ? slots(d).filter(
         (id) => !context.t.files.has(id) && !context.t.next.has(id),
@@ -329,7 +308,6 @@ export function PayloadEditor({
                 update({ hex });
               }}
             />
-            <small>Inline hex is shared on Save.</small>
           </>
         ) : context ? (
           <FileCell ctx={context} id="binary" />
@@ -580,17 +558,11 @@ export function PayloadEditor({
           </button>
         </>
       )}
-      <div className="part-note">
-        {mismatch ? "Content-Type and multipart framing may disagree. " : ""}
-        {missing ? String(missing) + " local file(s) needed. " : ""}
-        {p.content === "Explicit" ? "Set Content-Type in Headers. " : ""}
-        {p.custom && !delimiter.test(p.boundary)
-          ? "Nonstandard boundary. "
-          : ""}
-        {rows.some((r) => r.override || r.headers.length)
-          ? "Review nonstandard part headers."
-          : ""}
-      </div>
+      {missing > 0 && (
+        <div className="part-note">
+          {missing} missing {missing === 1 ? "file" : "files"}
+        </div>
+      )}
     </div>
   );
 }

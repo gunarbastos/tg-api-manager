@@ -17,6 +17,20 @@ export const extras = [
   "deviceParams",
   "tokenHeaders",
 ] as const;
+export const managed =
+  /^(grant_type|response_type|response_mode|redirect_uri|state|code|code_challenge(_method)?|code_verifier|client(_id|_secret|_assertion(_type)?)|token(_type_hint)?|refresh_token|access_token|scope|resource|device_code|request(_uri)?|iss)$/i;
+const blockedHeader =
+  /^(authorization|cookie|proxy-.*|host|connection|content-.*|transfer-encoding|x-tgam-.*|expect|upgrade|accept-encoding|te|trailer|keep-alive)$/i;
+export function validParameterName(
+  group: (typeof extras)[number],
+  key: string,
+) {
+  return (
+    !!key &&
+    /^[\w.!#$%&'*+^|~-]+$/.test(key) &&
+    !(group === "tokenHeaders" ? blockedHeader : managed).test(key)
+  );
+}
 export type Registration = {
   client: string;
   auth: (typeof clientMethods)[number];

@@ -1,8 +1,14 @@
-import { capture } from "./exchange/book";
+import { muteWarning } from "./feedback";
+import { capture, exampleDraft } from "./exchange/book";
+import { openPreview } from "./exchange/openPreview";
+import { PreviewImages } from "./exchange/preview";
+import { exportZip } from "./exchange/publication";
+import { SetupWizard } from "./exchange/SetupWizard";
 import { Exchange } from "./exchange/dialog";
 import "./exchange/book.less";
 import { desktop, platform } from "./platform";
 import { Scope } from "./edit/journal";
+import type { Session } from "./session";
 import { History } from "./controls";
 import { Split, useLayout, useSize } from "./split";
 import { sideThreshold } from "./layout";
@@ -15,12 +21,30 @@ import {
   type ReactNode,
   type DragEvent,
 } from "react";
-import type { Entry } from "../../../common/api/rest";
-import { pathName, type Client } from "./client";
+import type { Entry, Item } from "../../../common/api/rest";
+import { pathName, tabLabel, type Client } from "./client";
 import { Destination, Editor } from "./editor";
 import { Icon } from "./icons";
+import { ActionRow, useTreeActions } from "./TreeActions";
 import { DeleteUnassigned, Publish, Unassigned } from "./personal-environments";
 import "./library.less";
+
+function ItemIcon({ item }: { item: Entry | Item }) {
+  switch (item.kind) {
+    case "collection":
+      return <Icon name="box" />;
+    case "folder":
+      return <Icon name="folder" />;
+    case "environment":
+      return <Icon name={item.personal ? "key" : "users"} />;
+    case "request": {
+      const method = "method" in item ? item.method : item.request.method;
+      return <strong className={method}>{method}</strong>;
+    }
+    case "workspace":
+      return null;
+  }
+}
 
 function EnvironmentPicker({ c, owner }: { c: Client; owner?: Entry }) {
   const tree = c.library.entries;
@@ -85,22 +109,50 @@ function EnvironmentPicker({ c, owner }: { c: Client; owner?: Entry }) {
     </select>
   );
 }
-function Personal({ c }: { c: Client }) {
+export function Personal({
+  c,
+  initial = c.environment,
+  close,
+}: {
+  c: Client;
+  initial?: string | null | undefined;
+  close?: () => void;
+}) {
   const [key, name] = useState(""),
     [value, secret] = useState("");
-  const [environment, choose] = useState(c.environment);
+  const [environment, choose] = useState(initial);
   const [busy, setBusy] = useState(false);
   const items = c.library.personal.filter((p) => p.environment === environment);
   const existing = items.find((p) => p.key === key);
+  const keys = new Set(
+    c.library.entries
+      .flatMap((e) =>
+        e.kind === "environment" && environment && e.id !== environment
+          ? []
+          : e.settings.variables.map((f) => f.key),
+      )
+      .filter(Boolean),
+  );
+  for (const p of c.library.personal)
+    if (!p.environment || p.environment === environment) keys.add(p.key);
+  const [custom, typeName] = useState(false);
+  function pick(next: string) {
+    name(next);
+    typeName(false);
+    secret("");
+  }
+  function dismiss() {
+    if (close) close();
+    else c.show(null);
+  }
   function update(action: () => Promise<unknown>) {
     setBusy(true);
     c.run(async () => {
       try {
         await action();
         secret("");
-        name("");
-        c.report("");
         await c.refresh();
+        dismiss();
       } finally {
         setBusy(false);
       }
@@ -109,18 +161,14 @@ function Personal({ c }: { c: Client }) {
   return (
     <>
       <h2>Personal overrides</h2>
-      <p className="note">
-        Private to your account. Values are encrypted and used when sending
-        requests. Reference them as {"{{key}}"}.
-      </p>
+
       <label>
         Applies to
         <select
           value={environment ?? ""}
           onChange={(e) => {
             choose(e.target.value || null);
-            secret("");
-            name("");
+            pick("");
           }}
         >
           <option value="">All environments</option>
@@ -140,8 +188,7 @@ function Personal({ c }: { c: Client }) {
           <button
             className="mini"
             onClick={() => {
-              name(p.key);
-              secret("");
+              pick(p.key);
             }}
           >
             {p.key}
@@ -151,7 +198,17 @@ function Personal({ c }: { c: Client }) {
             className="mini danger"
             disabled={busy}
             onClick={() => {
-              if (window.confirm("Delete personal override " + p.key + "?"))
+              if (
+                window.confirm(
+                  "Delete personal override " +
+                    p.key +
+                    " from " +
+                    (environment
+                      ? pathName(c.library.entries, environment)
+                      : "All environments") +
+                    "?",
+                )
+              )
                 update(() =>
                   c.call(
                     "/personal/" + p.id,
@@ -181,14 +238,36 @@ function Personal({ c }: { c: Client }) {
       >
         <label>
           Variable name
-          <input
-            value={key}
-            onChange={(e) => {
-              name(e.target.value);
-            }}
+          <select
             required
-          />
+            value={custom ? "custom" : key ? "key-" + key : ""}
+            onChange={(e) => {
+              const selection = e.target.value;
+              pick(selection.startsWith("key-") ? selection.slice(4) : "");
+              typeName(selection === "custom");
+            }}
+          >
+            <option value="">Select a variable</option>
+            {[...keys].sort().map((k) => (
+              <option key={k} value={"key-" + k}>
+                {k}
+              </option>
+            ))}
+            <option value="custom">Other name…</option>
+          </select>
         </label>
+        {custom && (
+          <label>
+            Other variable name
+            <input
+              required
+              value={key}
+              onChange={(e) => {
+                name(e.target.value);
+              }}
+            />
+          </label>
+        )}
         <label>
           Private value
           <input
@@ -201,17 +280,10 @@ function Personal({ c }: { c: Client }) {
             required
           />
         </label>
-        <div role="alert" className="form-error">
-          {c.message}
-        </div>
+
         <footer>
-          <button
-            type="button"
-            onClick={() => {
-              c.show(null);
-            }}
-          >
-            Done
+          <button type="button" disabled={busy} onClick={dismiss}>
+            Cancel
           </button>
           <button disabled={busy} className="primary">
             {existing ? "Replace value" : "Save override"}
@@ -229,6 +301,7 @@ function Prompt({ c }: { c: Client }) {
   }, []);
   const [parent, choose] = useState(p?.type === "move" ? p.item.parent : null);
   const [before, position] = useState("");
+  const [mute, setMute] = useState(false);
   const cancel = (
     <button
       onClick={() => {
@@ -266,9 +339,7 @@ function Prompt({ c }: { c: Client }) {
             Active environment
             <EnvironmentPicker c={c} owner={p.item} />
           </label>
-          <p className="note">
-            Selections are saved to your account automatically.
-          </p>
+
           <p className="note">
             {c.library.entries.some(
               (e) => e.kind === "environment" && e.parent === p.item.id,
@@ -276,7 +347,7 @@ function Prompt({ c }: { c: Client }) {
               ? "Local environments"
               : "No local environments yet."}
           </p>
-          {c.message && <div role="alert">{c.message}</div>}
+
           {c.library.entries
             .filter((e) => e.kind === "environment" && e.parent === p.item.id)
             .map((e) => (
@@ -309,14 +380,25 @@ function Prompt({ c }: { c: Client }) {
       {p?.type === "unsaved" && (
         <>
           <h2>Save changes?</h2>
-          <p className="note">
-            {p.tabs.map((t) => t.item.name || "Untitled").join(", ")}
-          </p>
+          <p className="note">{p.tabs.map(tabLabel).join(", ")}</p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={mute}
+              onChange={(e) => {
+                setMute(e.target.checked);
+              }}
+            />
+            Always discard unsaved changes without asking
+          </label>
           <footer>
             {cancel}
             <button
               onClick={() => {
-                c.run(() => c.resolve(false));
+                c.run(async () => {
+                  if (mute) await muteWarning("warnDiscard");
+                  await c.resolve(false);
+                });
               }}
             >
               Discard
@@ -335,30 +417,28 @@ function Prompt({ c }: { c: Client }) {
       {p?.type === "delete" && (
         <>
           <h2>Delete {p.item.name}?</h2>
-          <p className="note">
-            Permanently delete this {p.item.kind}
-            {["collection", "folder"].includes(p.item.kind)
-              ? " and its " +
-                String(p.children.filter((e) => e.kind === "folder").length) +
-                " folders and " +
-                String(p.children.filter((e) => e.kind === "request").length) +
-                " requests and " +
-                String(
-                  p.children.filter((e) => e.kind === "environment").length,
-                ) +
-                " shared environments"
-              : ""}
-            ?{" "}
-            {p.item.kind === "environment"
-              ? "Its personal overrides will also be deleted."
-              : ""}{" "}
-            {["collection", "folder"].includes(p.item.kind) &&
-              "Personal environments will move to Unassigned Environments. "}
-            Any open drafts for deleted items will be lost.
-          </p>
-          <div role="alert" className="form-error">
-            {c.message}
-          </div>
+          {!!p.children.length && (
+            <details>
+              <summary>{p.children.length} items will also be deleted</summary>
+              <ul>
+                {p.children.map((child) => (
+                  <li key={child.id}>
+                    {pathName(c.library.entries, child.id)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {p.item.kind === "environment" && <p>Includes personal overrides.</p>}
+          {c.library.entries.some(
+            (e) =>
+              e.personal &&
+              e.parent &&
+              (e.parent === p.item.id ||
+                p.children.some((child) => child.id === e.parent)),
+          ) && (
+            <p>Personal environments will move to Unassigned Environments.</p>
+          )}
           <footer>
             {cancel}
             <button
@@ -433,7 +513,7 @@ function Prompt({ c }: { c: Client }) {
           </footer>
         </>
       )}
-      {p?.type === "personal" && <Personal c={c} />}
+      {p?.type === "personal" && <Personal c={c} initial={p.environment} />}
     </dialog>
   );
 }
@@ -467,13 +547,24 @@ function indexTree(tree: Entry[], query: string) {
   return { byId, branches, environments, matches };
 }
 
-function Tree({ c, owner }: { c: Client; owner: boolean }) {
-  const [history, showHistory] = useState(false);
+function Tree({
+  c,
+  owner,
+  session,
+}: {
+  c: Client;
+  owner: boolean;
+  session: Session;
+}) {
+  const history = c.historyOpen;
+  function showHistory(on: boolean) {
+    c.showHistory(on);
+  }
   const search = c.search;
   function setSearch(value: string) {
     c.treeSearch(value);
   }
-  const [menu, select] = useState("");
+  const newMenu = useTreeActions("New");
   const [expandedExamples, toggleExamples] = useState<string[]>([]);
   const closed = c.closed;
   function collapse(value: string[]) {
@@ -487,7 +578,6 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
     [tree, query],
   );
   const [expandedEnvs, expandEnvs] = useState<string[]>([]);
-  const [selectedEnv, selectEnv] = useState("");
   function environmentNode(parent: Entry | null, level: number) {
     const id = parent?.id ?? null;
     const scope = id ?? c.workspace;
@@ -592,23 +682,185 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
     };
     return (
       <div key={e.id}>
-        <div
-          className="tree-row"
+        <ActionRow
+          name={e.name}
+          actions={() => (
+            <>
+              {environment && <button onClick={open}>Open environment</button>}
+              {environment && !e.personal && (
+                <button
+                  onClick={() => {
+                    c.duplicate(e, e.parent, true);
+                  }}
+                >
+                  Duplicate as personal
+                </button>
+              )}
+              {e.personal ? (
+                <button
+                  onClick={() => {
+                    c.guard(
+                      c.tabs.filter((t) => t.item.id === e.id),
+                      () => {
+                        const current = c.library.entries.find(
+                          (i) => i.id === e.id,
+                        );
+                        if (current) c.show({ type: "publish", item: current });
+                      },
+                    );
+                  }}
+                >
+                  Publish to workspace…
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    c.interchange("Export", e.id);
+                  }}
+                >
+                  Export…
+                </button>
+              )}
+              {container && (
+                <button
+                  onClick={() => {
+                    c.interchange("Import", e.id);
+                  }}
+                >
+                  Import into…
+                </button>
+              )}
+              {e.kind === "collection" && (
+                <>
+                  <button
+                    className="preview-action"
+                    onClick={() => {
+                      openPreview(c, e.id);
+                    }}
+                  >
+                    Preview Swagger UI
+                  </button>
+                  <button
+                    onClick={() => {
+                      exportZip(c, e.id);
+                    }}
+                  >
+                    Export Swagger UI
+                  </button>
+                </>
+              )}
+              {e.kind === "request" && (
+                <button
+                  onClick={() => {
+                    c.run(async () => {
+                      await c.open(e.id);
+                      if (c.active) {
+                        capture({ c, t: c.active });
+                      }
+                    });
+                  }}
+                >
+                  Add example
+                </button>
+              )}
+              {desktop && e.kind === "collection" && (
+                <button
+                  onClick={() => {
+                    c.newContext(e.id);
+                  }}
+                >
+                  Open in new tab
+                </button>
+              )}
+              {container && (
+                <>
+                  <button
+                    onClick={() => {
+                      c.create("request", e.id);
+                    }}
+                  >
+                    New request
+                  </button>
+                  <button
+                    onClick={() => {
+                      c.create("folder", e.id);
+                    }}
+                  >
+                    New folder
+                  </button>
+                  <button
+                    onClick={() => {
+                      c.create("environment", e.id);
+                    }}
+                  >
+                    New environment
+                  </button>
+                  <button
+                    onClick={() => {
+                      c.show({ type: "environments", item: e });
+                    }}
+                  >
+                    Manage environments…
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  c.run(async () => {
+                    await c.open(e.id);
+                    if (c.active) c.patch(c.active, { editing: true });
+                  });
+                }}
+              >
+                Rename or edit
+              </button>
+              {!container && (
+                <button
+                  onClick={() => {
+                    if (e.kind === "environment")
+                      c.show({
+                        type: "move",
+                        item: e,
+                        version,
+                        duplicate: true,
+                      });
+                    else c.duplicate(e);
+                  }}
+                >
+                  {e.kind === "environment" ? "Duplicate to…" : "Duplicate"}
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  c.show({ type: "move", item: e, version });
+                }}
+              >
+                Move to…
+              </button>
+              {(owner ||
+                (e.kind !== "collection" &&
+                  !sub.length &&
+                  !environments.get(e.id)?.some((i) => !i.personal))) && (
+                <button
+                  className="danger"
+                  onClick={() => {
+                    c.askDelete(e);
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+            </>
+          )}
           style={{ paddingLeft: Math.min(7, level) * 13 + 3 }}
           data-active={
-            environment ? selectedEnv === e.id : c.active?.item.id === e.id
+            c.active?.item.id === e.id &&
+            !c.active.example &&
+            !c.active.historical
           }
+          data-request={e.kind === "request"}
           data-chosen={chosen}
           data-personal={e.personal}
-          onContextMenu={
-            environment
-              ? (ev) => {
-                  ev.preventDefault();
-                  selectEnv(e.id);
-                  select(e.id);
-                }
-              : undefined
-          }
           draggable
           onDragStart={(ev) => {
             ev.dataTransfer.setData("text/plain", e.id);
@@ -654,9 +906,7 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
             className="tree-link"
             title={
               environment
-                ? (e.personal ? "Personal · " : "Shared · ") +
-                  e.name +
-                  " · Double-click or press Enter to activate"
+                ? (e.personal ? "Personal · " : "Shared · ") + e.name
                 : e.name
             }
             aria-label={
@@ -665,44 +915,35 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
                 : undefined
             }
             aria-pressed={environment ? chosen : undefined}
-            onClick={
-              environment
-                ? () => {
-                    selectEnv(e.id);
-                  }
-                : open
-            }
+            onClick={open}
             onDoubleClick={environment ? activate : undefined}
             onKeyDown={
               environment
                 ? (ev) => {
                     if (ev.key === "Enter") {
                       ev.preventDefault();
-                      selectEnv(e.id);
                       activate();
                     }
                   }
                 : undefined
             }
           >
-            {e.kind === "request" ? (
-              <strong className={e.method}>{e.method}</strong>
-            ) : (
-              <Icon
-                name={
-                  e.kind === "collection"
-                    ? "box"
-                    : container
-                      ? "folder"
-                      : e.personal
-                        ? "key"
-                        : "users"
-                }
-              />
-            )}
+            <ItemIcon item={e} />
             <span>{e.name}</span>
             {chosen && <Icon name="check" />}
           </button>
+          {e.kind === "collection" && (
+            <button
+              className="icon preview-api"
+              title={"Preview Swagger UI for " + e.name}
+              aria-label={"Preview Swagger UI for " + e.name}
+              onClick={() => {
+                openPreview(c, e.id);
+              }}
+            >
+              <Icon name="swagger" />
+            </button>
+          )}
           {environment && !chosen && (
             <button
               className="mini use-environment"
@@ -713,206 +954,61 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
               Use
             </button>
           )}
-          <button
-            className="icon dots"
-            aria-label={"Actions for " + e.name}
-            aria-expanded={menu === e.id}
-            onClick={() => {
-              select(menu === e.id ? "" : e.id);
-            }}
-          >
-            ···
-          </button>
-        </div>
-        {menu === e.id && (
-          <div
-            className="options"
-            onClick={() => {
-              select("");
-            }}
-          >
-            {environment && <button onClick={open}>Open environment</button>}
-            {environment && !e.personal && (
-              <button
-                onClick={() => {
-                  c.duplicate(e, e.parent, true);
-                }}
-              >
-                Duplicate as personal
-              </button>
-            )}
-            {e.personal ? (
-              <button
-                onClick={() => {
-                  c.guard(
-                    c.tabs.filter((t) => t.item.id === e.id),
-                    () => {
-                      const current = c.library.entries.find(
-                        (i) => i.id === e.id,
-                      );
-                      if (current) c.show({ type: "publish", item: current });
-                    },
-                  );
-                }}
-              >
-                Publish to workspace…
-              </button>
-            ) : (
-              <button
-                onClick={() => {
-                  c.interchange("Export", e.id);
-                }}
-              >
-                Export…
-              </button>
-            )}
-            {container && (
-              <button
-                onClick={() => {
-                  c.interchange("Import", e.id);
-                }}
-              >
-                Import into…
-              </button>
-            )}
-            {e.kind === "collection" && (
-              <>
-                <button
-                  onClick={() => {
-                    c.interchange("Preview", e.id);
-                  }}
-                >
-                  Preview Swagger UI
-                </button>
-                <button
-                  onClick={() => {
-                    c.interchange("ZIP", e.id);
-                  }}
-                >
-                  Export Swagger UI
-                </button>
-              </>
-            )}
-            {e.kind === "request" && (
-              <button
-                onClick={() => {
-                  c.run(async () => {
-                    await c.open(e.id);
-                    if (c.active) {
-                      capture({ c, t: c.active });
-                    }
-                  });
-                }}
-              >
-                Add example
-              </button>
-            )}
-            {desktop && e.kind === "collection" && (
-              <button
-                onClick={() => {
-                  c.newContext(e.id);
-                }}
-              >
-                Open in new tab
-              </button>
-            )}
-            {container && (
-              <>
-                <button
-                  onClick={() => {
-                    c.create("request", e.id);
-                  }}
-                >
-                  New request
-                </button>
-                <button
-                  onClick={() => {
-                    c.create("folder", e.id);
-                  }}
-                >
-                  New folder
-                </button>
-                <button
-                  onClick={() => {
-                    c.create("environment", e.id);
-                  }}
-                >
-                  New environment
-                </button>
-                <button
-                  onClick={() => {
-                    c.show({ type: "environments", item: e });
-                  }}
-                >
-                  Manage environments…
-                </button>
-              </>
-            )}
-            <button
-              onClick={() => {
-                c.run(async () => {
-                  await c.open(e.id);
-                  if (c.active) c.patch(c.active, { editing: true });
-                });
-              }}
-            >
-              Rename or edit
-            </button>
-            {!container && (
-              <button
-                onClick={() => {
-                  if (e.kind === "environment")
-                    c.show({ type: "move", item: e, version, duplicate: true });
-                  else c.duplicate(e);
-                }}
-              >
-                {e.kind === "environment" ? "Duplicate to…" : "Duplicate"}
-              </button>
-            )}
-            <button
-              onClick={() => {
-                c.show({ type: "move", item: e, version });
-              }}
-            >
-              Move to…
-            </button>
-            {(owner ||
-              (e.kind !== "collection" &&
-                !sub.length &&
-                !environments.get(e.id)?.some((i) => !i.personal))) && (
-              <button
-                className="danger"
-                onClick={() => {
-                  c.askDelete(e);
-                }}
-              >
-                Delete
-              </button>
-            )}
-          </div>
-        )}
+        </ActionRow>
         {(expandedExamples.includes(e.id) || query) &&
-          e.exampleNames?.map((x) => (
-            <div
-              className="tree-row"
-              style={{ paddingLeft: Math.min(level + 2, 8) * 13 }}
-              key={x.id}
-            >
-              <button
-                className="tree-link"
-                onClick={() => {
-                  c.run(() => c.example(e.id, x.id));
-                }}
+          e.exampleNames?.map((x) => {
+            const openExample = () => {
+              c.run(() => c.example(e.id, x.id));
+            };
+            return (
+              <ActionRow
+                key={x.id}
+                name={x.name}
+                style={{ paddingLeft: Math.min(7, level) * 13 + 36 }}
+                data-active={
+                  c.active?.item.id === e.id && c.active.example === x.id
+                }
+                actions={() => (
+                  <>
+                    <button onClick={openExample}>Edit example</button>
+                    {x.hasInput && (
+                      <button
+                        onClick={() => {
+                          c.run(async () => {
+                            const item = await c.call<Item>("/items/" + e.id);
+                            const example = item.settings.book?.examples?.find(
+                              (entry) => entry.id === x.id,
+                            );
+                            if (!example?.input)
+                              throw new Error(
+                                "This example no longer has a request.",
+                              );
+                            exampleDraft(c, item.parent, example);
+                          });
+                        }}
+                      >
+                        Open as draft
+                      </button>
+                    )}
+                    <button onClick={open}>Open parent request</button>
+                  </>
+                )}
               >
-                <strong
-                  className={x.status && x.status >= 400 ? "bad" : "good"}
+                <button
+                  className="tree-link"
+                  title={x.name}
+                  onClick={openExample}
                 >
-                  {x.status ?? "◇"}
-                </strong>
-                <span>{x.name}</span>
-              </button>
-            </div>
-          ))}
+                  <strong
+                    className={x.status && x.status >= 400 ? "bad" : "good"}
+                  >
+                    {x.status ?? "◇"}
+                  </strong>
+                  <span>{x.name}</span>
+                </button>
+              </ActionRow>
+            );
+          })}
         {container && expanded && (
           <>
             {environmentNode(e, level + 1)}
@@ -937,80 +1033,76 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
           </button>
           <button
             aria-pressed={history}
-            disabled={!platform.access}
+            title={platform.access ? undefined : "Local storage unavailable"}
             onClick={() => {
               showHistory(true);
             }}
           >
-            History
+            History{" "}
+            {!platform.access && (
+              <span className="warning" aria-label="Local storage unavailable">
+                ●
+              </span>
+            )}
           </button>
         </div>
       )}
       {history ? (
-        <History c={c} />
+        platform.access ? (
+          <History c={c} />
+        ) : (
+          <section className="storage-status">
+            <h3>Local storage unavailable</h3>
+            <p>{session.storageError}</p>
+            <button
+              disabled={session.retrying}
+              onClick={() => {
+                void session.retryStorage();
+              }}
+            >
+              {session.retrying ? "Retrying…" : "Retry"}
+            </button>
+          </section>
+        )
       ) : (
         <>
-          <div className="line">
+          <div className="collection-bar">
             <b>{desktop ? "Library" : "Collections"}</b>
-            <button
-              className="mini"
-              onClick={() => {
-                c.interchange("Import");
-              }}
-            >
-              Import
-            </button>
-            <button
-              className="icon"
-              aria-label="Interchange options"
-              onClick={() => {
-                select(menu === "more" ? "" : "more");
-              }}
-            >
-              ···
-            </button>
-            <button
-              className="mini"
-              onClick={() => {
-                select(menu === "new" ? "" : "new");
-              }}
-            >
-              <Icon name="add" />
-              New
-            </button>
-          </div>
-          {menu === "more" && (
-            <div className="options">
-              <button
-                onClick={() => {
-                  select("");
-                  c.interchange("Export");
-                }}
-              >
-                Export…
-              </button>
-              <button
-                onClick={() => {
-                  select("");
-                  c.interchange("History");
-                }}
-              >
-                Import history
+            <div className="collection-actions">
+              {(
+                [
+                  ["Import", "import", "Import"],
+                  ["Export", "export", "Export"],
+                  ["History", "history", "Import history"],
+                ] as const
+              ).map(([view, icon, label]) => (
+                <button
+                  key={view}
+                  className="mini"
+                  aria-label={label}
+                  title={label}
+                  onClick={() => {
+                    c.interchange(view);
+                  }}
+                >
+                  <Icon name={icon} />
+                  <span className={icon}>{label}</span>
+                </button>
+              ))}
+              <button className="mini" {...newMenu.trigger} title="New">
+                <Icon name="add" />
+                <span className="new">New</span>
               </button>
             </div>
-          )}
-          {menu === "new" && (
-            <div
-              className="options"
-              onClick={() => {
-                select("");
-              }}
-            >
+          </div>
+          {newMenu.popover(() => (
+            <>
               <button
                 onClick={() => {
                   c.create("collection");
                 }}
               >
+                <Icon name="folder" />
                 Collection
               </button>
               <button
@@ -1018,6 +1110,7 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
                   c.create("request");
                 }}
               >
+                <Icon name="globe" />
                 Request
               </button>
               <button
@@ -1025,10 +1118,11 @@ function Tree({ c, owner }: { c: Client; owner: boolean }) {
                   c.create("environment");
                 }}
               >
+                <Icon name="layers" />
                 Environment
               </button>
-            </div>
-          )}
+            </>
+          ))}
           <input
             value={search}
             aria-label="Search collections"
@@ -1109,7 +1203,8 @@ export function LibraryView({
   c,
   owner,
   overview,
-}: TreeProps & { overview: ReactNode }) {
+  session,
+}: TreeProps & { overview: ReactNode; session: Session }) {
   useSyncExternalStore(c.subscribe, c.snapshot);
   useEffect(() => c.start(), [c]);
   const preferences = useLayout(platform.server + c.user);
@@ -1127,49 +1222,50 @@ export function LibraryView({
         kind="sidebar"
         preferences={preferences}
       >
-        <Tree c={c} owner={owner} />
+        <Tree c={c} owner={owner} session={session} />
         <div className="work" ref={workRef}>
           <div className="tabstrip">
             <div className="open-tabs">
-              {c.tabs.map((t) => (
-                <div
-                  key={t.key}
-                  className="open-tab"
-                  ref={c.active === t ? activeTab : null}
-                  data-active={c.active === t}
-                >
-                  <button
-                    onClick={() => {
-                      c.focus(t);
-                    }}
+              {c.tabs.map((t) => {
+                const label = tabLabel(t);
+                const title = t.example ? label + " — " + t.item.name : label;
+                return (
+                  <div
+                    key={t.key}
+                    className="open-tab"
+                    ref={c.active === t ? activeTab : null}
+                    data-active={c.active === t}
                   >
-                    {t.item.kind === "environment" && (
-                      <Icon name={t.item.personal ? "key" : "users"} />
-                    )}
-                    {t.item.kind === "request" && (
-                      <strong className={t.item.request.method}>
-                        {t.item.request.method}
-                      </strong>
-                    )}
-                    <span>
-                      {t.historical ? "History · " : ""}
-                      {t.item.name || "Untitled"}
-                    </span>
-                    {t.modified ? " •" : ""}
-                  </button>
-                  <button
-                    className="icon"
-                    aria-label={"Close " + (t.item.name || "Untitled")}
-                    onClick={() => {
-                      c.guard([t], () => {
-                        c.drop(t);
-                      });
-                    }}
-                  >
-                    <Icon name="close" />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      title={title}
+                      onClick={() => {
+                        c.focus(t);
+                      }}
+                    >
+                      {t.preview ? (
+                        <Icon name="swagger" />
+                      ) : t.example ? (
+                        <Icon name="flask" />
+                      ) : (
+                        <ItemIcon item={t.item} />
+                      )}
+                      <span>{label}</span>
+                      {t.modified ? " •" : ""}
+                    </button>
+                    <button
+                      className="icon"
+                      aria-label={"Close " + title}
+                      onClick={() => {
+                        c.guard([t], () => {
+                          c.drop(t);
+                        });
+                      }}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                );
+              })}
               {c.unassignedTab && (
                 <div
                   className="open-tab"
@@ -1205,7 +1301,7 @@ export function LibraryView({
                 <Icon name="add" />
               </button>
             </div>
-            {c.active?.item.kind === "request" && (
+            {c.active?.item.kind === "request" && !c.active.example && (
               <div
                 className="layouts"
                 role="group"
@@ -1256,35 +1352,28 @@ export function LibraryView({
           ) : (
             !c.unassignedOpen && <div className="overview">{overview}</div>
           )}
-          <div role="alert" className="notice">
-            {c.offline ? (
-              <>
-                <span>Disconnected. Retrying…</span>
-                <button
-                  onClick={() => {
-                    c.run(() => c.refresh());
-                  }}
-                >
-                  Retry
-                </button>
-              </>
-            ) : (
-              c.message
-            )}
-            {c.message && (
+          {c.offline && (
+            <div role="status" className="notice">
+              Disconnected. Retrying…
               <button
-                aria-label="Dismiss"
-                className="icon"
                 onClick={() => {
-                  c.report("");
+                  c.run(() => c.refresh());
                 }}
               >
-                <Icon name="close" />
+                Retry
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </Split>
+      {c.swaggerSetup && <SetupWizard c={c} mode={c.swaggerSetup} />}
+      {c.pendingPreview && (
+        <PreviewImages
+          key={c.pendingPreview.key}
+          info={c.pendingPreview}
+          c={c}
+        />
+      )}
       {c.exchange && (
         <Exchange
           key={c.exchange.view + c.exchange.id}

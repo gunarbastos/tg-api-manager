@@ -673,6 +673,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
     familiar: string[],
     verify: boolean,
     confirmed?: string,
+    deliberateOverride = false,
   ) {
     return locked(ctx, async (_, p, save) => {
       if (!p.grant || p.stamp !== fingerprint(ctx.plan))
@@ -684,7 +685,10 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       const reasons = [];
       if (familiar.length && !familiar.includes(u.origin))
         reasons.push("Unfamiliar destination");
-      if (u.protocol === "http:" || !verify)
+      if (
+        u.protocol === "http:" ||
+        (!verify && !(deliberateOverride && familiar.includes(u.origin)))
+      )
         reasons.push("Unverified connection");
       const g = p.grant;
       if (g.expires !== null) {

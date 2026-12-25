@@ -1,7 +1,12 @@
+import { rootOf } from "./exchange/publication";
+import { account } from "./account-preferences";
+import { decide, invalid, problem, toast } from "./feedback";
 import {
   environmentContext,
   scopeOf,
   type Choices,
+  type VariableSave,
+  type OverrideChange,
   type EnvironmentSelection,
   type UnassignedEnvironment,
 } from "../../../common/api/environments";
@@ -29,7 +34,7 @@ import { RequestError, errorMessage } from "./api";
 import type { Rows, Report } from "../../../common/api/scripts";
 import { forgetEditors } from "./edit/journal";
 import { shortcut } from "./edit/options";
-import { equal } from "../../../common/api/interchange";
+import { type Unit, type Book, equal } from "../../../common/api/interchange";
 import { send } from "./send";
 import type { OAuthStatus } from "../../../common/api/oauth";
 import {
@@ -37,6 +42,8 @@ import {
   remember,
   release,
   clearFiles,
+  Cancelled,
+  InputFailure,
   type Binding,
 } from "./files";
 export interface Tab {
@@ -48,19 +55,23 @@ export interface Tab {
     | {
         message: string;
         accept: string;
+        optOut: "warnFileChange" | "warnDestination" | undefined;
         other: string | undefined;
         finish: (n: number) => void;
       }
     | undefined;
-  preview?: unknown;
+  preview?: import("./exchange/openPreview").SwaggerPreview;
   example?: string | undefined;
+  selectedExample?: string;
+  publicationSection?: string;
+  fromPublication?: boolean;
   sent?: Item;
   alternative?: Item["request"] | undefined;
   authChoice?: Item["settings"]["auth"] | undefined;
   report?: Report | undefined;
   oauth?: { controller: AbortController; status?: OAuthStatus } | undefined;
-  oauthMessage?: string | undefined;
   oauthVersion?: number;
+  sentEnvironment?: string | null;
   confirm?: { message: string; finish: (answer: boolean) => void } | undefined;
   key: string;
   item: Item;
@@ -74,6 +85,9 @@ export interface Tab {
   verify: boolean | undefined;
   historical?: boolean;
   running: AbortController | null;
+  delivery?: AbortController;
+  cancelled?: boolean;
+  executionFailed?: boolean;
   result: Result | null;
   failure: string;
   saving: boolean;
@@ -85,17 +99,34 @@ type Prompt =
   | { type: "environments"; item: Entry }
   | { type: "publish"; item: Entry }
   | { type: "delete-unassigned"; items: UnassignedEnvironment[] }
-  | { type: "personal" };
+  | { type: "personal"; environment?: string | null };
 export function children(tree: Entry[], id: string): Entry[] {
   return tree
     .filter((e) => e.parent === id)
     .flatMap((e) => [e, ...children(tree, e.id)]);
 }
 export function pathName(tree: Entry[], id: string | null) {
-  if (!id || !tree.some((e) => e.id === id)) return "";
-  return lineage(tree, id)
-    .map((e) => e.name)
-    .join(" / ");
+  const item = tree.find((e) => e.id === id);
+  if (!item) return "";
+  return [...lineage(tree, item.parent), item].map((e) => e.name).join(" / ");
+}
+export function tabLabel(t: Tab) {
+  const name = t.item.name || "Untitled";
+  if (t.example) {
+    const example = t.item.settings.book?.examples?.find(
+      (e) => e.id === t.example,
+    );
+    return "Example · " + (example?.name || "Untitled");
+  }
+  if (t.preview) return name;
+  if (t.historical) return "History · " + name;
+  if (t.item.kind === "request" && !t.item.id) return "Draft · " + name;
+  return name;
+}
+export function requestPane(method: Item["request"]["method"]) {
+  return method === "GET" || method === "DELETE"
+    ? account.getTab
+    : account.otherTab;
 }
 export function makeTab(item: Item, modified: boolean): Tab {
   return {
@@ -109,11 +140,11 @@ export function makeTab(item: Item, modified: boolean): Tab {
     editing: modified,
     pane:
       item.kind === "request"
-        ? "Params"
+        ? requestPane(item.request.method)
         : item.kind === "collection" || item.kind === "folder"
-          ? "Headers"
+          ? account.containerTab
           : "Variables",
-    timeout: 30,
+    timeout: account.timeout,
     verify: undefined,
     running: null,
     result: null,
@@ -164,13 +195,10 @@ export class Client {
   changed: () => void = () => {};
   newContext: (id: string) => void = () => {};
   exchange: {
-    view: "Import" | "Export" | "History" | "Preview" | "ZIP";
+    view: "Import" | "Export" | "History" | "ZIP";
     id: string;
   } | null = null;
-  interchange(
-    view: "Import" | "Export" | "History" | "Preview" | "ZIP",
-    id = "",
-  ) {
+  interchange(view: "Import" | "Export" | "History" | "ZIP", id = "") {
     this.exchange = { view, id };
     this.notify();
   }
@@ -178,11 +206,26 @@ export class Client {
     this.exchange = null;
     this.notify();
   }
-  preview(data: unknown) {
-    const t = makeTab(newItem("collection", null, "Swagger UI"), false);
-    t.historical = true;
-    t.preview = data;
-    this.tabs.push(t);
+  swaggerSetup: { root: string; scope: string; focus: string } | null = null;
+  setupSwagger(root: string, scope = root, focus = "") {
+    this.swaggerSetup = root ? { root, scope, focus } : null;
+    this.notify();
+  }
+  pendingPreview?: Tab["preview"];
+  reviewPreview(info?: Tab["preview"]) {
+    this.pendingPreview = info;
+    this.notify();
+  }
+  preview(info: NonNullable<Tab["preview"]>) {
+    this.pendingPreview = undefined;
+    let t = this.tabs.find((x) => x.preview?.root === info.root);
+    if (!t) {
+      t = makeTab(newItem("collection", null, info.title), false);
+      t.historical = true;
+      this.tabs.push(t);
+    }
+    t.item.name = info.title;
+    t.preview = info;
     this.focus(t);
   }
   async example(id: string, key: string) {
@@ -199,6 +242,11 @@ export class Client {
     this.focus(t);
   }
   historyVersion = 0;
+  showHistory(on: boolean) {
+    this.historyOpen = on;
+    this.notify();
+  }
+  historyOpen = false;
   treeSearch(value: string) {
     this.search = value;
     this.notify();
@@ -223,7 +271,9 @@ export class Client {
         example: t.example,
         pane: t.pane,
         timeout: t.timeout,
-        ...(t.modified && includeDrafts
+        ...(t.modified &&
+        includeDrafts &&
+        !(this.privateDrafts.has(t) && equal(t.item, t.saved))
           ? { draft: t.item, saved: t.saved }
           : {}),
       })),
@@ -262,6 +312,10 @@ export class Client {
     const t = makeTab(entry.item, false);
     t.result = entry.result;
     t.failure = entry.failure;
+    t.cancelled = !!entry.cancelled;
+    t.executionFailed = !!entry.executionFailed;
+    if (entry.scriptErrors?.length)
+      t.report = { phase: "Failed", events: entry.scriptErrors };
     t.historical = true;
     this.tabs.push(t);
     this.focus(t);
@@ -273,7 +327,6 @@ export class Client {
   tabs: Tab[] = [];
   active: Tab | undefined;
   prompt: Prompt | null = null;
-  message = "";
   offline = false;
   unassignedOpen = false;
   unassignedTab = false;
@@ -376,16 +429,11 @@ export class Client {
   }
   show(prompt: Prompt | null) {
     this.prompt = prompt;
-    this.message = "";
-    this.notify();
-  }
-  report(message: string) {
-    this.message = message;
     this.notify();
   }
   run(action: () => Promise<unknown>) {
     void action().catch((err: unknown) => {
-      this.report(errorMessage(err));
+      if (!this.automation) problem(errorMessage(err));
     });
   }
   async call<T>(
@@ -414,11 +462,14 @@ export class Client {
     this.sessions = new Map();
     this.generation++;
     for (const t of this.tabs) {
+      this.privateDrafts.delete(t);
       release(this, t.result?.download);
       clearFiles(this, t);
       t.running?.abort();
       this.cancelAuthorization(t);
     }
+    this.pendingPreview = undefined;
+    this.swaggerSetup = null;
     this.tabs = [];
     this.active = undefined;
     this.choices = {};
@@ -475,11 +526,16 @@ export class Client {
       }
       if (!fresh) {
         this.drop(t);
-        this.report(
-          "entries" in next && next.unassigned?.some((e) => e.id === id)
-            ? "Personal environment moved to Unassigned Environments."
-            : "An open item was deleted.",
-        );
+        if (!this.automation) {
+          if ("entries" in next && next.unassigned?.some((e) => e.id === id))
+            toast(t.item.name + " moved to Unassigned Environments.", {
+              label: "Open",
+              run: () => {
+                this.openUnassigned();
+              },
+            });
+          else toast(t.item.name + " was deleted.");
+        }
         continue;
       }
       try {
@@ -535,13 +591,13 @@ export class Client {
               )
             )
               await this.open(id);
-            else this.report("Request unavailable.");
+            else problem("Request unavailable.");
           }
         }
       } catch (err) {
         if (err instanceof RequestError && err.status === 404) {
           this.reset();
-          this.report("Workspace unavailable.");
+          problem("Workspace unavailable.");
           return;
         }
         delay = Math.min(30000, delay * 2);
@@ -577,7 +633,8 @@ export class Client {
     };
     window.addEventListener("pagehide", unload);
     const warn = (e: BeforeUnloadEvent) => {
-      if (!desktop && this.tabs.some((t) => t.modified)) e.preventDefault();
+      if (!desktop && account.warnDiscard && this.tabs.some((t) => t.modified))
+        e.preventDefault();
     };
     const links = (e: MouseEvent) => {
       if (desktop) return;
@@ -653,7 +710,7 @@ export class Client {
         "",
         prefix + this.path + (id ? "/requests/" + id : ""),
       );
-    this.report("");
+    this.notify();
   }
   patch(t: Tab, changes: Partial<Tab>) {
     if (
@@ -671,15 +728,56 @@ export class Client {
     Object.assign(t, changes);
     this.notify();
   }
+  // Keep pending secrets outside Item, serializable tab snapshots and automation.
+  private readonly privateDrafts = new WeakMap<
+    Tab,
+    { target: string | null; changes: Map<string, OverrideChange> }
+  >();
+  overrideTarget(t: Tab) {
+    if (t.item.kind === "environment") return t.item.id;
+    // A selector change must never redirect a pending private value.
+    const draft = this.privateDrafts.get(t);
+    return draft ? draft.target : this.environmentFor(t.item);
+  }
+  overrideDraft(t: Tab, key: string) {
+    return this.privateDrafts.get(t)?.changes.get(key)?.value ?? "";
+  }
+  editOverride(t: Tab, key: string, value: string) {
+    if (t.saving || t.item.kind === "request" || !key.trim()) return;
+    const draft = this.privateDrafts.get(t) ?? {
+      target: this.overrideTarget(t),
+      changes: new Map<string, OverrideChange>(),
+    };
+    if (value) {
+      const saved = this.library.personal.find(
+        (p) => p.environment === draft.target && p.key === key,
+      );
+      const revision = draft.changes.get(key)?.revision ?? saved?.revision ?? 0;
+      draft.changes.set(key, { key, value, revision });
+      this.privateDrafts.set(t, draft);
+    } else {
+      draft.changes.delete(key);
+      if (!draft.changes.size) this.privateDrafts.delete(t);
+    }
+    this.patch(t, {
+      modified: !!draft.changes.size || t.conflict || !equal(t.item, t.saved),
+    });
+  }
   edit(t: Tab, changes: Partial<Item>) {
     const item = { ...t.item, ...changes };
-    this.message = "";
+    const draft = this.privateDrafts.get(t)?.changes;
+    if (draft?.size && changes.settings) {
+      const names = new Set(item.settings.variables.map((v) => v.key));
+      for (const key of draft.keys()) if (!names.has(key)) draft.delete(key);
+      if (!draft.size) this.privateDrafts.delete(t);
+    }
     this.patch(t, {
       item,
-      modified: t.conflict || !equal(item, t.saved),
+      modified: !!draft?.size || t.conflict || !equal(item, t.saved),
     });
   }
   replace(t: Tab, item: Item) {
+    this.privateDrafts.delete(t);
     this.patch(t, {
       item,
       saved: item,
@@ -689,6 +787,9 @@ export class Client {
     });
   }
   async open(id: string) {
+    this.focus(await this.tabFor(id));
+  }
+  async tabFor(id: string) {
     let tab = this.tabs.find(
       (t) => !t.historical && !t.example && t.item.id === id,
     );
@@ -703,7 +804,155 @@ export class Client {
         this.tabs.push(tab);
       }
     }
-    this.focus(tab);
+    return tab;
+  }
+  include(t: Tab, included: boolean) {
+    const book = t.item.settings.book;
+    this.editPublication(t, {
+      ...book,
+      publish: { ...book?.publish, included },
+    });
+  }
+  private editPublication(t: Tab, nextBook: Book) {
+    const saved = t.saved?.settings.book;
+    const book = { ...nextBook };
+    if (
+      book.publish?.included === false &&
+      saved?.publish?.included === undefined
+    ) {
+      book.publish = { ...book.publish };
+      delete book.publish.included;
+      if (!Object.keys(book.publish).length && !saved?.publish)
+        delete book.publish;
+    }
+    const settings = { ...t.item.settings, book };
+    if (!Object.keys(book).length && !saved)
+      Reflect.deleteProperty(settings, "book");
+    this.edit(t, { settings });
+  }
+  // Stage against the reviewed snapshot. No server writes or per-request fetches.
+  async stagePublication(
+    items: Unit[],
+    version: number,
+    changes: Map<string, Book>,
+  ) {
+    const find = (id: string) =>
+      this.tabs.find(
+        (t) => !t.historical && !t.example && (t.item.id || t.key) === id,
+      );
+    const pending = [];
+    const missing = new Set(changes.keys());
+    for (const unit of items) {
+      const book = changes.get(unit.id);
+      missing.delete(unit.id);
+      if (!book || equal(book, unit.settings.book) || unit.kind === "oauth")
+        continue;
+      const item: Item = { ...unit, kind: unit.kind };
+      Reflect.deleteProperty(item, "position");
+      Reflect.deleteProperty(item, "oauth");
+      const prior = find(item.id);
+      const tab = prior ?? makeTab(item, false);
+      pending.push({ tab, prior, item, book });
+    }
+    try {
+      for (const { prior, tab } of pending)
+        if (!prior) await restoreBindings(this, tab);
+    } catch (e) {
+      for (const { prior, tab } of pending) if (!prior) clearFiles(this, tab);
+      throw e;
+    }
+    const revisions = new Map(
+      this.library.entries.map((e) => [e.id, e.revision]),
+    );
+    if (
+      this.locked() ||
+      this.library.version !== version ||
+      missing.size ||
+      pending.some(
+        ({ item, prior, tab }) =>
+          find(item.id) !== prior ||
+          tab.saving ||
+          tab.conflict ||
+          (tab.item.id && revisions.get(item.id) !== item.revision) ||
+          !equal({ ...tab.item, id: item.id }, item),
+      )
+    ) {
+      for (const { prior, tab } of pending) if (!prior) clearFiles(this, tab);
+      throw new RequestError(
+        409,
+        "The selection changed. Reopen Swagger UI setup to review it again.",
+      );
+    }
+    for (const { tab, prior, book } of pending) {
+      if (!prior) {
+        tab.pane = "Swagger UI";
+        this.tabs.push(tab);
+      }
+      this.editPublication(tab, book);
+    }
+  }
+  publicationSaves(t: Tab) {
+    if (
+      t.pane !== "Swagger UI" ||
+      !["collection", "folder"].includes(t.item.kind) ||
+      !t.item.id
+    )
+      return [];
+    const root = rootOf(this, t.item);
+    const scope = new Set([
+      t.item.id,
+      ...children(this.library.entries, t.item.id).map((e) => e.id),
+    ]);
+    const ancestors = new Set(
+      lineage(this.library.entries, t.item.parent).map((e) => e.id),
+    );
+    return this.tabs.filter((other) => {
+      if (
+        other === t ||
+        !other.modified ||
+        other.historical ||
+        other.example ||
+        !other.saved ||
+        this.privateDrafts.has(other) ||
+        (!scope.has(other.item.id) && !ancestors.has(other.item.id)) ||
+        rootOf(this, other.item) !== root
+      )
+        return false;
+      const { book, ...settings } = other.item.settings;
+      const { book: old, ...before } = other.saved.settings;
+      if (ancestors.has(other.item.id)) {
+        const original = {
+          ...old,
+          publish: { ...old?.publish, included: true },
+        };
+        return (
+          !old?.publish?.included &&
+          equal(book, original) &&
+          equal(
+            { ...other.item, settings },
+            { ...other.saved, settings: before },
+          )
+        );
+      }
+      return (
+        !equal(book, old) &&
+        equal(
+          {
+            ...book,
+            publish: null,
+            schemas: null,
+            examples: book?.examples?.map((e) => ({ ...e, publication: null })),
+          },
+          {
+            ...old,
+            publish: null,
+            schemas: null,
+            examples: old?.examples?.map((e) => ({ ...e, publication: null })),
+          },
+        ) &&
+        equal({ ...other.item, settings }, { ...other.saved, settings: before })
+      );
+    });
   }
   create(kind: Kind, parent: string | null = null) {
     const t = makeTab(newItem(kind, parent), true);
@@ -711,6 +960,7 @@ export class Client {
     this.focus(t);
   }
   drop(t: Tab) {
+    this.privateDrafts.delete(t);
     release(this, t.result?.download);
     clearFiles(this, t);
     this.cancelAuthorization(t);
@@ -721,12 +971,20 @@ export class Client {
   }
   guard(tabs: Tab[], proceed: () => void) {
     if (tabs.some((t) => t.saving)) {
-      this.report("Wait for saving to finish.");
+      toast("Save in progress.");
       return;
     }
     const dirty = tabs.filter((t) => t.modified);
-    if (dirty.length) this.show({ type: "unsaved", tabs: dirty, proceed });
+    if (dirty.length && !account.warnDiscard && !this.automation) {
+      for (const t of dirty) this.discard(t);
+      proceed();
+    } else if (dirty.length)
+      this.show({ type: "unsaved", tabs: dirty, proceed });
     else proceed();
+  }
+  private discard(tab: Tab) {
+    if (tab.saved) this.replace(tab, tab.saved);
+    else this.drop(tab);
   }
   async resolve(save: boolean) {
     const p = this.prompt;
@@ -736,13 +994,69 @@ export class Client {
       if (save) {
         this.focus(tab);
         if (!(await this.save(tab))) return;
-      } else if (tab.saved) this.replace(tab, tab.saved);
-      else this.drop(tab);
+      } else this.discard(tab);
     }
     p.proceed();
   }
   requestSave(t: Tab) {
-    this.run(() => this.save(t));
+    const related = this.publicationSaves(t);
+    this.run(async () => {
+      for (const tab of [t, ...related]) {
+        if (!this.tabs.includes(tab)) continue;
+        if (tab !== t && !this.publicationSaves(t).includes(tab)) continue;
+        if (!(await this.save(tab))) break;
+      }
+    });
+  }
+  private async confirmChanges(t: Tab) {
+    const previous = t.saved;
+    if (!previous || previous.personal || this.automation) return true;
+    const examples = new Map(
+      t.item.settings.book?.examples?.map((e) => [e.id, e]),
+    );
+    const replaced: string[] = [],
+      removed: string[] = [];
+    for (const e of previous.settings.book?.examples ?? []) {
+      const next = examples.get(e.id);
+      if (!next) removed.push(e.name);
+      else if (!equal(next, e)) replaced.push(e.name);
+    }
+    if (
+      removed.length &&
+      !(await decide({
+        title: "Delete saved examples?",
+        groups: [{ title: previous.name, items: removed }],
+        accept: "Delete",
+      }))
+    )
+      return false;
+    if (
+      replaced.length &&
+      account.warnExample &&
+      !(await decide({
+        title: "Overwrite saved examples?",
+        groups: [{ title: previous.name, items: replaced }],
+        accept: "Overwrite",
+        optOut: "warnExample",
+      }))
+    )
+      return false;
+    const auth = previous.settings.auth;
+    if (
+      account.warnSharedAuth &&
+      auth.mode !== "Inherit" &&
+      auth.mode !== "No Auth" &&
+      !equal(auth, t.item.settings.auth)
+    ) {
+      return decide({
+        title: "Replace shared authorization?",
+        message:
+          previous.name + " · " + auth.mode + " → " + t.item.settings.auth.mode,
+        accept: "Replace",
+        optOut: "warnSharedAuth",
+      });
+    }
+    return true;
   }
   async save(t: Tab) {
     if (t.saving) return false;
@@ -751,16 +1065,38 @@ export class Client {
       (["request", "folder"].includes(t.item.kind) && !t.item.parent)
     ) {
       this.patch(t, { editing: true });
-      this.report("Enter a name and select a destination where required.");
+      if (!this.automation) {
+        const name = !t.item.name.trim();
+        invalid(
+          name ? "Enter a name." : "Choose a location.",
+          '[data-tab-id="' +
+            t.key +
+            '"] .metadata ' +
+            (name ? "input" : "select"),
+        );
+      }
       return false;
     }
     if (!t.modified) return true;
     this.patch(t, { saving: true });
     try {
-      const saved = await this.call<Item>(
-        t.item.personal ? "/personal-environments" : "/items",
-        t.item,
-      );
+      if (!(await this.confirmChanges(t)) || this.locked()) return false;
+      const draft = this.privateDrafts.get(t);
+      const source =
+        draft && equal(t.item, t.saved)
+          ? { id: t.item.id, revision: t.item.revision }
+          : t.item;
+      const saved = draft
+        ? await this.call<Item>("/environment-values", {
+            ...(t.item.kind === "environment"
+              ? { environment: source }
+              : { source, target: draft.target }),
+            overrides: [...draft.changes.values()],
+          } satisfies VariableSave)
+        : await this.call<Item>(
+            t.item.personal ? "/personal-environments" : "/items",
+            t.item,
+          );
       this.replace(t, saved);
       for (const [slot, b] of t.files) await remember(this, t, slot, b);
       if (this.active === t) this.focus(t);
@@ -781,7 +1117,12 @@ export class Client {
   async reload(t: Tab) {
     if (
       t.modified &&
-      !confirm("Discard your draft and reload the latest saved version?")
+      account.warnDiscard &&
+      !(await decide({
+        title: "Discard your draft and reload the saved version?",
+        accept: "Discard",
+        optOut: "warnDiscard",
+      }))
     )
       return;
     const id = t.item.id;
@@ -795,12 +1136,13 @@ export class Client {
       clearFiles(this, t);
       forgetEditors(t);
       this.replace(t, current);
-      this.report("");
+      this.notify();
     } finally {
       this.patch(t, { saving: false });
     }
   }
   copy(t: Tab) {
+    this.privateDrafts.delete(t);
     clearFiles(this, t);
     delete t.example;
     const item = {
@@ -856,7 +1198,7 @@ export class Client {
       () => {
         const current = this.library.entries.find((e) => e.id === item.id);
         if (!current) {
-          this.report("Item unavailable.");
+          problem("Item unavailable.");
           return;
         }
         this.show({
@@ -900,7 +1242,10 @@ export class Client {
         if (item.personal) {
           const source = await this.call<Item>("/items/" + item.id);
           if (source.revision !== item.revision + (saved ? 1 : 0))
-            throw new Error("Environment changed. Try the move again.");
+            throw new RequestError(
+              409,
+              "Environment changed. Try the move again.",
+            );
           await this.call("/personal-environments", {
             ...source,
             parent: m.parent,
@@ -917,13 +1262,32 @@ export class Client {
   private locked() {
     return platform.locked;
   }
+  async cancel(t: Tab) {
+    const running = t.running;
+    if (!running) return;
+    if (t.delivery && account.warnCancel) {
+      if (
+        !(await decide({
+          title: "Cancel this request?",
+          message: "The server may still process it.",
+          cancel: "Keep waiting",
+          accept: "Cancel request",
+          optOut: "warnCancel",
+          signal: AbortSignal.any([t.delivery.signal, running.signal]),
+        }))
+      )
+        return;
+    }
+    if (t.running === running) running.abort();
+  }
   async send(t: Tab, skip = false) {
     if (t.running) return;
     if (this.locked() || t.historical || t.example) return;
     if (this.savingSelection) {
-      this.report(
-        "Wait for the environment selection to finish saving, then send again.",
-      );
+      if (!this.automation)
+        toast(
+          "Wait for the environment selection to finish saving, then send again.",
+        );
       return;
     }
     const item = t.item,
@@ -945,6 +1309,9 @@ export class Client {
     }
     this.patch(t, {
       sent: item,
+      sentEnvironment: environment,
+      cancelled: false,
+      executionFailed: false,
       running,
       failure: "",
       result: null,
@@ -952,15 +1319,53 @@ export class Client {
     });
     try {
       await send(this, t, running, skip);
+      if (!this.automation && !running.signal.aborted) {
+        if (t.failure && !t.result) problem(t.failure, "Request failed");
+        else if (t.result?.incomplete)
+          toast("Response incomplete. Size limit reached.");
+      }
     } catch (err) {
-      const message = running.signal.aborted
-        ? "Request cancelled. The target may have received data."
+      const cancelled = running.signal.aborted || err instanceof Cancelled;
+      const message = cancelled
+        ? err instanceof Cancelled
+          ? ""
+          : "Request cancelled."
         : err instanceof Error
           ? err.message
           : errorMessage(err);
       this.patch(t, {
+        cancelled,
         failure: [t.failure, message].filter(Boolean).join(" · "),
       });
+      if (!cancelled && !this.automation) {
+        if (
+          err instanceof InputFailure ||
+          message.startsWith("Remove transport-managed")
+        ) {
+          const pane = err instanceof InputFailure ? err.pane : "Headers";
+          const target = err instanceof InputFailure ? err.target : "";
+          this.patch(t, { pane });
+          const root = '[data-tab-id="' + t.key + '"] ';
+          invalid(message, root + (target || '[data-pane="' + pane + '"]'));
+        } else if (
+          t.executionFailed &&
+          message === "Scripts cannot select local files."
+        ) {
+          this.patch(t, { pane: "Body" });
+          invalid(
+            "Request not sent. Select the file manually.",
+            '[data-tab-id="' + t.key + '"] [data-pane="Body"]',
+          );
+        } else if (t.executionFailed) {
+          toast(
+            t.report?.phase === "Applying variables"
+              ? "Request completed. Variable changes weren’t saved."
+              : t.report?.phase === "Post-response"
+                ? "Post-response script failed."
+                : "Pre-request script failed. Request not sent.",
+          );
+        } else problem(message, "Request failed");
+      }
     } finally {
       this.patch(t, { running: null, oauthVersion: (t.oauthVersion ?? 0) + 1 });
       if (
@@ -989,17 +1394,26 @@ export class Client {
             {
               item,
               mcp: this.automation?.run,
-              environment,
+              environment: t.sentEnvironment,
               time,
               result,
-              failure: t.report ? "" : t.failure,
+              failure: t.failure,
+              cancelled: t.cancelled,
+              executionFailed: t.executionFailed,
+              ...(t.executionFailed && t.report
+                ? {
+                    scriptErrors: t.report.events.filter(
+                      (e) => e.kind === "error",
+                    ),
+                  }
+                : {}),
             },
             this.workspace,
           );
           this.historyVersion++;
           this.notify();
-        } catch (err) {
-          this.report(errorMessage(err));
+        } catch {
+          if (!this.automation) toast("Couldn’t save request history.");
         }
       }
     }

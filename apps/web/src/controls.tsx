@@ -1,12 +1,9 @@
+import { invalid, problem } from "./feedback";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { Preferences } from "./edit/Preferences";
-import { configure, readOptions, type StorageOptions } from "./edit/options";
-import { api, errorMessage } from "./api";
+import { errorMessage } from "./api";
 import {
-  desktop,
   local,
   platform,
-  preferences,
   profiles,
   type Profile,
   type Profiles,
@@ -45,21 +42,31 @@ export function Servers({
   const [edit, setEdit] = useState<Profile>(blank);
   const [open, choose] = useState<Profile>();
   const [remember, setRemember] = useState(false);
-  const [error, report] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void profiles()
       .then(setList)
       .catch((e: unknown) => {
-        report(errorMessage(e));
+        problem(errorMessage(e));
       });
   }, []);
   function run(action: () => Promise<void>) {
-    report("");
     setBusy(true);
     void action()
       .catch((e: unknown) => {
-        report(errorMessage(e));
+        const message = errorMessage(e);
+        if (
+          /^(Invalid URL\.|Enter an HTTP or HTTPS URL|Use HTTPS or a loopback)/.test(
+            message,
+          )
+        )
+          invalid(
+            message === "Invalid URL." ? "Enter a valid server URL." : message,
+            "#server-url",
+          );
+        else if (message === "Enter a server name.")
+          invalid(message, "#server-name");
+        else problem(message);
       })
       .finally(() => {
         setBusy(false);
@@ -231,6 +238,7 @@ export function Servers({
             <label>
               Server name
               <input
+                id="server-name"
                 value={edit.name}
                 maxLength={150}
                 placeholder="Home"
@@ -242,6 +250,7 @@ export function Servers({
             <label>
               Server URL
               <input
+                id="server-url"
                 value={edit.url}
                 placeholder="https://tgam.example.com"
                 onChange={(e) => {
@@ -262,9 +271,6 @@ export function Servers({
           </form>
         </>
       )}
-      <div className="form-error" role="alert">
-        {error}
-      </div>
     </>
   );
   return close ? (
@@ -279,187 +285,14 @@ export function Servers({
   );
 }
 
-export function Settings({ close }: { close: () => void }) {
-  const [p, update] = useState({ ...preferences });
-  const [editPrefs, changePrefs] = useState<StorageOptions>({});
-  const [seconds, setSeconds] = useState(5);
-  const [verify, setVerify] = useState<boolean>();
-  const [choice, select] = useState("");
-  const [error, report] = useState("");
-  useEffect(() => {
-    void api<{ verify: boolean; scriptTimeout?: number; editor?: unknown }>(
-      "/settings",
-    )
-      .then((v) => {
-        changePrefs(readOptions(v.editor));
-        setVerify(v.verify);
-        setSeconds(v.scriptTimeout ?? 5);
-      })
-      .catch((e: unknown) => {
-        report(errorMessage(e));
-      });
-    if (desktop)
-      void profiles().then((v) => {
-        select(v.choice);
-      });
-  }, []);
-  async function save() {
-    try {
-      if (verify === undefined) return;
-      await api("/settings", {
-        verify,
-        scriptTimeout: seconds,
-        editor: editPrefs,
-      });
-      configure(editPrefs);
-      if (desktop) {
-        await profiles("choice", { choice });
-        if (platform.access) await local("settings", p);
-        Object.assign(preferences, p);
-      }
-      close();
-    } catch (e) {
-      report(errorMessage(e));
-    }
-  }
-  const toggle = (
-    key: "restore" | "recovery" | "preserve" | "history",
-    title: string,
-  ) => (
-    <label className="check">
-      <input
-        type="checkbox"
-        checked={p[key]}
-        onChange={(e) => {
-          update({ ...p, [key]: e.target.checked });
-        }}
-      />
-      {title}
-    </label>
-  );
-  return (
-    <Modal close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <h2>Settings</h2>
-        <Preferences value={editPrefs} set={changePrefs} />
-        <label>
-          Script timeout per phase (s)
-          <input
-            type="number"
-            min="1"
-            max="60"
-            required
-            value={seconds || ""}
-            onChange={(e) => {
-              setSeconds(Number(e.target.value));
-            }}
-          />
-        </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={verify ?? true}
-            disabled={verify === undefined}
-            onChange={(e) => {
-              setVerify(e.target.checked);
-            }}
-          />
-          Verify TLS certificates by default
-        </label>
-        <small>
-          Personal preference for target requests on this installation.
-        </small>
-        {desktop && (
-          <>
-            <label>
-              Open another server{" "}
-              <select
-                value={choice}
-                onChange={(e) => {
-                  select(e.target.value);
-                }}
-              >
-                <option value="">Ask every time</option>
-                <option value="current">This window</option>
-                <option value="new">New window</option>
-              </select>
-            </label>
-            <fieldset disabled={!platform.access}>
-              <h3>Desktop session</h3>
-              {toggle("restore", "Reopen previous tabs")}
-              {toggle(
-                "recovery",
-                "Recover drafts after an unexpected shutdown",
-              )}
-              {toggle("preserve", "Preserve unsaved drafts when exiting")}
-              <h3>Local history</h3>
-              {toggle("history", "Keep encrypted request and response history")}
-              <small>
-                Responses can contain credentials and personal information.
-              </small>
-              <div className="line">
-                {(["days", "entries", "mb"] as const).map((k, i) => (
-                  <label key={k}>
-                    {["Days", "Entries", "MiB"][i]}
-                    <input
-                      type="number"
-                      required
-                      min="1"
-                      max={k === "days" ? 36500 : 100000}
-                      value={p[k] || ""}
-                      onChange={(e) => {
-                        update({ ...p, [k]: Number(e.target.value) });
-                      }}
-                    />
-                  </label>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="danger"
-                onClick={() => {
-                  if (confirm("Clear all local history for this account?"))
-                    void local("clear")
-                      .then(() => {
-                        report("History cleared.");
-                      })
-                      .catch((e: unknown) => {
-                        report(errorMessage(e));
-                      });
-                }}
-              >
-                Clear all history
-              </button>
-            </fieldset>
-          </>
-        )}
-        <div role="alert" className="form-error">
-          {error || platform.warning}
-        </div>
-        <footer>
-          <button type="button" onClick={close}>
-            Cancel
-          </button>
-          <button className="primary" disabled={verify === undefined}>
-            Save settings
-          </button>
-        </footer>
-      </form>
-    </Modal>
-  );
-}
-
 interface Summary {
   mcp?: string;
   id: string;
   name: string;
   time: number;
   method: string;
+  cancelled?: boolean;
+  executionFailed?: boolean;
   status: number | null;
 }
 export function History({ c }: { c: Client }) {
@@ -519,7 +352,9 @@ export function History({ c }: { c: Client }) {
                 <span>
                   {r.mcp && <small>MCP · </small>}
                   <strong className={r.method}>{r.method}</strong>{" "}
-                  {r.name || "Untitled"} · {r.status ?? "Failed"}
+                  {r.name || "Untitled"} ·{" "}
+                  {r.cancelled ? "Cancelled" : (r.status ?? "Failed")}
+                  {r.executionFailed && r.status ? " · Execution failed" : ""}
                 </span>
                 <small>{new Date(r.time).toLocaleString()}</small>
               </button>

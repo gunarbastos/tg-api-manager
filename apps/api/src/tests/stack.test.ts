@@ -1835,6 +1835,60 @@ void test("app skins persist per account independently of other settings", async
   assert.deepEqual(await settings(alice), { ...before, verify: false, editor });
 });
 
+void test("account defaults and individual warning choices merge only for the signed-in user", async (t) => {
+  const { alice, bob, post, get, login } = await sharedFixture(t);
+  const read = async (cookie: string) =>
+    (await get("/settings", cookie)).json<{
+      preferences: unknown;
+      verify: boolean;
+      skin: string;
+    }>();
+  const before = await read(bob);
+  const preferences = {
+    timeout: 45,
+    otherTab: "Headers",
+    response: "Formatted",
+    grouping: "Paths",
+    warnPublish: false,
+  };
+  assert.equal((await post("/settings", { preferences })).statusCode, 401);
+  assert.equal(
+    (
+      await post(
+        "/settings",
+        { verify: false, skin: "nord", preferences },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  assert.equal(
+    (await post("/settings", { preferences: { warnCancel: false } }, alice))
+      .statusCode,
+    204,
+  );
+  for (const bad of [
+    null,
+    [],
+    { timeout: 0 },
+    { timeout: 3601 },
+    { getTab: "Variables" },
+    { warnCancel: 1 },
+    { loadRemote: true },
+    { allow: "*" },
+    { format: "other" },
+  ])
+    assert.equal(
+      (await post("/settings", { preferences: bad }, alice)).statusCode,
+      400,
+    );
+  const result = await read(await login("alice"));
+  assert.deepEqual(result.preferences, { ...preferences, warnCancel: false });
+  assert.equal(result.verify, false);
+  assert.equal(result.skin, "nord");
+  assert.deepEqual(await read(bob), before);
+});
+
 void test("editor settings are personal and Markdown, images and comments follow request revisions", async (t) => {
   const { alice, bob, path, post, get, library, save } = await sharedFixture(t);
   const editor = { account: { size: 15 }, desktop: { numbers: false } };
@@ -2289,4 +2343,153 @@ void test("undoing a shared import retains private environments under their orig
   const after = (await get(path + "?settings=1", bob)).json<Library>();
   assert.equal(after.unassigned?.[0]?.formerPath, "Imported / Nested");
   assert.equal(after.unassigned[0].id, mine.json<Item>().id);
+});
+
+void test("inline environment overrides save privately and roll back the entire edit on conflict", async (t) => {
+  const { path, alice, bob, charlie, library, version, post, get } =
+    await sharedFixture(t);
+  const url = path + "/environment-values";
+  const original = newItem("environment", null, "Inline");
+  original.settings.variables = [field("region", "Shared"), field("token")];
+  const override = { key: "region", value: "private-region-418", revision: 0 };
+  const payload = { environment: original, overrides: [override] };
+  assert.equal((await post(url, payload, charlie)).statusCode, 404);
+  const created = await post(url, payload, alice);
+  assert.equal(created.statusCode, 200);
+  assert.ok(!created.body.includes(override.value));
+  const item = created.json<Item>();
+  const ref = { id: item.id, revision: item.revision };
+  const before = await version();
+  assert.equal((await library(bob)).personal.length, 0);
+  assert.equal(
+    (await library()).personal.find((x) => x.environment === item.id)?.key,
+    "region",
+  );
+  const updated = await post(
+    url,
+    {
+      environment: ref,
+      overrides: [{ ...override, revision: 1, value: "replacement" }],
+    },
+    alice,
+  );
+  assert.equal(updated.statusCode, 200);
+  assert.equal(await version(), before);
+  assert.equal(updated.json<Item>().revision, item.revision);
+  assert.equal(
+    (
+      await post(
+        url,
+        {
+          environment: { ...item, name: "Failed rename" },
+          overrides: [{ ...override, key: "token" }, override],
+        },
+        alice,
+      )
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (await get(path + "/items/" + item.id, bob)).json<Item>().name,
+    "Inline",
+  );
+  assert.equal(
+    (await library()).personal.filter((x) => x.environment === item.id).length,
+    1,
+  );
+  assert.equal(await version(), before);
+  assert.equal(
+    (
+      await post(
+        url,
+        { environment: ref, overrides: [{ ...override, key: "missing" }] },
+        alice,
+      )
+    ).statusCode,
+    400,
+  );
+  const privateEnv = await post(
+    url,
+    {
+      environment: { ...original, personal: true, name: "My inline" },
+      overrides: [override],
+    },
+    alice,
+  );
+  assert.equal(privateEnv.statusCode, 200);
+  assert.equal(await version(), before);
+  assert.equal(
+    (await get(path + "/items/" + privateEnv.json<Item>().id, bob)).statusCode,
+    404,
+  );
+});
+
+void test("variable grids save overrides in the chosen environment or across environments", async (t) => {
+  const { path, alice, bob, library, version, post, get, save } =
+    await sharedFixture(t);
+  const url = path + "/environment-values";
+  const env = await save(newItem("environment", null, "Variable grid test"));
+  const root = (await library()).entries.find((e) => e.kind === "workspace");
+  assert.ok(root);
+  const workspace = (await get(path + "/items/" + root.id, alice)).json<Item>();
+  const override = { key: "region", value: "mine-only", revision: 0 };
+  const overrides = [override];
+  const write = async (source: Item, target: string | null) => {
+    source.settings.variables = [field("region", "shared")];
+    const result = await post(url, { source, target, overrides }, alice);
+    assert.equal(result.statusCode, 200);
+    assert.ok(!result.body.includes(override.value));
+    return result.json<Item>();
+  };
+  await write(workspace, null);
+  const api = await write(newItem("collection", null, "Shop"), env.id);
+  const personal = await post(
+    path + "/personal-environments",
+    { ...newItem("environment", api.id, "Local"), personal: true },
+    alice,
+  );
+  assert.equal(personal.statusCode, 200);
+  const target = personal.json<Item>().id;
+  const folder = await write(newItem("folder", api.id, "Orders"), target);
+  assert.deepEqual(
+    new Set(
+      (await get(path + "?settings=1", alice))
+        .json<Library>()
+        .personal.map((p) => p.environment),
+    ),
+    new Set([null, env.id, target]),
+  );
+  assert.equal((await library(bob)).personal.length, 0);
+  const before = await version();
+  const source = { id: folder.id, revision: folder.revision };
+  assert.equal(
+    (
+      await post(
+        url,
+        { source, target, overrides: [{ ...override, revision: 1 }] },
+        alice,
+      )
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (await post(url, { source, target, overrides }, bob)).statusCode,
+    404,
+  );
+  assert.equal((await post(url, { source, overrides }, alice)).statusCode, 400);
+  assert.equal(
+    (
+      await post(
+        url,
+        { source: { ...folder, name: "Bad rename" }, target, overrides },
+        alice,
+      )
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (await get(path + "/items/" + folder.id, bob)).json<Item>().name,
+    "Orders",
+  );
+  assert.equal(await version(), before);
 });

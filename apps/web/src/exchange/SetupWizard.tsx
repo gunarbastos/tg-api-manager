@@ -1,0 +1,863 @@
+import {
+  useRef,
+  useEffect,
+  useState,
+  type ReactNode,
+  type ComponentProps,
+} from "react";
+import type {
+  Example,
+  Snapshot,
+  Unit,
+} from "../../../../common/api/interchange";
+import type { Client } from "../client";
+import { Icon } from "../icons";
+import { problem } from "../feedback";
+import { errorMessage } from "../platform";
+import { branch, configure, overlay, publicationDrafts } from "./publication";
+import {
+  areas,
+  proposals,
+  publicPath,
+  selectedChanges,
+  setupChanges,
+  setupError,
+  syncPath,
+  types,
+  type Area,
+  type Proposal,
+  type Change,
+  type Target,
+  type Names,
+} from "./setup";
+import {
+  PublicationChoice,
+  ExampleChoice,
+  exampleSource,
+} from "./PublicationChoice";
+import { json } from "./data";
+import "./setup.less";
+
+type Mode = NonNullable<Client["swaggerSetup"]>;
+type Props = { c: Client; mode: Mode };
+type Glyph = ComponentProps<typeof Icon>["name"];
+const steps = ["Requests", "Suggestions", "Review"];
+const choices = ["None", "Request Only", "Response Only", "Full"] as const;
+const captions: Record<Area, [Glyph, string]> = {
+  "Include in Swagger UI": [
+    "eye",
+    "Operations → Include selected requests and parent folders",
+  ],
+  "Public paths": ["branch", "General → Public path"],
+  "Query parameters": [
+    "sliders",
+    "Parameters → Enabled query keys and inferred types",
+  ],
+  "Path parameters": ["sliders", "Parameters → Required path parameters"],
+  "Request body": [
+    "export",
+    "Schemas → JSON properties linked from Request body",
+  ],
+  Responses: [
+    "import",
+    "Schemas → Response fields by status from saved examples",
+  ],
+  Examples: ["flask", "Examples → Publication of request and response values"],
+};
+function multi(
+  label: string,
+  count: number,
+  total: number,
+  select: (on: boolean) => void,
+  disabled = false,
+) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={total > 0 && count === total}
+      disabled={disabled || !total}
+      ref={(input) => {
+        if (input) input.indeterminate = count > 0 && count < total;
+      }}
+      onChange={(e) => {
+        select(e.target.checked);
+      }}
+    />
+  );
+}
+function changeSet<T>(set: Set<T>, rows: T[], on: boolean) {
+  const next = new Set(set);
+  for (const x of rows) {
+    if (on) next.add(x);
+    else next.delete(x);
+  }
+  return next;
+}
+function Requests({
+  items,
+  scope,
+  picked,
+  choose,
+}: {
+  items: Unit[];
+  scope: Unit;
+  picked: Set<string>;
+  choose: (next: Set<string>) => void;
+}) {
+  const [folded, fold] = useState(new Set<string>());
+  const groups = Map.groupBy(items, (u) => u.parent);
+  function row(unit: Unit, depth: number): ReactNode {
+    const request = unit.kind === "request";
+    const ids = request
+      ? [unit.id]
+      : branch(items, unit.id)
+          .filter((x) => x.unit.kind === "request")
+          .map((x) => x.unit.id);
+    const count = ids.filter((id) => picked.has(id)).length;
+    const open = !folded.has(unit.id);
+    return (
+      <div key={unit.id}>
+        <div
+          className={"seed-node" + (request ? "" : " group")}
+          style={{ paddingInlineStart: 10 + Math.min(6, depth) * 18 }}
+        >
+          <label>
+            {multi(unit.name, count, ids.length, (on) => {
+              choose(changeSet(picked, ids, on));
+            })}
+            {request ? (
+              <strong className={unit.request.method}>
+                {unit.request.method}
+              </strong>
+            ) : (
+              <Icon name={unit.kind === "folder" ? "folder" : "box"} />
+            )}
+            <span>{unit.name}</span>
+            {request ? (
+              <code>{publicPath(unit.request.base, "")}</code>
+            ) : (
+              <small>
+                {count} / {ids.length}
+              </small>
+            )}
+          </label>
+          {!request && (
+            <button
+              aria-label={(open ? "Collapse " : "Expand ") + unit.name}
+              aria-expanded={open}
+              onClick={() => {
+                fold(changeSet(folded, [unit.id], open));
+              }}
+            >
+              <Icon name={open ? "down" : "next"} />
+            </button>
+          )}
+        </div>
+        {open &&
+          !request &&
+          groups
+            .get(unit.id)
+            ?.filter((x) => x.kind === "request" || x.kind === "folder")
+            .map((x) => row(x, depth + 1))}
+      </div>
+    );
+  }
+  return (
+    <div className="seed-page">
+      <h3>Choose requests</h3>
+      <div className="seed-list">{row(scope, 0)}</div>
+    </div>
+  );
+}
+
+function Suggestions({
+  plans,
+  sections,
+  choose,
+}: {
+  plans: Proposal[];
+  sections: Set<Area>;
+  choose: (v: Set<Area>) => void;
+}) {
+  const changes = plans.flatMap((p) => p.changes);
+  return (
+    <div className="seed-page">
+      <h3>What should TGAM suggest?</h3>
+      <div className="seed-list">
+        {areas.map((area) => {
+          const rows = changes.filter((x) => x.area === area);
+          const kept = plans.flatMap((p) =>
+            p.kept
+              .filter((x) => x.area === area)
+              .map((x) => p.unit.name + " · " + x.detail),
+          );
+          const n = rows.filter((x) => x.current !== undefined).length;
+          const [icon, detail] = captions[area];
+          return (
+            <div key={area}>
+              <label className="seed-option">
+                <input
+                  type="checkbox"
+                  checked={!!rows.length && sections.has(area)}
+                  disabled={!rows.length}
+                  onChange={(e) => {
+                    choose(changeSet(sections, [area], e.target.checked));
+                  }}
+                />
+                <Icon name={icon} />
+                <span>
+                  {area}
+                  <small>{detail}</small>
+                </span>
+                <small>
+                  {[
+                    rows.length > n ? String(rows.length - n) + " new" : "",
+                    n ? String(n) + " different" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") ||
+                    (kept.length ? "Unchanged" : "No suggestions")}
+                </small>
+              </label>
+              {!!kept.length && (
+                <details>
+                  <summary>Kept unchanged ({kept.length})</summary>
+                  {kept.map((text, i) => (
+                    <div key={i}>{text}</div>
+                  ))}
+                </details>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+function destination(glyph: Glyph, category: string, ...parts: string[]) {
+  return (
+    <span className="seed-destination">
+      <Icon name={glyph} />
+      {category}
+      {parts.map((p, i) => (
+        <span key={i}>
+          <Icon name="next" />
+          {p}
+        </span>
+      ))}
+    </span>
+  );
+}
+type Edit = (changes: Change[], patch: Partial<Change>) => void;
+function choice(row: Change, edit: Edit) {
+  return (
+    <input
+      aria-label={"Apply " + row.name}
+      type="checkbox"
+      checked={row.selected}
+      onChange={(e) => {
+        edit([row], { selected: e.target.checked });
+      }}
+    />
+  );
+}
+function typeRow(row: Change, edit: Edit, i: number) {
+  const detail = row.parameter
+    ? row.parameter.location === "query"
+      ? "Query parameter"
+      : "Path parameter · Required"
+    : row.whole
+      ? "Root value"
+      : "Property";
+  return (
+    <div className="seed-prop" key={i}>
+      <label>
+        {choice(row, edit)}
+        <code>{row.name}</code>
+        <small>{detail}</small>
+        {row.current && (
+          <small className="changed">Current type · {row.current}</small>
+        )}
+      </label>
+      <label>
+        {row.current ? "Proposed type" : "Type"}
+        <select
+          aria-label={"Type of " + row.name}
+          value={row.value}
+          onChange={(e) => {
+            edit([row], { selected: true, value: e.target.value });
+          }}
+        >
+          {types.map((t) => (
+            <option key={t}>{t}</option>
+          ))}
+        </select>
+      </label>
+      {row.property &&
+        (row.property.items || row.property.properties) !== undefined &&
+        row.property.type === row.value && (
+          <details>
+            <summary>Nested fields</summary>
+            <pre>{json(row.property)}</pre>
+          </details>
+        )}
+    </div>
+  );
+}
+
+type Publication = Example["publication"];
+function valueFor(ex: Example, v: Publication): Publication {
+  if (v === "Full")
+    return ex.input && ex.output
+      ? "Full"
+      : ex.input
+        ? "Request Only"
+        : "Response Only";
+  return (v === "Request Only" && !ex.input) ||
+    (v === "Response Only" && !ex.output)
+    ? "None"
+    : v;
+}
+function exampleField(row: Change, edit: Edit) {
+  if (!row.example) return null;
+  const ex = { ...row.example, publication: row.value as Publication };
+  const input = ex.publicInput ?? ex.input,
+    output = ex.publicOutput ?? ex.output;
+  return (
+    <div key={ex.id} className="seed-section">
+      <div className="seed-caption">
+        {destination("flask", "Examples", ex.name)}
+        <small>{exampleSource(ex)}</small>
+      </div>
+      <div className="seed-example">
+        <span>Include in Swagger UI</span>
+        <ExampleChoice
+          example={ex}
+          set={(e) => {
+            edit([row], {
+              selected: e.publication !== "None",
+              value: e.publication,
+            });
+          }}
+        />
+      </div>
+      {row.selected && (
+        <div className="seed-values">
+          {input && ex.publication !== "Response Only" && (
+            <>
+              <small>Request</small>
+              <pre>{input.request.body || "Empty body"}</pre>
+            </>
+          )}
+          {output && ex.publication !== "Request Only" && (
+            <>
+              <small>Response · {output.status}</small>
+              <pre>
+                {output.bytes !== undefined
+                  ? String(output.bytes) + " bytes"
+                  : output.body || "Empty body"}
+              </pre>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+function fields(
+  plan: Proposal,
+  sections: Set<Area>,
+  names: Names,
+  rename: (t: Target, name: string) => void,
+  edit: Edit,
+) {
+  const { unit } = plan;
+  const rows = plan.changes.filter((x) => sections.has(x.area));
+  const inc = rows.find((x) => x.area === "Include in Swagger UI"),
+    path = rows.find((x) => x.area === "Public paths");
+  const params = rows.filter((x) => x.parameter);
+  return (
+    <>
+      <h3>
+        <strong className={unit.request.method}>{unit.request.method}</strong>{" "}
+        {unit.name} <Icon name="next" />
+        <Icon name="swagger" /> Swagger UI
+      </h3>
+      {(inc || path) && (
+        <div className="seed-section">
+          {inc && (
+            <div className="seed-prop">
+              <label>
+                {choice(inc, edit)}
+                {destination("branch", "Operations", "Include")}
+              </label>
+              <small>
+                {[...plan.parents.filter((u) => u.kind !== "workspace"), unit]
+                  .map((u) => u.name)
+                  .join(" / ")}
+              </small>
+            </div>
+          )}
+          {path && (
+            <div className="seed-prop">
+              <label>
+                {choice(path, edit)}
+                {destination("sliders", "General", "Public path")}
+                {path.current && (
+                  <small className="changed">Current · {path.current}</small>
+                )}
+              </label>
+              <label>
+                {plan.prefix && <code>{plan.prefix}</code>}
+                <input
+                  aria-label={"Public path for " + unit.name}
+                  value={path.value}
+                  placeholder="/products/{id}"
+                  onChange={(e) => {
+                    edit([path], { value: e.target.value, selected: true });
+                  }}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      )}
+      {!!params.length && (
+        <div className="seed-section">
+          <div className="seed-caption">
+            {destination("sliders", "Parameters")}
+            <small>{params.length} suggested</small>
+          </div>
+          {params.map((x, i) => typeRow(x, edit, i))}
+        </div>
+      )}
+      {Array.from(
+        Map.groupBy(rows, (x) => x.target),
+        ([target, fields], index) => {
+          if (!target) return null;
+          const { status, media, existing } = target,
+            name = names.get(target) ?? target.name;
+          const any = fields.some((x) => x.selected && x.value !== x.current);
+          return (
+            <div className="seed-section" key={index}>
+              <div className="seed-caption">
+                <div>
+                  {destination("layers", "Schemas", "")}
+                  {existing ? (
+                    <code>{name}</code>
+                  ) : (
+                    <input
+                      aria-label={
+                        "Schema name for " +
+                        (status ? "response " + status : "request body") +
+                        " " +
+                        media
+                      }
+                      value={name}
+                      onChange={(e) => {
+                        rename(target, e.target.value);
+                      }}
+                    />
+                  )}
+                </div>
+                <small className={existing ? "update" : "create"}>
+                  {any
+                    ? existing
+                      ? "Update schema"
+                      : "Create schema"
+                    : existing
+                      ? "Keep schema"
+                      : "Skipped"}
+                </small>
+              </div>
+              {fields.map((x, i) => typeRow(x, edit, i))}
+              <div className="seed-bind">
+                {status
+                  ? destination("import", "Responses", status, media, "Schema")
+                  : destination("export", "Request body", media, "Schema")}
+                <Icon name="next" />
+                <code>{any || existing ? name : "None"}</code>
+                <small>
+                  {existing
+                    ? "Existing reference"
+                    : any
+                      ? "New reference"
+                      : "Skipped"}
+                </small>
+              </div>
+            </div>
+          );
+        },
+      )}
+      {rows.map((row) => exampleField(row, edit))}
+      {plan.kept
+        .filter((x) => sections.has(x.area))
+        .map((x, i) => (
+          <p key={i}>
+            <small>
+              {x.area} · {x.detail} · Kept
+            </small>
+          </p>
+        ))}
+    </>
+  );
+}
+
+interface Data extends Snapshot {
+  scopeItem: Unit;
+  plans: Proposal[];
+}
+function Setup({
+  c,
+  mode,
+  data,
+  busy,
+  setBusy,
+}: {
+  c: Client;
+  mode: Mode;
+  data: Data;
+  busy: boolean;
+  setBusy: (v: boolean) => void;
+}) {
+  const [step, move] = useState(0);
+  const [plans, setPlans] = useState(data.plans);
+  const [picked, choose] = useState(() => {
+    const enabled = data.plans.filter(
+      (p) => p.unit.settings.book?.publish?.included,
+    );
+    const focused = data.plans.find((p) => p.unit.id === mode.focus);
+    return new Set(
+      (focused ? [focused] : enabled.length ? enabled : data.plans).map(
+        (p) => p.unit.id,
+      ),
+    );
+  });
+  const [sections, select] = useState<Set<Area>>(
+    () => new Set(areas.filter((a) => a !== "Examples")),
+  );
+  const [names, label] = useState<Names>(new Map());
+  const [current, show] = useState("");
+  const selected = plans.filter((p) => picked.has(p.unit.id));
+  const review = selected.filter(
+    (p) =>
+      p.changes.some((x) => sections.has(x.area)) ||
+      p.kept.some((x) => sections.has(x.area)),
+  );
+  const active = review.find((p) => p.unit.id === current) ?? review[0];
+  const count = selected.reduce(
+    (n, p) => n + selectedChanges(p, sections).length,
+    0,
+  );
+  const possible = selected.reduce(
+    (n, p) => n + p.changes.filter((x) => sections.has(x.area)).length,
+    0,
+  );
+  const samples = sections.has("Examples")
+    ? selected.flatMap((p) => p.changes.filter((x) => x.example))
+    : [];
+  const issue =
+    step === 2
+      ? setupError(data.items, mode.root, selected, sections, names)
+      : "";
+  const summary =
+    step === 0
+      ? String(picked.size) + " of " + String(plans.length) + " selected"
+      : step === 1
+        ? String(possible) + " suggestions"
+        : String(count) + " changes selected";
+  function update(rows: Change[], patch: (x: Change) => Partial<Change>) {
+    const affected = new Set(rows);
+    setPlans((prev) =>
+      prev.map((p) => {
+        if (!p.changes.some((x) => affected.has(x))) return p;
+        const next = {
+          ...p,
+          changes: p.changes.map((x) =>
+            affected.has(x) ? { ...x, ...patch(x) } : x,
+          ),
+        };
+        return p.changes.some(
+          (x) => x.area === "Public paths" && affected.has(x),
+        )
+          ? syncPath(next, sections.has("Public paths"))
+          : next;
+      }),
+    );
+  }
+  const edit: Edit = (rows, patch) => {
+    update(rows, () => patch);
+  };
+  function next() {
+    if (step < 2) {
+      move(step + 1);
+      return;
+    }
+    if (issue || busy || !count) return;
+    setBusy(true);
+    c.run(async () => {
+      try {
+        const changes = setupChanges(data.items, selected, sections, names);
+        await c.stagePublication(data.items, data.version, changes);
+        await configure(c, mode.scope);
+        c.setupSwagger("");
+      } finally {
+        setBusy(false);
+      }
+    });
+  }
+  return (
+    <>
+      <header>
+        <b>Set up Swagger UI</b>
+        <span>{data.scopeItem.name}</span>
+        <div className="seed-steps">
+          {steps.map((name, i) => (
+            <span key={name} aria-current={i === step ? "step" : undefined}>
+              <span>{i < step ? <Icon name="check" /> : i + 1}</span>
+              {name}
+            </span>
+          ))}
+        </div>
+      </header>
+      <fieldset className="seed-body" disabled={busy}>
+        {step === 0 &&
+          (plans.length ? (
+            <Requests
+              items={data.items}
+              scope={data.scopeItem}
+              picked={picked}
+              choose={choose}
+            />
+          ) : (
+            <div className="seed-page">
+              No requests in {data.scopeItem.name}.
+            </div>
+          ))}
+        {step === 1 && (
+          <Suggestions
+            plans={selected}
+            sections={sections}
+            choose={(next) => {
+              if (sections.has("Public paths") !== next.has("Public paths"))
+                setPlans((prev) =>
+                  prev.map((p) => syncPath(p, next.has("Public paths"))),
+                );
+              select(next);
+            }}
+          />
+        )}
+        {step === 2 && active && (
+          <div className="seed-review">
+            <nav aria-label="Review requests">
+              <h3>Review requests</h3>
+              {review.map((p) => {
+                const rows = p.changes.filter((x) => sections.has(x.area));
+                const fresh = rows.filter(
+                  (x) => x.current === undefined && !x.example,
+                );
+                const n = selectedChanges(p, sections).length;
+                return (
+                  <div className="seed-request" key={p.unit.id}>
+                    {!!fresh.length &&
+                      multi(
+                        "New fields for " + p.unit.name,
+                        fresh.filter((x) => x.selected).length,
+                        fresh.length,
+                        (on) => {
+                          edit(fresh, { selected: on });
+                        },
+                      )}
+                    <button
+                      aria-current={active === p ? "page" : undefined}
+                      onClick={() => {
+                        show(p.unit.id);
+                      }}
+                    >
+                      {p.unit.name}
+                      <span>
+                        <strong className={p.unit.request.method}>
+                          {p.unit.request.method}
+                        </strong>
+                        <small>
+                          {rows.length
+                            ? String(n) +
+                              " / " +
+                              String(rows.length) +
+                              " selected"
+                            : "Kept"}
+                        </small>
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+              {!!samples.length && (
+                <div className="seed-bulk">
+                  <b>All new examples</b>
+                  <small>
+                    {samples.some(
+                      (x) =>
+                        x.example &&
+                        ((x.example.input && !x.example.publicInput) ||
+                          (x.example.output && !x.example.publicOutput)),
+                    )
+                      ? "Includes original values"
+                      : "Public copies"}
+                  </small>
+                  <PublicationChoice
+                    label="All new examples"
+                    choices={choices}
+                    selected={
+                      choices.find((v) =>
+                        samples.every(
+                          (x) =>
+                            x.example && valueFor(x.example, v) === x.value,
+                        ),
+                      ) ?? ""
+                    }
+                    select={(v) => {
+                      if (!v) return;
+                      update(samples, (x) => {
+                        const value = x.example
+                          ? valueFor(x.example, v)
+                          : "None";
+                        return { selected: value !== "None", value };
+                      });
+                    }}
+                  />
+                </div>
+              )}
+            </nav>
+            <div className="seed-fields" key={active.unit.id}>
+              {fields(
+                active,
+                sections,
+                names,
+                (target, name) => {
+                  label(new Map(names).set(target, name));
+                },
+                edit,
+              )}
+            </div>
+          </div>
+        )}
+      </fieldset>
+      {issue && (
+        <div className="seed-issue" role="alert">
+          {issue}
+        </div>
+      )}
+      <footer>
+        <span>{summary}</span>
+        <button
+          disabled={busy}
+          onClick={() => {
+            c.setupSwagger("");
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          disabled={!step || busy}
+          onClick={() => {
+            move(step - 1);
+          }}
+        >
+          Back
+        </button>
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            !picked.size ||
+            (step === 1 && !possible) ||
+            (step === 2 && (!count || !!issue))
+          }
+          onClick={next}
+        >
+          {busy
+            ? "Applying…"
+            : step === 0
+              ? "Next"
+              : step === 1
+                ? "Review changes"
+                : "Apply to drafts"}
+        </button>
+      </footer>
+    </>
+  );
+}
+export function SetupWizard({ c, mode }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [data, load] = useState<Data>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    dialog.current?.showModal();
+    void c
+      .call<Snapshot>("/exchange")
+      .then((snapshot) => {
+        if (!live) return;
+        const drafts = publicationDrafts(c, mode.root);
+        const base = overlay(
+          snapshot,
+          drafts.filter((t) => !t.example),
+        );
+        const scopeItem = base.items.find((x) => x.id === mode.scope);
+        if (!scopeItem)
+          throw Error("This folder or API is no longer available.");
+        const plans = proposals(base.items, mode.root, mode.scope);
+        for (const p of plans)
+          if (drafts.some((t) => t.example && t.item.id === p.unit.id)) {
+            p.changes = p.changes.filter(
+              (x) => !x.example && x.area !== "Responses",
+            );
+            p.kept.push({
+              area: "Examples",
+              detail:
+                "Save the open example before updating its publication and responses.",
+            });
+          }
+        load({ ...base, scopeItem, plans });
+      })
+      .catch((e: unknown) => {
+        if (!live) return;
+        c.setupSwagger("");
+        problem(
+          e instanceof Error ? e.message : errorMessage(e),
+          "Cannot set up Swagger UI",
+        );
+      });
+    return () => {
+      live = false;
+    };
+  }, [c, mode]);
+  return (
+    <dialog
+      aria-label="Set up Swagger UI"
+      className="exchange setup-wizard"
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) c.setupSwagger("");
+      }}
+    >
+      {data ? (
+        <Setup c={c} mode={mode} data={data} busy={busy} setBusy={setBusy} />
+      ) : (
+        <header>
+          <b>Loading requests…</b>
+          <button
+            onClick={() => {
+              c.setupSwagger("");
+            }}
+          >
+            Cancel
+          </button>
+        </header>
+      )}
+    </dialog>
+  );
+}

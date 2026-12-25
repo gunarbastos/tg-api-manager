@@ -4,8 +4,8 @@ Use the running development installation and launchers in the task handoff. No p
 
 ## Start
 
-1. In the interactive task Desktop, connect to the supplied **web URL** and sign in as Alice. Finish any recovery review. Open **MCP → Agents**. Confirm that the development profile is isolated. Install, remove and reinstall each available registration. Check again. Unrelated entries must survive. A different companion build should offer review on launch. Skip or defer, then update explicitly.
-2. Open **Access**. Select Assisted and enable MCP. Start the supplied interactive Codex launcher from your application checkout. Use a fresh session after changing discovery settings. The automated Codex app-server check runs separately on the private display with a disposable profile. Interactive approval prompts require the visible Desktop.
+1. In the interactive task Desktop, connect to the supplied **web URL** and sign in as Alice. Finish any recovery review. Use the toolbar status button to open **Settings → MCP**, then select **Agents**. Confirm that the development profile is isolated. Install, remove and reinstall each available registration. Check again. Unrelated entries must survive. A different companion build should offer review on launch. Skip or defer, then update explicitly.
+2. Open **Access**. Select Assisted, check **Enable MCP** and choose **Save settings**. Start the supplied interactive Codex launcher from your application checkout. Use a fresh session after changing discovery settings. The automated Codex app-server check runs separately on the private display with a disposable profile. Interactive approval prompts require the visible Desktop.
 3. Ask for each exercise in a new message. Check **Activity** and the workspace history after sends. The web client should show saved edits after refresh. The web client's own Send continues to execute on the backend.
 
 ## Practical prompts and expected outcomes

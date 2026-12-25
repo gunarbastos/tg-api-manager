@@ -20,7 +20,56 @@ const { defaults } = await load("data");
 const { translate, validate } = await load("convert");
 const { scan, applyReview } = await load("review");
 globalThis.window = {};
-const { generate, initial } = await load("write");
+const { generate, initial, download } = await load("write");
+test("export prompts before packaging and never downloads after cancellation or write failure", async (t) => {
+  t.after(() => {
+    delete globalThis.window.showSaveFilePicker;
+  });
+  globalThis.window.showSaveFilePicker = async () => {
+    throw new DOMException("Cancelled", "AbortError");
+  };
+  assert.equal(
+    await download("test.zip", () => assert.fail("built cancelled ZIP")),
+    false,
+  );
+  const steps = [];
+  globalThis.window.showSaveFilePicker = async ({ suggestedName }) => {
+    steps.push(suggestedName);
+    return {
+      createWritable: async () => ({
+        write: async (bytes) => {
+          steps.push([...bytes]);
+        },
+        close: async () => {
+          steps.push("closed");
+        },
+      }),
+    };
+  };
+  assert.equal(
+    await download("test.zip", async () => {
+      steps.push("build");
+      return new Uint8Array([0, 255, 5]);
+    }),
+    true,
+  );
+  assert.deepEqual(steps, ["test.zip", "build", [0, 255, 5], "closed"]);
+  globalThis.window.showSaveFilePicker = async () => ({
+    createWritable: async () => ({
+      write: async () => {
+        throw Error("Disk full");
+      },
+      abort: async () => {
+        steps.push("aborted");
+      },
+    }),
+  });
+  await assert.rejects(
+    download("test.json", () => "{}"),
+    /Disk full/,
+  );
+  assert.equal(steps.at(-1), "aborted");
+});
 const files = samples();
 const study = (...names) =>
   read(
@@ -48,6 +97,58 @@ const snapshot = {
 const ids = new Set(snapshot.items.map((x) => x.id));
 const output = (format, extra = {}) =>
   generate(snapshot, ids, { ...initial, format, ...extra });
+test("preview links and path fixes identify the right request even when names match", async () => {
+  const { OperationError } = await load("spec");
+  const items = ["collection", "request", "request"].map((kind, i) => ({
+    ...newItem(kind, i ? "root" : null, i ? "Find" : "Store"),
+    id: ["root", "first", "second"][i],
+    position: i,
+  }));
+  const [root, first, second] = items;
+  root.settings.book = { publish: { included: true, prefix: "/v1" } };
+  first.settings.book = { publish: { included: true, path: "/products" } };
+  second.settings.book = { publish: { included: true } };
+  const build = () =>
+    generate(
+      { items, links: [], version: 1 },
+      new Set(items.map((x) => x.id)),
+      { ...initial, format: "OpenAPI 3.2.0" },
+    );
+  const failsAt = (section) =>
+    assert.throws(
+      build,
+      (e) =>
+        e instanceof OperationError &&
+        e.id === "second" &&
+        e.section === section,
+    );
+  failsAt("General");
+  second.settings.book.publish.path = "/products";
+  failsAt("General");
+  second.settings.book.publish.path = "/products/{id}";
+  failsAt("Parameters");
+  second.settings.book.publish.path = "/orders";
+  const result = build();
+  assert.deepEqual(result.operations, [
+    { id: "first", method: "get", path: "/v1/products" },
+    { id: "second", method: "get", path: "/v1/orders" },
+  ]);
+  assert.equal(result.source.includes('"second"'), false);
+});
+test("export review tracks dependencies and excludes private operations from public output", () => {
+  const secured = snapshot.items.at(-1);
+  const oauth = snapshot.items.find((item) => item.kind === "oauth");
+  const branch = generate(snapshot, new Set([secured.id]), initial);
+  assert.ok(branch.included.has(secured.id));
+  assert.ok(branch.included.has(oauth.id));
+  assert.ok(branch.included.has(secured.parent));
+  assert.ok(branch.included.has("ws"));
+  const spec = output("OpenAPI 3.2.0");
+  assert.ok(spec.included.has(snapshot.items[3].id));
+  assert.ok(!spec.included.has(secured.id));
+  assert.ok(!spec.included.has(oauth.id));
+  assert.ok(!spec.included.has("ws"));
+});
 test("native round trip remaps OAuth, preserves QUERY and respects explicit activation policy", () => {
   assert.doesNotMatch(native.issues.join(" "), /disabled by default/);
   assert.ok(sent.rows.every((x) => !x.blocked));
@@ -200,6 +301,18 @@ test("export and reimport of environment files and supported Requestly records",
     "Requestly Environment",
   ]) {
     const exp = generate({ items, links: [] }, picked, { ...initial, format });
+    assert.deepEqual(
+      exp.included,
+      new Set(
+        items
+          .filter((item) =>
+            format.includes("Environment")
+              ? item.kind === "environment"
+              : ["request", "collection", "folder"].includes(item.kind),
+          )
+          .map((item) => item.id),
+      ),
+    );
     const after = read(
       [{ name: "vendor.json", content: exp.source }],
       defaults,
@@ -914,6 +1027,7 @@ test("scoped environments retain identity and merge moves independently of edits
   const selection = new Set([env.id]);
   const exported = generate(s, selection, initial);
   assert.equal(exported.data.version, "1.3");
+  assert.deepEqual(exported.included, new Set(["ws", "root", "a", "env"]));
   assert.deepEqual(
     exported.data.items.map((i) => i.id),
     ["ws", "root", "a", "env"],
@@ -1109,4 +1223,239 @@ test("generated OpenAPI server environments keep their decisions on option refre
   );
   const refreshed = refreshAnalysis(original, original, fresh, choices);
   assert.deepEqual(refreshed.choices, choices);
+});
+
+test("remote Markdown images require consent by default and denied domains take precedence", async () => {
+  const { imagePolicy, domains } = await server.ssrLoadModule(
+    "/apps/web/src/edit/remote.ts",
+  );
+  const options = {
+    loadRemote: false,
+    allow: "Docs.Example.org, cdn.example.org",
+    block: "private.docs.example.org",
+  };
+  const check = imagePolicy(options);
+  assert.equal(check("https://example.org/a.png"), "ask");
+  assert.equal(check("https://notdocs.example.org/a.png"), "ask");
+  assert.equal(check("https://a.docs.example.org./a.png"), "load");
+  assert.equal(check("https://private.docs.example.org/a.png"), "block");
+  const all = imagePolicy({ ...options, loadRemote: true });
+  assert.equal(all("https://any.example/a.png"), "load");
+  assert.equal(all("https://x.private.docs.example.org/a.png"), "block");
+  assert.equal(domains("https://bad.example/path"), null);
+  assert.equal(domains("credentials@host"), null);
+  assert.equal(
+    imagePolicy({ ...options, block: "https://host", loadRemote: true })(
+      "https://host/",
+    ),
+    "block",
+  );
+});
+
+test("one export reports every affected phase, without script bodies or explicitly omitted scripts", () => {
+  const root = { ...newItem("collection", null, "Services"), id: "root" };
+  const request = { ...newItem("request", "root", "Account"), id: "account" };
+  request.request.method = "GET";
+  request.settings.scripts = {
+    pre: { code: "private-pre", enabled: false },
+    post: { code: "private-post", enabled: false },
+  };
+  request.settings.book = {
+    foreign: {
+      pre: { source: "raw", converted: "private-pre", format: "Requestly" },
+    },
+  };
+  const packet = { items: [root, request], links: [] };
+  const write = (extra = {}) =>
+    generate(packet, new Set(["account"]), {
+      ...initial,
+      format: "Requestly Collection 1.0.0",
+      ...extra,
+    });
+  const { impacts } = write();
+  assert.deepEqual(impacts.enabled, ["Services / Account · Pre-request"]);
+  assert.deepEqual(impacts.omitted, [
+    "Services / Account · Post-response · No original script for this format",
+  ]);
+  assert.doesNotMatch(JSON.stringify(impacts), /private-/);
+  assert.equal(write({ original: false }).impacts.omitted.length, 2);
+  assert.deepEqual(write({ omit: ["Scripts"] }).impacts, {
+    original: [],
+    enabled: [],
+    omitted: [],
+  });
+  request.request.method = "QUERY";
+  request.settings.book.unsupportedAuth = "unsupported";
+  assert.throws(
+    () => write(),
+    /Account .*QUERY[\s\S]*Account .*Unsupported definition/,
+  );
+});
+
+const setup = await load("setup");
+function setupFixture() {
+  const [api, folder, request] = ["collection", "folder", "request"].map(
+    (kind, i) => ({
+      ...newItem(
+        kind,
+        i ? String(i - 1) : null,
+        ["Store", "Products", "Find products"][i],
+      ),
+      id: String(i),
+      position: i,
+    }),
+  );
+  api.settings.book = { publish: { prefix: "/v1" } };
+  request.request = {
+    ...request.request,
+    method: "QUERY",
+    base: "{{base}}/v1/products/:sku",
+    mode: "JSON",
+    stripComments: true,
+    body: '{/*note*/"name":"private","quantity":42}',
+    params: [
+      { enabled: true, key: "page", value: "3" },
+      { enabled: false, key: "disabled", value: "secret" },
+    ],
+  };
+  request.settings.book = {
+    examples: [
+      {
+        id: "demo",
+        name: "Example",
+        publication: "None",
+        output: {
+          status: 200,
+          reason: "Found",
+          headers: [],
+          body: '{"total":2,"original":"never"}',
+        },
+        publicOutput: {
+          status: 200,
+          reason: "OK",
+          headers: [],
+          body: '{"total":4}',
+        },
+      },
+    ],
+  };
+  return [api, folder, request];
+}
+function stage(
+  items,
+  plans,
+  sections = new Set(setup.areas),
+  names = new Map(),
+) {
+  const changes = setup.setupChanges(items, plans, sections, names);
+  return items.map((i) =>
+    changes.has(i.id)
+      ? { ...i, settings: { ...i.settings, book: changes.get(i.id) } }
+      : i,
+  );
+}
+test("Swagger setup prepares a publishable draft from templates, JSON and public examples without copying values", () => {
+  const items = setupFixture();
+  const original = structuredClone(items);
+  const plans = setup.proposals(items, "0", "1"),
+    all = new Set(setup.areas);
+  const body = plans[0].changes.find((x) => x.area === "Request body").target;
+  const response = plans[0].changes.find((x) => x.area === "Responses").target;
+  assert.match(
+    setup.setupError(items, "0", plans, all, new Map([[body, response.name]])),
+    /already exists/,
+  );
+  const names = new Map([[body, "Search"]]);
+  assert.equal(setup.setupError(items, "0", plans, all, names), "");
+  const next = stage(items, plans, all, names);
+  assert.deepEqual(items, original);
+  assert(next.every((i) => i.settings.book.publish.included));
+  const out = generate({ items: next, links: [], version: 0 }, new Set(["2"]), {
+    ...initial,
+    format: "OpenAPI 3.2.0",
+  });
+  const doc = out.data,
+    op = doc.paths["/v1/products/{sku}"].query;
+  assert.deepEqual(
+    op.parameters.map((p) => [p.name, p.in, p.required, p.schema.type]),
+    [
+      ["sku", "path", true, "string"],
+      ["page", "query", false, "integer"],
+    ],
+  );
+  assert.equal(
+    op.requestBody.content["application/json"].schema.$ref,
+    "#/components/schemas/Search",
+  );
+  assert.equal(
+    doc.components.schemas.Search.properties.quantity.type,
+    "integer",
+  );
+  assert.equal(
+    op.responses[200].content["application/json"].schema.$ref,
+    "#/components/schemas/" + response.name,
+  );
+  assert(!/original|disabled|private|secret|never|note|42/.test(out.source));
+  const rerun = setup.proposals(next, "0", "1");
+  assert.deepEqual(setup.selectedChanges(rerun[0], all), []);
+  assert.equal(setup.setupChanges(next, rerun, all, names).size, 0);
+});
+test("Swagger reseeding only changes selected parts, preserving existing fields, types, paths and examples", () => {
+  const seed = setupFixture();
+  const items = stage(seed, setup.proposals(seed, "0", "0"));
+  const request = items[2],
+    book = request.settings.book;
+  book.publish.path = "/custom/{sku}";
+  request.request.body = '{"quantity":3.4,"added":true}';
+  request.request.params.push({ enabled: true, key: "status", value: "ok" });
+  book.examples[0].publicOutput.body = '{"total":2,"more":true}';
+  const plans = setup.proposals(items, "0", "0");
+  const params = stage(items, plans, new Set(["Query parameters"]))[2].settings
+    .book;
+  assert.equal(params.publish.params.at(-1).key, "status");
+  assert.deepEqual(params.schemas, book.schemas);
+  const next = stage(items, plans)[2].settings.book;
+  assert.equal(next.publish.path, book.publish.path);
+  const props = JSON.parse(next.schemas[0].source).properties;
+  assert.equal(props.quantity.type, "integer");
+  assert.equal(props.name.type, "string");
+  assert.equal(props.added.type, "boolean");
+  assert.equal(
+    JSON.parse(next.schemas[1].source).properties.more.type,
+    "boolean",
+  );
+  assert.equal(next.examples[0].publication, "None");
+  const quantity = plans[0].changes.find((c) => c.name === "quantity");
+  quantity.selected = true;
+  assert.equal(
+    JSON.parse(stage(items, plans)[2].settings.book.schemas[0].source)
+      .properties.quantity.type,
+    "number",
+  );
+});
+test("edited public paths suggest matching required parameters and keep manual choices", () => {
+  const items = setupFixture();
+  const [plan] = setup.proposals(items, "0", "1");
+  const path = plan.changes.find((c) => c.area === "Public paths");
+  const sku = plan.changes.find((c) => c.name === "sku");
+  sku.value = "integer";
+  path.value = "/orders/{orderId}/{sku}";
+  const edited = setup.syncPath(plan, true);
+  const params = stage(items, [edited])[2].settings.book.publish.params;
+  assert.deepEqual(
+    params
+      .filter((p) => p.location === "path")
+      .map((p) => [p.key, p.type, p.required]),
+    [
+      ["orderId", "string", true],
+      ["sku", "integer", true],
+    ],
+  );
+  assert(
+    !setup
+      .syncPath(edited, false)
+      .changes.some((c) => c.area === "Path parameters"),
+  );
+  path.value = "/orders/{orderId}";
+  assert(!setup.syncPath(edited, true).changes.some((c) => c.name === "sku"));
 });

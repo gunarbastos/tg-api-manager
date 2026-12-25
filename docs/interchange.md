@@ -6,9 +6,26 @@ YAML**, paste the document and click **Analyze**. Use **Import options** to
 configure analysis or enable **Review sensitive values**. Both sections start
 collapsed.
 
-Use an item's actions menu to import into it, export a branch or preview a
-collection. The menu beside Import contains workspace export and import
-history. Export reads saved versions. Save the editor to include a draft.
+Use **Export** or **Import history** beside **Import** in the sidebar.
+An item's **···** menu also lets you import into it, export a branch or
+preview a collection.
+
+## Reviewing an export
+
+1. Choose a format and set **Options**, including **Review sensitive values**
+   if needed. Select items in the tree on the right. A collection or folder
+   checkbox toggles its whole branch, including scoped environments. A dash
+   marks a partial selection. Search narrows the view and keeps the selection.
+   Export uses saved versions. Save any drafts you want to include first.
+2. Choose **Review export**. **Included items** shows the outgoing hierarchy,
+   including required parents and dependencies. **Warnings** lists format
+   limitations and skipped items. Review any flagged **Sensitive values** and
+   approve any required **Images**. **Output** shows the generated JSON or
+   YAML with your decisions applied. Use **Back** to revise the selection.
+
+Choose **Export file** to name the file in the system save dialog. Canceling
+the picker returns to review. Browsers without a save picker use their
+standard download behavior with a suggested filename.
 
 ## Reviewing an import
 
@@ -158,18 +175,43 @@ that would be lost can prevent undo. Undo cannot reverse a network request.
 ## Examples and publication
 
 Create a request example or capture a response. Review it before saving.
-Examples are children in the tree and editable from the request's Examples
-tab. An example tab saves against its parent request revision. Saving another
+Click an example under a request to edit it in an **Example** tab. Right-click
+the example or use **···** to open its parent request. If the example includes
+a request, **Open as draft** creates a separate runnable **Draft** tab. Saving
+the draft creates a new request. Saving the example updates its parent request
+revision. You can also edit examples from the parent’s **Examples** tab. Saving another
 tab can cause the normal edit conflict. A captured request is the editor
 definition, not a recording of injected credentials or the final wire bytes.
 
 Use Docs for internal Markdown. Use Swagger UI on the collection, folders
-and request to configure public text and inherited defaults. Include every
-level explicitly. Set public paths, servers, parameters, media and responses.
+and request to configure public text and inherited defaults. **Include** and
+**Exclude** stay above the categories. Select **Include** at every level to
+publish a request. Set public paths, servers, parameters, media and responses.
 Only referenced models are emitted. Review server URLs, tag definitions,
 security schemes and hand-authored JSON fragments as public content.
-Choose None, Full, Request Only or Response Only in the request list or on
-the example. Public copies allow separate editing. Published examples
+
+Use **Set up** on an API or folder to suggest public paths and parameters
+from request templates. Review shows the destination of each change. Query
+and path keys go to **Parameters**. JSON bodies and saved example responses
+can create named definitions in **Schemas**. **Request body** and **Responses**
+link to those definitions by media type and, for responses, status code.
+A public response copy takes precedence over the original sample.
+
+Run setup again to add fields or update just one area. Existing paths and
+types require explicit selection to change. Missing fields are kept. Review
+shared and inline schemas in their editors. Publishing new example values
+requires opting in separately under **Examples**.
+
+In **Examples**, choose a saved example from the list. Edit its method and
+URL, Params, Body or Headers. The **Response** tab contains the status, reason,
+body and headers. Use **Description** for the example’s Markdown. The **···**
+menu contains actions for the selected example.
+
+Choose **None**, **Full**, **Request Only** or **Response Only** in the
+example’s **Swagger UI** selector or under **Swagger UI → Examples** on the
+request. To change the published content separately, choose **Public copy**
+on a request or response tab and customize that part. **Original** returns
+to the example used by **Open as draft**. Published examples
 supply media body values. They do not reproduce a complete HTTP exchange.
 
 Preview uses a sandbox with direct networking disabled. Enable Try it out

@@ -25,6 +25,33 @@ export function detect(type: string, text = "") {
   if (!t && /^\s*[[{]/.test(text)) return "JSON";
   return "Text";
 }
+// A declared text format takes precedence over the contents. Sniff only
+// complete JSON or an unambiguous markup signature when the MIME is unknown.
+export function responseLanguage(type: string, body: string, hasBytes = false) {
+  const mime = type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (hasBytes && /\0|\uFFFD/.test(body)) return "Hex";
+  const known = detect(mime);
+  if (known !== "Text") return known;
+  if (mime.startsWith("text/")) return "Text";
+  if (
+    hasBytes &&
+    /^(?:(?:image|audio|video|font)\/|application\/(?:octet-stream|pdf|zip|gzip|wasm)$)/.test(
+      mime,
+    )
+  )
+    return "Hex";
+  if (/^\s*[[{]/.test(body)) {
+    try {
+      JSON.parse(body);
+      return "JSON";
+    } catch {
+      return undefined;
+    }
+  }
+  if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(body)) return "HTML";
+  if (/^\s*<\?xml\s/i.test(body)) return "XML";
+  return undefined;
+}
 export function checkedJson(text: string, comments = true) {
   const scan = jsonComments(text);
   if (scan.unfinished) throw Error("Unclosed block comment");

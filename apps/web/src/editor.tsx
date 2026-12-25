@@ -1,15 +1,12 @@
-import { Template } from "./edit/Template";
+import { muteWarning } from "./feedback";
 import { Compare } from "./edit/Compare";
 import { Code } from "./edit/Code";
 import { Hex } from "./edit/Hex";
 import { Description } from "./edit/Markdown";
-import {
-  Examples,
-  Paths,
-  capture,
-  Documentation,
-  Alternatives,
-} from "./exchange/book";
+import { Paths, capture, Documentation, Alternatives } from "./exchange/book";
+import { Examples } from "./exchange/Examples";
+import { openPreview } from "./exchange/openPreview";
+import { rootOf } from "./exchange/publication";
 import { Preview } from "./exchange/preview";
 import { Scripts, ReportView, SendControls } from "./scripts";
 import { OAuthPanel, Familiar } from "./oauth";
@@ -20,17 +17,44 @@ import { Split, type Preferences } from "./split";
 import type { Mode } from "./layout";
 import {
   lineage,
-  methods,
   type Item,
   type Entry,
   type Definition,
   type Settings,
 } from "../../../common/api/rest";
-import { editUrl, urlText } from "../../../common/api/prepare";
-import { type Client, type Tab, pathName, children } from "./client";
-import { Auth, Body, Rows, Headers, ResponseView } from "./fields";
-import { Icon } from "./icons";
+import { urlText } from "../../../common/api/prepare";
+import {
+  type Client,
+  type Tab,
+  pathName,
+  children,
+  tabLabel,
+  requestPane,
+} from "./client";
+import {
+  RequestAddress,
+  Auth,
+  Body,
+  Rows,
+  Headers,
+  ResponseView,
+} from "./fields";
+import { CategoryPane } from "./CategoryPane";
+import { Icon, PaneIcon } from "./icons";
 
+function finishFile(button: HTMLButtonElement, t: Tab, answer: number) {
+  const prompt = t.filePrompt;
+  if (!prompt) return;
+  if (
+    prompt.optOut &&
+    (answer === 1 || prompt.optOut === "warnDestination") &&
+    button
+      .closest("dialog")
+      ?.querySelector<HTMLInputElement>('[name="mute-file-warning"]')?.checked
+  )
+    void muteWarning(prompt.optOut);
+  prompt.finish(answer);
+}
 export function Destination({
   entries,
   item,
@@ -89,6 +113,50 @@ export function Editor({
     workspace = item.kind === "workspace",
     container = ["collection", "folder"].includes(item.kind);
   const entries = c.library.entries;
+  const environment = c.overrideTarget(t);
+  const target = entries.find((e) => e.id === environment);
+  const overrideScope =
+    environment === null
+      ? "All environments"
+      : target
+        ? (target.personal ? "Personal · " : "") + pathName(entries, target.id)
+        : "Unavailable environment";
+  const override = (key: string) => {
+    const saved = c.library.personal.some(
+      (p) => p.environment === environment && p.key === key,
+    );
+    const inherited =
+      !saved &&
+      c.library.personal.some((p) => p.environment === null && p.key === key);
+    const value = c.overrideDraft(t, key);
+    return (
+      <input
+        type="password"
+        className="private-cell"
+        aria-label={"My override for " + key}
+        autoComplete="new-password"
+        spellCheck={false}
+        disabled={!key.trim() || key !== key.trim()}
+        maxLength={65536}
+        placeholder={
+          saved ? "••••••••" : inherited ? "Inherited" : "Set override"
+        }
+        title={
+          saved
+            ? "Replace saved private value"
+            : inherited
+              ? "Override the private value inherited from All environments"
+              : environment === null
+                ? "Set a private value for all environments"
+                : "Set a private value for this environment"
+        }
+        value={value}
+        onChange={(ev) => {
+          c.editOverride(t, key, ev.target.value);
+        }}
+      />
+    );
+  };
   const parents = entries.some((e) => e.id === item.parent)
     ? lineage(entries, item.parent)
     : [];
@@ -104,7 +172,7 @@ export function Editor({
         (verify ? "" : ". Certificate verification disabled")
       }
     >
-      TLS{" "}
+      {container ? "Certificate verification" : "TLS"}{" "}
       <select
         aria-label="TLS verification"
         value={String(explicit ?? "")}
@@ -129,12 +197,13 @@ export function Editor({
       {!verify && "⚠"}
     </label>
   );
-  if (t.preview) return <Preview c={c} data={t.preview} />;
+  if (t.preview) return <Preview key={t.preview.key} c={c} info={t.preview} />;
   if (t.example)
     return (
-      <div className="editor">
+      <div className="editor" data-tab-id={t.key}>
         <div className="crumb">
-          <b>Example · {item.name}</b>
+          <small>{item.name} /</small>
+          <b>{tabLabel(t)}</b>
           {t.conflict && (
             <>
               <span>Changed elsewhere. Draft preserved.</span>
@@ -165,8 +234,10 @@ export function Editor({
             Save
           </button>
         </div>
-        <div className="configuration">
-          <Examples t={t} c={c} />
+        <div className="configuration direct-example">
+          <fieldset disabled={t.saving}>
+            <Examples t={t} c={c} />
+          </fieldset>
         </div>
       </div>
     );
@@ -221,7 +292,8 @@ export function Editor({
             }
           />
         )}
-        {t.failure && <p role="alert">{t.failure}</p>}
+        {t.failure && <p className="request-outcome">{t.failure}</p>}
+        {t.report && <ReportView report={t.report} />}
         {t.result && <ResponseView result={t.result} />}
       </div>
     );
@@ -232,8 +304,13 @@ export function Editor({
     c.edit(t, { request: { ...d, ...patch } });
   };
   const pane = (key: string) => {
-    c.patch(t, { pane: key });
+    c.patch(t, { pane: key, fromPublication: false });
   };
+  const root =
+    request || item.kind === "collection" || item.kind === "folder"
+      ? rootOf(c, item)
+      : "";
+  const related = c.publicationSaves(t);
   const tabs = request
     ? ["Params", "Body", "Headers", "Authorization"]
     : container
@@ -243,7 +320,7 @@ export function Editor({
   if (request) tabs.push("Examples");
   if (item.kind !== "environment") tabs.push("Docs", "Swagger UI");
   return (
-    <div className="editor">
+    <div className="editor" data-tab-id={t.key}>
       {t.filePrompt && (
         <Modal close={() => t.filePrompt?.finish(0)}>
           <h2>
@@ -252,13 +329,28 @@ export function Editor({
               : "Review local files"}
           </h2>
           <p>{t.filePrompt.message}</p>
+          {t.filePrompt.optOut && (
+            <label className="check">
+              <input type="checkbox" name="mute-file-warning" />
+              Don’t ask again for this warning
+            </label>
+          )}
           <footer>
             <button onClick={() => t.filePrompt?.finish(0)}>Cancel</button>
-            <button className="primary" onClick={() => t.filePrompt?.finish(1)}>
+            <button
+              className="primary"
+              onClick={(e) => {
+                finishFile(e.currentTarget, t, 1);
+              }}
+            >
               {t.filePrompt.accept}
             </button>
             {t.filePrompt.other && (
-              <button onClick={() => t.filePrompt?.finish(2)}>
+              <button
+                onClick={(e) => {
+                  finishFile(e.currentTarget, t, 2);
+                }}
+              >
                 {t.filePrompt.other}
               </button>
             )}
@@ -297,21 +389,65 @@ export function Editor({
           </small>
         )}
         {t.modified && <small>Unsaved</small>}
+        {root && !request && item.id && (
+          <button
+            className="setup-api"
+            title="Set up Swagger UI"
+            aria-label="Set up Swagger UI"
+            onClick={() => {
+              c.setupSwagger(root, item.id);
+            }}
+          >
+            <Icon name="wand" />
+            <span>Set up</span>
+          </button>
+        )}
+        {root && (
+          <button
+            className="preview-api"
+            title="Preview Swagger UI"
+            aria-label="Preview Swagger UI"
+            onClick={() => {
+              openPreview(
+                c,
+                root,
+                request ? item.id || t.key : "",
+                false,
+                item.kind === "folder" ? item.id : root,
+              );
+            }}
+          >
+            <Icon name="swagger" />
+            <span>Preview Swagger UI</span>
+          </button>
+        )}
         {!request && (
           <button
             className="primary save"
-            disabled={!t.modified || t.saving}
+            disabled={
+              (!t.modified && !related.length) ||
+              t.saving ||
+              related.some((x) => x.saving)
+            }
+            title={
+              related.length
+                ? "Save Swagger UI changes · " +
+                  related.map((x) => x.item.name).join(", ")
+                : undefined
+            }
             onClick={() => {
               c.requestSave(t);
             }}
           >
-            Save
+            {related.length
+              ? "Save all (" + String(related.length + Number(t.modified)) + ")"
+              : "Save"}
           </button>
         )}
       </div>
       {t.conflict && (
         <div className="conflict" role="alert">
-          Changed or deleted elsewhere. Your draft is intact.
+          Changed or deleted elsewhere.
           <Compare t={t} c={c} />
           <button
             disabled={t.saving}
@@ -373,8 +509,8 @@ export function Editor({
                     c.patch(t, { item: next, modified: true });
                   }}
                 >
-                  <option value="shared">Shared · Workspace members</option>
-                  <option value="personal">Personal · Only me</option>
+                  <option value="shared">Shared</option>
+                  <option value="personal">Personal</option>
                 </select>
               </label>
             )}
@@ -395,33 +531,26 @@ export function Editor({
         )}
         {request && (
           <div className="command">
-            <div className="address">
-              <select
-                aria-label="HTTP method"
-                className={d.method}
-                value={d.method}
-                onChange={(e) => {
-                  change({ method: e.target.value as Definition["method"] });
+            <RequestAddress
+              d={d}
+              change={(patch) => {
+                if (
+                  patch.method &&
+                  !item.id &&
+                  t.pane === requestPane(d.method)
+                )
+                  pane(requestPane(patch.method));
+                change(patch);
+              }}
+            />
+            {t.running ? (
+              <button
+                onClick={() => {
+                  void c.cancel(t);
                 }}
               >
-                {methods.map((m) => (
-                  <option className={m} key={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <Template
-                aria-label="Request URL"
-                placeholder="Enter URL"
-                spellCheck={false}
-                value={urlText(d)}
-                onChange={(e) => {
-                  change(editUrl(d, e.target.value));
-                }}
-              />
-            </div>
-            {t.running ? (
-              <button onClick={() => t.running?.abort()}>Cancel</button>
+                Cancel
+              </button>
             ) : (
               <SendControls c={c} t={t} />
             )}
@@ -440,7 +569,7 @@ export function Editor({
         kind="footer"
         preferences={preferences}
         className="surface"
-        stacked={!!(t.result || t.report) && mode === "stack"}
+        stacked={!!(t.result || t.report || t.failure) && mode === "stack"}
       >
         <Split className="panels" kind={mode} preferences={preferences}>
           <section className="configuration">
@@ -449,11 +578,13 @@ export function Editor({
                 {tabs.map((key) => (
                   <button
                     key={key}
+                    data-pane={key}
                     aria-pressed={t.pane === key}
                     onClick={() => {
                       pane(key);
                     }}
                   >
+                    <PaneIcon label={key} />
                     {key}
                   </button>
                 ))}
@@ -510,46 +641,66 @@ export function Editor({
                 />
               )}
               {t.pane === "Settings" && (
-                <>
-                  <h3>Personal execution settings</h3>
-                  {tls}
-                  <p className="note">
-                    {item.id
-                      ? "Inherited from " +
-                        inherited.source +
-                        ". Changes apply immediately to your account."
-                      : "Save this item before setting an override."}
-                  </p>
-                  <Familiar c={c} t={t} />
-                </>
+                <CategoryPane
+                  label="Execution settings"
+                  sections={[
+                    {
+                      name: "TLS",
+                      icon: "shield",
+                      content: (
+                        <>
+                          {tls}
+                          <small>
+                            {item.id
+                              ? "Only me · " +
+                                (explicit === undefined
+                                  ? "Inherited from " + inherited.source
+                                  : "Override for " + item.name)
+                              : "Save this item before setting an override."}
+                          </small>
+                        </>
+                      ),
+                    },
+                    {
+                      name: "OAuth 2.0",
+                      icon: "key",
+                      content: <Familiar c={c} t={t} />,
+                    },
+                  ]}
+                />
               )}
               {t.pane === "Variables" && (
                 <>
-                  <h3>
-                    {item.personal ? "Personal variables" : "Shared variables"}
-                  </h3>
+                  <div className="variable-heading">
+                    <h3>
+                      {item.personal
+                        ? "Personal variables"
+                        : "Shared variables"}
+                    </h3>
+                    <button
+                      className="mini"
+                      onClick={() => {
+                        c.show({
+                          type: "personal",
+                          environment: environment || null,
+                        });
+                      }}
+                    >
+                      <Icon name="key" />
+                      Personal overrides
+                      {item.kind !== "environment" && (
+                        <span title={overrideScope}>· {overrideScope}</span>
+                      )}
+                    </button>
+                  </div>
                   <Rows
+                    personal={override}
                     rows={s.variables}
                     variables
                     change={(variables) => {
                       settings({ variables });
                     }}
                   />
-                  <p className="note">
-                    {item.personal
-                      ? "Only you can see these values."
-                      : "Workspace members can see these values."}{" "}
-                    Keep credentials in{" "}
-                    <button
-                      className="mini"
-                      onClick={() => {
-                        c.show({ type: "personal" });
-                      }}
-                    >
-                      Personal overrides
-                    </button>
-                    .
-                  </p>
                 </>
               )}
             </fieldset>
@@ -565,9 +716,10 @@ export function Editor({
                 result={t.result}
                 report={t.report}
               />
-            ) : t.report ? (
+            ) : t.report || t.failure ? (
               <section className="response">
-                <ReportView report={t.report} />
+                {t.failure && <p className="request-outcome">{t.failure}</p>}
+                {t.report && <ReportView report={t.report} />}
               </section>
             ) : null)}
         </Split>
@@ -589,20 +741,11 @@ export function Editor({
               />
             </label>
             {tls}
-            {(t.alternative || t.authChoice) && (
-              <small>Temporary settings active</small>
-            )}
-            <span role="alert">
-              {t.failure ||
-                (t.running
-                  ? (t.progress || t.report?.phase || "Sending") + "…"
-                  : "")}
+            <span role="status">
+              {t.running
+                ? (t.progress || t.report?.phase || "Sending") + "…"
+                : ""}
             </span>
-            {t.report?.verify === false && (
-              <small className="tls-off">
-                ⚠ Sent with TLS verification off
-              </small>
-            )}
           </div>
         )}
       </Split>

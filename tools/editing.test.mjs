@@ -16,6 +16,20 @@ const { projection, tableAction, clipboard, safeUrl, imageURL } =
   await load("projection");
 const { Journal, sourceOffset, viewOffset } = await load("journal");
 const { jsonLayout, diagnostics } = await load("language");
+test("account preferences preserve independent changes and reset missing fields", async () => {
+  const { accountValues, preferenceChanges } = await load(
+    "../account-preferences",
+  );
+  const original = accountValues({ warnCancel: false, timeout: 12 });
+  assert.equal(original.warnCancel, false);
+  assert.equal(original.warnDiscard, true);
+  assert.equal(original.timeout, 12);
+  assert.equal(accountValues({}).timeout, 30);
+  assert.deepEqual(
+    preferenceChanges(original, { ...original, warnDiscard: false }),
+    { warnDiscard: false },
+  );
+});
 test("source mapping preserves CRLF, astral text, indentation, reference definitions and unknown blocks", () => {
   const raw = [
     "## 📚 API",
@@ -145,4 +159,291 @@ test("unfinished JSON comments reach the active review channel before any automa
   assert.equal(tab.sent.request.body, "/* unfinished");
   assert.equal(request.stripComments, true);
   assert.equal(tab.filePrompt, undefined);
+});
+
+test("response view honors known MIME, then confident detection, then the fallback", async () => {
+  const { responseLanguage } = await load("language");
+  assert.equal(
+    responseLanguage("application/problem+json; charset=UTF-8", "broken"),
+    "JSON",
+  );
+  assert.equal(responseLanguage("text/plain", '{"x":1}'), "Text");
+  assert.equal(responseLanguage("", '{"x":1}'), "JSON");
+  assert.equal(
+    responseLanguage("application/unknown", "<!DOCTYPE html>"),
+    "HTML",
+  );
+  assert.equal(responseLanguage("", "[invalid"), undefined);
+  assert.equal(responseLanguage("", "not a known format"), undefined);
+  assert.equal(
+    responseLanguage("application/yaml", "key: value", true),
+    "YAML",
+  );
+  assert.equal(responseLanguage("application/unknown", "[1,2]", true), "JSON");
+  assert.equal(responseLanguage("", "<?xml version='1.0'?><a/>"), "XML");
+  assert.equal(
+    responseLanguage("application/unknown", "unrecognized", true),
+    undefined,
+  );
+  assert.equal(responseLanguage("application/octet-stream", "{}", true), "Hex");
+  assert.equal(responseLanguage("", "a\0b", true), "Hex");
+});
+
+test("new tabs use the account timeout and method-specific starting pane", async (t) => {
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { makeTab } = await load("../client");
+  const { account } = await load("../account-preferences");
+  const original = { ...account };
+  try {
+    Object.assign(account, { timeout: 19, containerTab: "Docs" });
+    const tab = (method) =>
+      makeTab({ kind: "request", request: { method } }, false);
+    assert.equal(tab("GET").pane, "Params");
+    assert.equal(tab("DELETE").pane, "Params");
+    assert.equal(tab("POST").pane, "Body");
+    assert.equal(tab("QUERY").timeout, 19);
+    assert.equal(makeTab({ kind: "collection" }, false).pane, "Docs");
+    account.getTab = "Headers";
+    assert.equal(tab("GET").pane, "Headers");
+  } finally {
+    Object.assign(account, original);
+  }
+});
+
+test("override drafts stay out of definitions and snapshots and keep the initial revision", async (t) => {
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { Client, makeTab } = await load("../client");
+  const c = new Client("workspace", "user");
+  const item = {
+    kind: "environment",
+    id: "test",
+    revision: 1,
+    name: "Test",
+    settings: {
+      auth: { mode: "Inherit" },
+      variables: [{ key: "token", value: "shared" }],
+    },
+  };
+  const tab = makeTab(item, false);
+  c.tabs.push(tab);
+  c.library.personal = [{ key: "token", environment: "test", revision: 1 }];
+  c.editOverride(tab, "token", "private-one");
+  c.library.personal[0].revision = 2;
+  c.editOverride(tab, "token", "private-two");
+  assert.equal(tab.modified, true);
+  assert.equal(
+    JSON.stringify(c.snapshotContext(true)).includes("private-two"),
+    false,
+  );
+  assert.equal(JSON.stringify(tab).includes("private-two"), false);
+  c.locked = () => false;
+  c.refresh = async () => {};
+  c.call = async (path, payload) => {
+    assert.equal(path, "/environment-values");
+    assert.deepEqual(payload, {
+      environment: { id: "test", revision: 1 },
+      overrides: [{ key: "token", revision: 1, value: "private-two" }],
+    });
+    return item;
+  };
+  await c.save(tab);
+  assert.equal(c.overrideDraft(tab, "token"), "");
+  assert.equal(tab.modified, false);
+  c.editOverride(tab, "token", "unsaved");
+  c.edit(tab, { name: "Renamed" });
+  assert.equal(
+    JSON.stringify(c.snapshotContext(true)).includes("unsaved"),
+    false,
+  );
+  c.replace(tab, item);
+  assert.equal(c.overrideDraft(tab, "token"), "");
+});
+
+test("variable overrides follow the tab scope and keep their original destination until saved or cleared", async (t) => {
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { Client, makeTab, pathName } = await load("../client");
+  const c = new Client("workspace", "user");
+  const api = { kind: "collection", name: "Store", id: "api", parent: null };
+  const folder = {
+    kind: "folder",
+    name: "Products",
+    id: "folder",
+    parent: "api",
+  };
+  const env = {
+    kind: "environment",
+    name: "Staging",
+    id: "stage",
+    parent: "api",
+  };
+  c.library.entries = [api, folder, env];
+  assert.equal(pathName(c.library.entries, env.id), "Store / Staging");
+  c.library.personal = [
+    { key: "token", environment: "stage", revision: 3 },
+    { key: "token", environment: null, revision: 1 },
+  ];
+  c.locked = () => false;
+  c.refresh = async () => {};
+  for (const owner of [
+    api,
+    folder,
+    {
+      kind: "workspace",
+      name: "Workspace variables",
+      id: "workspace",
+      parent: null,
+    },
+  ]) {
+    const item = {
+      ...owner,
+      revision: 2,
+      settings: {
+        auth: { mode: "Inherit" },
+        variables: [{ key: "token", value: "shared" }],
+      },
+    };
+    const tab = makeTab(item, false);
+    c.tabs.push(tab);
+    c.choices = { api: "stage" };
+    const target = owner.kind === "workspace" ? null : "stage";
+    assert.equal(c.overrideTarget(tab), target);
+    c.editOverride(tab, "token", "secret");
+    c.choices = {};
+    assert.equal(c.overrideTarget(tab), target);
+    assert.equal(c.snapshotContext(true).tabs.at(-1).draft, undefined);
+    c.call = async (path, payload) => {
+      assert.equal(path, "/environment-values");
+      assert.deepEqual(payload, {
+        source: { id: item.id, revision: 2 },
+        target,
+        overrides: [
+          { key: "token", value: "secret", revision: target ? 3 : 1 },
+        ],
+      });
+      return item;
+    };
+    await c.save(tab);
+    assert.equal(c.overrideTarget(tab), null);
+    assert.equal(tab.modified, false);
+    c.editOverride(tab, "token", "private");
+    c.choices = { api: "stage" };
+    assert.equal(c.overrideTarget(tab), null);
+    c.editOverride(tab, "token", "");
+    assert.equal(c.overrideTarget(tab), target);
+    assert.equal(tab.modified, false);
+    c.editOverride(tab, "token", "private");
+    c.edit(tab, { settings: { ...item.settings, variables: [] } });
+    assert.equal(c.overrideDraft(tab, "token"), "");
+  }
+});
+
+test("operations preserve per-item drafts, inheritance and unrelated edits", async (t) => {
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { Client, makeTab } = await load("../client");
+  const { branch, overlay, publicationDrafts } = await load(
+    "../exchange/publication",
+  );
+  const c = new Client("workspace", "u");
+  const items = ["collection", "folder", "request"].map((kind, i) => ({
+    id: String(i + 1),
+    parent: i ? String(i) : null,
+    kind,
+    name: kind,
+    request: { method: "GET" },
+    revision: 1,
+    settings: {
+      book: {
+        publish: { included: i !== 1, ...(i === 0 ? { prefix: "/v1" } : {}) },
+      },
+    },
+  }));
+  c.library.entries = items;
+  const [root, folder, request] = (c.tabs = items.map((item) =>
+    makeTab(item, false),
+  ));
+  root.pane = "Swagger UI";
+  const snapshot = { items };
+  assert.equal(branch(items, "1")[1].blocked, "folder");
+  c.include(folder, true);
+  const result = branch(
+    overlay(snapshot, publicationDrafts(c, "1")).items,
+    "1",
+  );
+  assert.equal(result[1].blocked, "");
+  assert.equal(result[1].prefix, "/v1");
+  assert.equal(items[1].settings.book.publish.included, false);
+  assert.deepEqual(c.publicationSaves(root), [folder]);
+  c.edit(request, { name: "Unrelated" });
+  c.include(request, false);
+  assert.deepEqual(c.publicationSaves(root), [folder]);
+  c.include(folder, false);
+  assert.equal(folder.modified, false);
+  assert.deepEqual(c.publicationSaves(root), []);
+});
+
+test("cascading Swagger changes stage together and preserve siblings and unrelated edits", async (t) => {
+  t.mock.method(globalThis, "BroadcastChannel", function () {
+    return {};
+  });
+  const { Client, makeTab } = await load("../client");
+  const { cascade, overlay, publicationDrafts } = await load(
+    "../exchange/publication",
+  );
+  const { newItem } = await import("../dist/api/common/api/rest.js");
+  const items = [
+    ["collection", null],
+    ["folder", "0"],
+    ["folder", "1"],
+    ["request", "2"],
+    ["request", "1"],
+    ["request", "0"],
+  ].map(([kind, parent], i) => ({
+    ...newItem(kind, parent, "Item " + String(i)),
+    id: String(i),
+    position: i,
+    revision: 1,
+  }));
+  const c = new Client("workspace", "u");
+  c.library.entries = items;
+  c.library.version = 4;
+  const folder = { ...items[1] };
+  delete folder.position;
+  const t1 = makeTab(folder, false);
+  t1.pane = "Swagger UI";
+  c.tabs.push(t1);
+  const change = cascade(items, "1", true);
+  assert.deepEqual([...change.keys()].sort(), ["0", "1", "2", "3", "4"]);
+  await assert.rejects(
+    c.stagePublication(items, 3, change),
+    /selection changed/,
+  );
+  assert.equal(t1.modified, false);
+  assert.equal(c.tabs.length, 1);
+  await c.stagePublication(items, 4, change);
+  assert.equal(c.tabs.length, 5);
+  assert.equal(c.publicationSaves(t1).length, 4);
+  assert.equal(items[1].settings.book, undefined);
+  const draft = overlay({ items }, publicationDrafts(c, "0")).items;
+  await c.stagePublication(draft, 4, cascade(draft, "2", false));
+  assert.deepEqual(
+    publicationDrafts(c, "0")
+      .map((t) => t.item.id)
+      .sort(),
+    ["0", "1", "4"],
+  );
+  const current = overlay({ items }, publicationDrafts(c, "0")).items;
+  c.edit(t1, { name: "Unsaved" });
+  await assert.rejects(
+    c.stagePublication(current, 4, cascade(current, "1", false)),
+    /selection changed/,
+  );
+  assert.equal(t1.item.settings.book.publish.included, true);
 });

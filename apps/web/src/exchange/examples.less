@@ -1,0 +1,210 @@
+.studio .configuration {
+  &.direct-example {
+    flex: 1;
+  }
+  > fieldset:has(> .example-layout) {
+    height: 100%;
+  }
+  > fieldset > .example-layout {
+    flex: 1 0 345px;
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: clamp(150px, 22%, 240px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 14px;
+    > nav {
+      border: 1px solid var(--ui-line);
+      background: var(--ui-panel);
+      padding: 6px;
+      border-radius: 7px;
+      overflow: auto;
+      button {
+        width: 100%;
+        margin: 0 0 3px;
+        padding: 8px;
+        border: none;
+        background: transparent;
+        &:hover {
+          background: var(--ui-hover);
+        }
+        &[aria-current] {
+          background: var(--ui-selected);
+          box-shadow: inset 2px 0 var(--ui-accent);
+        }
+      }
+      .mini {
+        margin-bottom: 6px;
+      }
+      button:not(.mini) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 5px;
+        text-align: left;
+        strong {
+          font-weight: 550;
+          display: block;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        small {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 11px;
+        }
+        small span[title] {
+          margin-left: auto;
+          display: flex;
+          color: var(--ui-link);
+        }
+        b {
+          font:
+            700 11px ui-monospace,
+            monospace;
+        }
+        svg {
+          width: 14px;
+          height: 14px;
+        }
+      }
+    }
+    .example-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      svg {
+        height: 28px;
+        width: 28px;
+        color: var(--ui-muted);
+      }
+    }
+    .example-editor {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: auto;
+      padding: 2px;
+      &:only-child {
+        grid-column: 1/-1;
+      }
+      > * {
+        flex: none;
+      }
+      .tabs {
+        row-gap: 2px;
+      }
+      .tabs button {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .tabs button svg {
+        width: 14px;
+        height: 14px;
+      }
+      .example-tabs select {
+        margin-left: auto;
+        font-size: 12px;
+        min-height: 27px;
+      }
+      .example-heading,
+      .example-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        input,
+        label {
+          margin: 0;
+        }
+        > input {
+          flex: 1;
+          min-width: min(100%, 140px);
+        }
+        label {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          white-space: nowrap;
+          font-size: 12px;
+          color: var(--ui-muted);
+        }
+        select {
+          width: auto;
+          margin: 0;
+          color: var(--ui-text);
+          min-height: 30px;
+        }
+        svg {
+          height: 15px;
+          width: 15px;
+        }
+      }
+      .example-heading {
+        container-type: inline-size;
+        margin-bottom: 8px;
+      }
+      .example-heading > input {
+        font-weight: 550;
+        padding: 6px 8px;
+        border: 1px solid var(--ui-line);
+        background: var(--ui-panel);
+        height: 32px;
+      }
+      .example-status input[type="number"] {
+        width: 84px;
+      }
+      .example-content {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1 0 185px;
+        min-height: 0;
+        overflow: auto;
+        padding: 10px 2px 4px;
+        > * {
+          flex: none;
+        }
+        > .source-edit,
+        > .hex-edit,
+        > .md-editor {
+          height: auto;
+          flex: 1 0 148px;
+          resize: none;
+        }
+        > .body-mode,
+        > .tabs {
+          margin: 0;
+        }
+        > h3 {
+          margin: 3px 0;
+        }
+      }
+    }
+    @container (max-width: 660px) {
+      grid-template-columns: minmax(0, 1fr);
+      &:has(> nav) {
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: 6px;
+      }
+      > nav {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        padding: 3px;
+        button,
+        button.mini {
+          flex: none;
+          margin: 0;
+          width: auto;
+          max-width: 155px;
+          padding: 6px;
+        }
+      }
+    }
+  }
+}

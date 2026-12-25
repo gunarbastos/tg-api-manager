@@ -1,0 +1,218 @@
+.studio .exchange.export-flow {
+  .grid {
+    grid-template-columns: minmax(250px, 29%) minmax(0, 1fr);
+  }
+  header span,
+  footer > span {
+    color: var(--ui-muted);
+    font-size: 12px;
+  }
+  footer {
+    flex-wrap: wrap;
+    gap: 8px;
+    > span {
+      margin-inline-end: auto;
+      max-width: 46%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    button {
+      margin: 0;
+    }
+    .primary {
+      display: grid;
+      place-items: center;
+      // Reserve the longer review label even while saving.
+      span,
+      &::after {
+        grid-area: 1 / 1;
+      }
+      &::after {
+        content: attr(data-width-label);
+        visibility: hidden;
+      }
+    }
+  }
+  .export-options {
+    details {
+      margin-top: 16px;
+    }
+    summary {
+      color: var(--ui-text);
+    }
+    details[open] > summary {
+      margin-bottom: 8px;
+    }
+    h3 {
+      border-top: 1px solid var(--ui-line);
+      margin: 16px 0 6px;
+      padding-top: 14px;
+      font-size: 13px;
+    }
+    label {
+      display: block;
+      margin-top: 10px;
+    }
+    .pick {
+      display: flex;
+      margin: 0;
+      min-height: 30px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    input {
+      margin: 0 3px 0 0;
+    }
+  }
+  .grid > .tree-pane {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .export-tools {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--ui-line);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    input[type="search"] {
+      flex: 1 1 150px;
+      margin: 0;
+    }
+    button {
+      margin: 0;
+    }
+  }
+  .export-tree {
+    padding: 8px 12px;
+    overflow: auto;
+  }
+  .export-row {
+    display: flex;
+    align-items: center;
+    border-radius: 4px;
+    min-height: 32px;
+    &:hover,
+    &:focus-within {
+      background: var(--ui-hover);
+    }
+    .icon,
+    .spacer {
+      margin: 0;
+      padding: 0;
+      flex: 0 0 24px;
+      background: none;
+      border: none;
+      color: var(--ui-muted);
+    }
+    .icon:hover {
+      background: var(--ui-selected);
+    }
+    label {
+      margin: 0;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--ui-text);
+      padding: 5px 8px 5px 2px;
+      min-height: 32px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      &:has(input) {
+        cursor: pointer;
+      }
+    }
+    input {
+      margin: 0 3px 0 0;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      color: var(--ui-muted);
+    }
+    strong {
+      min-width: 48px;
+    }
+    small {
+      margin-left: auto;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    small + small {
+      margin-left: 4px;
+    }
+  }
+  .export-summary {
+    nav {
+      margin-top: 14px;
+      display: grid;
+      gap: 4px;
+    }
+    button {
+      justify-content: space-between;
+      margin: 0;
+      border: 1px solid transparent;
+      background: none;
+      span {
+        font-variant-numeric: tabular-nums;
+        color: var(--ui-muted);
+      }
+      &:hover {
+        background: var(--ui-hover);
+      }
+      &[aria-pressed="true"] {
+        background: var(--ui-selected);
+        border-color: var(--ui-accent);
+      }
+    }
+  }
+  .export-details {
+    overflow-wrap: anywhere;
+    h3:first-child {
+      margin-top: 0;
+    }
+    .source-edit:not(.full-editor) {
+      height: 100%;
+    }
+  }
+  @media (max-width: 680px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
+    }
+    .grid > div:first-child {
+      border: none;
+      border-bottom: 1px solid var(--ui-line);
+    }
+    .export-summary nav {
+      display: flex;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .export-tools {
+      padding: 8px;
+      input[type="search"] {
+        flex-basis: 100%;
+      }
+    }
+    .export-row small:not(.tag),
+    header span {
+      display: none;
+    }
+    .export-tree {
+      padding-inline: 4px;
+    }
+    footer {
+      padding: 10px;
+    }
+    footer > span {
+      display: none;
+    }
+  }
+}

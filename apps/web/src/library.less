@@ -152,8 +152,54 @@
     overflow: auto;
     padding: 6px 10px;
   }
-  aside > .line {
-    padding: 3px 4px;
+  .collection-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-inline-end: -4px;
+    padding-block: 3px;
+    white-space: nowrap;
+  }
+  .collection-actions {
+    container: collection-actions / inline-size;
+    display: flex;
+    flex: 1;
+    justify-content: flex-end;
+    gap: 2px;
+    .mini {
+      min-width: 0;
+      justify-content: center;
+      padding-inline: 4px;
+      gap: 5px;
+      &[aria-expanded="true"] {
+        background: var(--ui-selected);
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+  // Use the space left after the heading, independent of the window width.
+  @container collection-actions (max-width: 306px) {
+    .collection-actions .history {
+      display: none;
+    }
+  }
+  @container collection-actions (max-width: 222px) {
+    .collection-actions .export {
+      display: none;
+    }
+  }
+  @container collection-actions (max-width: 178px) {
+    .collection-actions .import {
+      display: none;
+    }
+  }
+  @container collection-actions (max-width: 135px) {
+    .collection-actions .new {
+      display: none;
+    }
   }
   aside input {
     padding: 7px 9px;
@@ -170,8 +216,14 @@
     background: var(--ui-selected);
     box-shadow: inset 2px 0 @link;
   }
-  .tree-row:has(.tree-link strong) {
-    padding-inline-start: 24px;
+  .tree-row[data-request="true"] {
+    > .icon:first-child {
+      flex: none;
+      width: 20px;
+    }
+    > .tree-link:first-child {
+      margin-inline-start: 20px;
+    }
   }
   .tree-link {
     min-width: 0;
@@ -193,7 +245,7 @@
   }
   .tree-link strong {
     min-width: 48px;
-    text-align: right;
+    text-align: left;
   }
   strong {
     font:
@@ -233,16 +285,25 @@
     background: var(--ui-raised);
     border: 1px solid var(--ui-border);
     border-radius: 6px;
-    margin: 3px 3px 5px 15px;
-    padding: 3px;
-    box-shadow: 0 5px 14px #0002;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    color: var(--ui-text);
+    width: max-content;
+    min-width: 168px;
+    max-width: calc(100vw - 12px);
+    max-height: calc(100dvh - 12px);
+    overflow: auto;
+    padding: 4px;
+    box-shadow: 0 6px 24px #0004;
   }
   .options button {
     padding: 4px 10px;
     width: 100%;
   }
-  .options button:hover {
-    background: @edge;
+  .options button:hover,
+  .options button:focus-visible {
+    background: var(--ui-hover);
   }
   .environment-node > .tree-row {
     background: var(--ui-raised);
@@ -469,6 +530,40 @@
     margin-left: auto;
     color: @link;
   }
+  .response-summary,
+  .pane-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pane-actions {
+    margin-left: auto;
+    justify-content: flex-end;
+    gap: 4px;
+    &:empty {
+      display: none;
+    }
+    .mini {
+      display: inline-flex;
+      align-items: center;
+      margin: 0;
+      padding: 4px 6px;
+      border: 0;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+  }
+  .tabs .pane-actions .mini {
+    margin: 0;
+  }
+  .configuration > fieldset > .tabs.script-tabs {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .response .tabs {
+    row-gap: 2px;
+  }
   .surface {
     flex: 1;
   }
@@ -513,6 +608,55 @@
     align-items: center;
     background: @panel;
     min-height: 34px;
+  }
+  .variable-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0 8px;
+    h3 {
+      margin: 0 auto 0 0;
+    }
+    button {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      max-width: 100%;
+      white-space: nowrap;
+    }
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+  .pairs[data-personal-column] {
+    .pair {
+      grid-template-columns:
+        30px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr)
+        minmax(110px, 1fr) 30px;
+    }
+    .private-cell::placeholder {
+      color: var(--ui-muted);
+      font-family: system-ui, sans-serif;
+      font-size: 11px;
+    }
+    .private-cell:not(:placeholder-shown) {
+      color: var(--ui-link);
+    }
+    @container (max-width: 620px) {
+      .pair {
+        grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr) 92px 28px;
+      }
+      .pair > .description-edit {
+        grid-row: 2;
+        grid-column: 2/4;
+      }
+      .pair.heading span:nth-child(4) {
+        display: none;
+      }
+    }
   }
   .pair + .pair,
   .effective + .effective,
@@ -566,6 +710,7 @@
     max-width: 430px;
   }
   .body-mode {
+    flex-wrap: wrap;
     margin: 16px 0 10px;
   }
   .payload,
@@ -1056,6 +1201,50 @@
     }
     footer .danger {
       margin-right: auto;
+    }
+  }
+}
+.studio {
+  .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    svg {
+      width: 15px;
+      height: 15px;
+      flex: none;
+    }
+  }
+  .tree-row .preview-api,
+  .crumb .preview-api,
+  .open-tab,
+  .tabs,
+  .x-preview {
+    .swagger-icon {
+      color: color-mix(in srgb, #87ce18 73%, var(--ui-text));
+    }
+  }
+  .crumb {
+    container-type: inline-size;
+  }
+  .crumb .setup-api {
+    margin-left: auto;
+    gap: 6px;
+  }
+  .crumb .setup-api + .preview-api {
+    margin-left: 4px;
+  }
+  .crumb .preview-api {
+    margin-left: auto;
+    gap: 6px;
+    + .save {
+      margin-left: 4px;
+    }
+  }
+  @container (max-width:550px) {
+    .crumb .setup-api span,
+    .crumb .preview-api span {
+      display: none;
     }
   }
 }

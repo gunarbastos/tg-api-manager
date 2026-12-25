@@ -84,7 +84,7 @@ const schema = new Schema({
                 "data-img": String(n.attrs.url),
                 title: String(n.attrs.url),
               },
-              "▧ " + String(n.attrs.alt || "Image") + " · Load",
+              "▧ " + String(n.attrs.alt || "Image"),
             ],
     },
     text: { group: "inline" },

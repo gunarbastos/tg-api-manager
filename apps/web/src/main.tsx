@@ -1,9 +1,11 @@
+import { decide, problem } from "./feedback";
 import { Access, Help } from "./accounts";
-import { Mcp } from "./mcp/panel";
+import { Mcp, type McpDraft } from "./mcp/panel";
 import { prefix } from "./platform";
 import { desktop, platform } from "./platform";
 import { Session } from "./session";
-import { Servers, Settings, Modal } from "./controls";
+import { Settings } from "./Settings";
+import { Servers, Modal } from "./controls";
 import { LibraryView } from "./library";
 import { useRef, useState, useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -21,6 +23,7 @@ const app = createRoot(root);
 
 function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   const { user } = page;
+  const [skin, setSkin] = useState(page.skin);
   const [session] = useState(
     () => new Session(user.id, page.current?.id, page.saved),
   );
@@ -28,7 +31,9 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   useEffect(() => session.start(), [session]);
   const [workspaces, setWorkspaces] = useState(page.workspaces);
   const [access, openAccess] = useState("");
-  const [panel, show] = useState<"servers" | "settings" | null>(null);
+  const [panel, show] = useState<"servers" | "settings" | "mcp" | null>(null);
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const draft = useRef<McpDraft>(null);
   const current = workspaces.find((w) => w.id === session.active?.workspace);
   const home = desktop ? !current : page.home;
   function edited(saved: Workspace) {
@@ -51,7 +56,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   }
   const [dialog, setDialog] = useState<"create" | Workspace | null>(null);
   const switcher = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
+
   function create() {
     switcher.current?.hidePopover();
     if (desktop) setDialog("create");
@@ -67,13 +72,14 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
         {},
       );
       if (response?.revoked === false)
-        window.alert(
-          "Signed out locally. Remote revocation could not be confirmed.",
-        );
+        await decide({
+          title: "Signed out locally",
+          message: "Couldn’t confirm sign-out on the server.",
+        });
       if (!desktop) window.history.replaceState(null, "", prefix + "/");
       authChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      problem(errorMessage(err), "Sign out failed");
     }
   }
   const createButton = (
@@ -120,8 +126,15 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           }}
         />
       )}
-      {panel === "settings" && !session.locked && (
+      {(panel === "settings" || panel === "mcp") && !session.locked && (
         <Settings
+          mcp={panel === "mcp"}
+          draft={draft}
+          setTarget={setTarget}
+          workspaces={workspaces}
+          initialWorkspace={current?.id}
+          skin={skin}
+          setSkin={setSkin}
           close={() => {
             show(null);
             session.clients.forEach((c) => {
@@ -183,12 +196,21 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             </button>
           </div>
           {desktop && !session.locked && (
-            <Mcp session={session} workspaces={workspaces} />
+            <Mcp
+              session={session}
+              workspaces={workspaces}
+              target={target}
+              draft={draft}
+              onOpen={() => {
+                show("mcp");
+              }}
+              onClose={() => {
+                show(null);
+              }}
+            />
           )}
-          {session.warning && (
-            <small className="warning">{session.warning}</small>
-          )}
-          <SkinPicker initial={page.skin} locked={session.locked} />
+
+          <SkinPicker saved={skin} setSaved={setSkin} locked={session.locked} />
           <button
             className="account"
             popoverTarget="account"
@@ -249,7 +271,6 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               <Icon name="exit" />
               Sign out
             </button>
-            {error && <div role="alert">{error}</div>}
           </div>
         </header>
         {desktop && (
@@ -301,6 +322,17 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             <>
               <div className="line">
                 <h1>Workspaces</h1>
+                {desktop && !platform.access && (
+                  <button
+                    disabled={session.retrying}
+                    title={session.storageError}
+                    onClick={() => {
+                      void session.retryStorage();
+                    }}
+                  >
+                    Retry local storage
+                  </button>
+                )}
                 {workspaces.length > 0 && createButton}
               </div>
               {workspaces.length === 0 ? (
@@ -352,6 +384,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           return (
             <div key={client.key} hidden={client !== session.active}>
               <LibraryView
+                session={session}
                 c={client}
                 owner={current.role === "owner"}
                 overview={

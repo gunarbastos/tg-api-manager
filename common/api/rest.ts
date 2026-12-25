@@ -87,8 +87,14 @@ export interface Item {
   request: Definition;
 }
 export type Entry = Omit<Item, "request"> & {
+  oauthBound?: boolean;
   method: Method;
-  exampleNames?: { id: string; name: string; status?: number }[];
+  exampleNames?: {
+    id: string;
+    name: string;
+    status?: number;
+    hasInput?: boolean;
+  }[];
 };
 export interface Library {
   personalStamp?: string;

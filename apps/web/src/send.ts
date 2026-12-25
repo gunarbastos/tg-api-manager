@@ -1,3 +1,4 @@
+import { decide, toast } from "./feedback";
 import {
   available,
   environmentContext,
@@ -53,7 +54,7 @@ function failure(r: Failure): TransferFailure {
   };
 }
 
-import { choice, fileSend } from "./files";
+import { choice, fileSend, InputFailure, Cancelled } from "./files";
 export async function send(
   c: Client,
   t: Tab,
@@ -78,7 +79,8 @@ async function run(
 ) {
   const { signal } = controller,
     started = Math.round(performance.now());
-  const environment = c.environmentFor(t.item);
+  let environment = c.environmentFor(t.item);
+  const original = t.item;
   let item = structuredClone(t.item);
   if (t.alternative)
     item.request = {
@@ -99,7 +101,7 @@ async function run(
         "Unclosed JSON block comment. Send the original source including all comments for this Send?",
         "Send original",
       );
-      if (!accepted) return;
+      if (!accepted) throw new Cancelled();
     } else item.request.body = parsed.active;
     delete item.request.stripComments;
   }
@@ -108,7 +110,6 @@ async function run(
     initialVerify = t.verify,
     displayedPolicy = c.tls;
   const sessions = c.sessions;
-  const session = sessions.get(environment) ?? [];
   const now = () => Math.round(performance.now());
   const report: Report = { phase: "Preparing", events: [] };
   // Fetch a single up-to-date snapshot, including personal key metadata, before running shared code.
@@ -116,6 +117,49 @@ async function run(
     Library & { tls: TlsSettings; choices?: Choices }
   >("?settings=1", undefined, "GET", signal);
   signal.throwIfAborted();
+  const selected = environmentContext(
+    snapshot.entries,
+    c.workspace,
+    snapshot.choices ?? {},
+    item.parent,
+  ).environment;
+  if (!c.automation && selected !== environment) {
+    const next = snapshot.entries.find((e) => e.id === selected);
+    if (!next)
+      throw new RequestError(
+        409,
+        "Choose an available environment before sending.",
+      );
+    const prior =
+      c.library.entries.find((e) => e.id === environment)?.name ??
+      "No environment";
+    if (
+      !(await decide({
+        title: "Environment changed",
+        message:
+          "The selection changed from " + prior + " to " + next.name + ".",
+        accept: "Send using " + next.name,
+        cancel: "Abort",
+        signal,
+      }))
+    )
+      throw new Cancelled();
+    await c.refresh();
+    signal.throwIfAborted();
+    if (
+      c.library.version !== snapshot.version ||
+      original !== t.item ||
+      c.savingSelection ||
+      c.environmentFor(t.item) !== selected
+    )
+      throw new RequestError(
+        409,
+        "The request or environment changed again. Review it before sending.",
+      );
+    environment = selected;
+    t.sentEnvironment = selected;
+  }
+  const session = sessions.get(environment) ?? [];
   const env =
     snapshot.entries.find(
       (e) => e.id === environment && e.kind === "environment",
@@ -137,13 +181,6 @@ async function run(
   ];
   if (
     (env && !available(env, parents)) ||
-    (!c.automation &&
-      environmentContext(
-        snapshot.entries,
-        c.workspace,
-        snapshot.choices ?? {},
-        item.parent,
-      ).environment !== environment) ||
     c.environmentFor(t.item) !== environment
   )
     throw new RequestError(409, "Environment changed. Review and send again.");
@@ -174,9 +211,7 @@ async function run(
     .reverse()
     .find((x) => x.settings.auth.mode !== "Inherit");
   if (authSource?.settings.book?.unsupportedAuth && !t.authChoice)
-    throw Error(
-      "Choose temporary authentication under Authorization before sending.",
-    );
+    throw new InputFailure("Choose temporary authentication.", "Authorization");
   if (t.authChoice) t.sent.settings.auth = t.authChoice;
   const missing =
     !!item.settings.book?.unsupportedBody &&
@@ -300,7 +335,10 @@ async function run(
       };
     }
     if (missing && request.item.request.mode === "None")
-      throw Error("Choose a temporary body or explicitly send without a body.");
+      throw new InputFailure(
+        "Choose a temporary body or send without a body.",
+        "Body",
+      );
     for (let attempt = 1; attempt <= 2; attempt++) {
       signal.throwIfAborted();
       if (request.script) {
@@ -316,38 +354,46 @@ async function run(
       report.phase = attempt === 1 ? "Sending" : "Retrying";
       update();
       await files.prepare(request.item.request);
-      const execute = (confirmed?: string) =>
-        c.call<
-          | Result
-          | Confirmation
-          | Failure
-          | { destination: string }
-          | { review: string; tls: boolean; oauth: boolean }
-        >(
-          "/execute",
-          {
-            ...request,
-            ...(c.automation
-              ? {
-                  automation: {
-                    origins: c.automation.origins,
-                    restricted: c.automation.restricted,
-                    insecure: c.automation.insecure,
-                    oauth: c.automation.oauth,
-                  },
-                  expectedVersion: c.automation.version,
-                  withoutPersonal: !c.automation.overrides,
-                }
-              : {}),
-            confirmed,
-            transfer:
-              desktop || files.transfer.origin
-                ? files.transfer
-                : { id, files: {} },
-          },
-          "POST",
-          signal,
-        );
+      const execute = async (confirmed?: string) => {
+        if (!["GET", "HEAD", "OPTIONS"].includes(request.item.request.method))
+          t.delivery = new AbortController();
+        try {
+          return await c.call<
+            | Result
+            | Confirmation
+            | Failure
+            | { destination: string }
+            | { review: string; tls: boolean; oauth: boolean }
+          >(
+            "/execute",
+            {
+              ...request,
+              ...(c.automation
+                ? {
+                    automation: {
+                      origins: c.automation.origins,
+                      restricted: c.automation.restricted,
+                      insecure: c.automation.insecure,
+                      oauth: c.automation.oauth,
+                    },
+                    expectedVersion: c.automation.version,
+                    withoutPersonal: !c.automation.overrides,
+                  }
+                : {}),
+              confirmed,
+              transfer:
+                desktop || files.transfer.origin
+                  ? files.transfer
+                  : { id, files: {} },
+            },
+            "POST",
+            signal,
+          );
+        } finally {
+          t.delivery?.abort();
+          delete t.delivery;
+        }
+      };
       let result = await execute();
       let stamp: string | undefined;
       for (let round = 0; round < 5; round++) {
@@ -401,8 +447,7 @@ async function run(
             });
         c.patch(t, { confirm: undefined });
         if (!accepted) {
-          controller.abort();
-          throw new RequestError(400, "Request cancelled.");
+          throw new Cancelled();
         }
         stamp = result.stamp;
         result = await execute(stamp);
@@ -488,15 +533,36 @@ async function run(
         });
         if (out.changes.length)
           void c.refresh().catch(() => {
-            c.report("Variables saved. Refresh to reload them.");
+            if (!c.automation)
+              toast("Variables saved. Couldn’t reload them.", {
+                label: "Reload",
+                run: () => {
+                  c.run(() => c.refresh());
+                },
+              });
           });
       }
       break;
     }
+  } catch (err) {
+    if (
+      !signal.aborted &&
+      (report.phase === "Pre-request" ||
+        report.phase === "Post-response" ||
+        report.phase === "Applying variables" ||
+        (err instanceof Error &&
+          err.message === "Scripts cannot select local files."))
+    ) {
+      const reason = err instanceof Error ? err.message : "Execution failed.";
+      report.verdict = { status: "failure", reason };
+      c.patch(t, { executionFailed: true, report: { ...report } });
+    }
+    throw err;
   } finally {
     if (cleanup) void c.call("/scripts", { id }).catch(() => undefined);
     report.total = now() - started;
-    report.phase = signal.aborted ? "Cancelled" : "Finished";
+    if (!t.executionFailed)
+      report.phase = signal.aborted ? "Cancelled" : "Finished";
     update();
   }
 }

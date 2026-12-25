@@ -20,8 +20,13 @@ web origin as a server. Leave the active environment unset initially.
    Send again and check the execution host. Download and extract the ZIP.
    Open index.html and check the same documentation. Try the GET against
    the local echo service. The portable copy uses the recipient's browser.
-4. Export the collection as Native. Verify scripts, disabled rows and example
-   choices. Inspect Lab OAuth without a grant or private secret. Use the
+4. Export the collection as Native. In the tree deselect a request and
+   verify its folder shows a partial selection. Enable **Review sensitive values**.
+   Choose **Review export** and check the omitted request is absent from
+   **Included items** and **Output**. Go **Back** and restore the selection.
+   Review again and cancel the save dialog where supported. The review and
+   choices should remain available. Export the file and verify scripts,
+   disabled rows and example choices. Inspect Lab OAuth without a grant or private secret. Use the
    supplied development OAuth password for the service client in each
    client's personal setup. Request a grant. Export again. Check that the
    password and returned tokens are absent. Export OpenAPI 3.2 as JSON and

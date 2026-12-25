@@ -1,3 +1,4 @@
+import { invalid, problem } from "./feedback";
 import { prefix } from "./platform";
 import { desktop } from "./platform";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
@@ -72,7 +73,7 @@ export function WorkspaceDialog({
   );
   const [hex, setHex] = useState(color);
   const [expanded, setExpanded] = useState(false);
-  const [error, setError] = useState("");
+
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const dialog = ref.current;
@@ -82,7 +83,6 @@ export function WorkspaceDialog({
   function choose(value: string) {
     setHex(value);
     if (workspaceColorPattern.test(value)) setColor(value.toLowerCase());
-    setError("");
   }
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,15 +94,16 @@ export function WorkspaceDialog({
       color,
     };
     if (!input.name) {
-      setError("Enter a workspace name.");
+      invalid("Enter a workspace name.", 'input[name="name"]');
       return;
     }
     if (!workspaceColorPattern.test(hex)) {
-      setError("Enter a color in #RRGGBB format.");
+      setExpanded(true);
+      invalid("Use #RRGGBB.", "#hex");
       return;
     }
     setBusy(true);
-    setError("");
+
     try {
       const saved = workspace
         ? await api<WorkspaceResponse>(
@@ -117,7 +118,7 @@ export function WorkspaceDialog({
       } else
         window.location.assign(prefix + "/workspaces/" + saved.workspace.id);
     } catch (err) {
-      setError(errorMessage(err));
+      problem(errorMessage(err), "Couldn’t save workspace");
       setBusy(false);
     }
   }
@@ -170,12 +171,7 @@ export function WorkspaceDialog({
           </button>
           <label>
             Workspace name
-            <input
-              name="name"
-              defaultValue={workspace?.name}
-              required
-              maxLength={100}
-            />
+            <input name="name" defaultValue={workspace?.name} maxLength={100} />
           </label>
         </div>
         <div id="picker" hidden={!expanded}>
@@ -244,9 +240,7 @@ export function WorkspaceDialog({
             maxLength={1000}
           />
         </label>
-        <div className="form-error" role="alert">
-          {error}
-        </div>
+
         <footer>
           <button type="button" disabled={busy} onClick={close}>
             Cancel

@@ -1,3 +1,4 @@
+import { invalid, problem } from "./feedback";
 import { choosePassword, desktop, platform, profiles } from "./platform";
 import { startProvider, ProviderButton } from "./accounts";
 import type { Provider, SignIn, OidcStart } from "../../../common/api/accounts";
@@ -18,7 +19,6 @@ export function Authentication({
   setup: boolean;
   reauth?: (id: string) => Promise<void>;
 }) {
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [providers, list] = useState<Provider[]>([]),
     [attempt, start] = useState<OidcStart>(),
@@ -33,12 +33,12 @@ export function Authentication({
     if (!picker || busy) return;
     offer(true);
     setBusy(true);
-    setError("");
+
     try {
       const username = await choosePassword();
       if (username) select(username);
     } catch (err) {
-      setError(errorMessage(err));
+      problem(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -62,13 +62,13 @@ export function Authentication({
     const data = new FormData(event.currentTarget);
     if (challenge || attempt || recovery) {
       setBusy(true);
-      setError("");
+
       try {
         const code = field(data, "code").trim();
         if (recovery) {
           const password = field(data, "password");
           if (password !== field(data, "confirmPassword")) {
-            setError("Passwords do not match.");
+            invalid("Passwords don’t match.", 'input[name="confirmPassword"]');
             return;
           }
           await api("/auth/recover", {
@@ -77,7 +77,6 @@ export function Authentication({
           });
           history.replaceState(null, "", location.pathname);
           recover(false);
-          setError("Password set. Sign in to continue.");
         } else
           await finish(
             await api<SignIn>(challenge ? "/auth/factor" : "/auth/finish", {
@@ -89,7 +88,7 @@ export function Authentication({
             }),
           );
       } catch (e) {
-        setError(errorMessage(e));
+        problem(errorMessage(e));
       } finally {
         setBusy(false);
       }
@@ -112,7 +111,7 @@ export function Authentication({
       (!picked && !login.password) ||
       (setup && (!input.setupKey.trim() || !input.displayName))
     ) {
-      setError("Complete all fields.");
+      invalid("Complete the required fields.", "input:invalid");
       return;
     }
     if (
@@ -120,14 +119,14 @@ export function Authentication({
       (Array.from(login.password).length < 15 ||
         Array.from(login.password).length > 128)
     ) {
-      setError("Use 15 to 128 characters for your password.");
+      invalid("Use 15 to 128 characters.", 'input[name="password"]');
       return;
     }
     if (setup && login.password !== input.confirmPassword) {
-      setError("Passwords do not match.");
+      invalid("Passwords don’t match.", 'input[name="confirmPassword"]');
       return;
     }
-    setError("");
+
     setBusy(true);
     try {
       const reply = await api<SignIn>(
@@ -140,7 +139,7 @@ export function Authentication({
       select("");
       if (err instanceof RequestError && err.status === 409)
         window.location.reload();
-      setError(errorMessage(err));
+      problem(errorMessage(err));
       setBusy(false);
     }
   }
@@ -204,9 +203,7 @@ export function Authentication({
                   </label>
                 </>
               )}
-              <div className="form-error" role="alert">
-                {error}
-              </div>
+
               <button className="primary" disabled={busy}>
                 {recovery ? "Set password" : "Verify"}
               </button>
@@ -216,7 +213,7 @@ export function Authentication({
                   ask("");
                   start(undefined);
                   recover(false);
-                  setError("");
+
                   if (recovery)
                     history.replaceState(null, "", location.pathname);
                 }}
@@ -253,7 +250,7 @@ export function Authentication({
                         server: platform.server,
                       })
                         .catch((err: unknown) => {
-                          setError(errorMessage(err));
+                          problem(errorMessage(err));
                         })
                         .finally(() => {
                           select("");
@@ -338,9 +335,7 @@ export function Authentication({
                 />{" "}
                 Remember me for 30 days
               </label>
-              <div className="form-error" role="alert">
-                {error}
-              </div>
+
               <button className="primary" disabled={busy}>
                 {setup ? "Create account" : "Sign in"}
               </button>
@@ -352,11 +347,11 @@ export function Authentication({
                       p={p}
                       start={() => {
                         setBusy(true);
-                        setError("");
+
                         void startProvider(p.key)
                           .then(start)
                           .catch((err: unknown) => {
-                            setError(errorMessage(err));
+                            problem(errorMessage(err));
                           })
                           .finally(() => {
                             setBusy(false);
@@ -368,7 +363,6 @@ export function Authentication({
                     type="button"
                     onClick={() => {
                       recover(true);
-                      setError("");
                     }}
                   >
                     Forgot password or activate account

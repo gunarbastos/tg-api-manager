@@ -5,7 +5,54 @@ import { methods, type Result } from "../../../../common/api/rest";
 import type { Prepared } from "../../../../common/api/prepare";
 import { obj, str } from "./data";
 
-export function Preview({ c, data }: { c: Client; data: unknown }) {
+import { Modal } from "../controls";
+import { Icon } from "../icons";
+import { PublicationChoice } from "./PublicationChoice";
+import { openPreview, type SwaggerPreview } from "./openPreview";
+import { ImageReview } from "./export";
+import { configure, exportZip, publicationDrafts } from "./publication";
+
+interface Props {
+  c: Client;
+  info: SwaggerPreview;
+}
+export function PreviewImages({ c, info }: Props) {
+  const [approved, review] = useState<string[]>([]);
+  function close() {
+    c.reviewPreview();
+  }
+  return (
+    <Modal close={close}>
+      <h2>Review Swagger UI images</h2>
+      <div className="preview-images">
+        <ImageReview
+          assets={info.assets}
+          embedded={info.embedded}
+          approved={approved}
+          review={review}
+        />
+      </div>
+      <footer>
+        <button onClick={close}>Cancel</button>
+        <button
+          className="primary"
+          disabled={
+            approved.length !==
+            info.embedded.length + Object.keys(info.assets).length
+          }
+          onClick={() => {
+            c.preview(info);
+          }}
+        >
+          Open preview
+        </button>
+      </footer>
+    </Modal>
+  );
+}
+export function Preview({ c, info }: Props) {
+  const { root, focus, data, operations } = info;
+  const operation = operations.find((o) => o.id === focus);
   const [ready, rendered] = useState(false);
   const [imageLoaded, setImage] = useState(false);
   const [stage, setStage] = useState("loading");
@@ -22,6 +69,14 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
         e.origin !== "null"
       )
         return;
+      const edit = obj(obj(e.data).edit);
+      const target = operations.find(
+        (o) => o.method === edit.method && o.path === edit.path,
+      );
+      if (target) {
+        c.run(() => configure(c, target.id));
+        return;
+      }
       if (obj(e.data).imageLoaded === true) {
         setImage(true);
         return;
@@ -53,7 +108,7 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
     return () => {
       window.removeEventListener("message", receive);
     };
-  }, []);
+  }, [c, operations]);
   async function submit(yes: boolean) {
     if (!pending) return;
     const { key, ...request } = pending;
@@ -80,8 +135,61 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
       data-ready={ready}
       data-stage={stage}
     >
+      <div className="preview-bar">
+        <strong>
+          <Icon name="swagger" /> Swagger UI
+        </strong>
+        <PublicationChoice
+          label="Preview version"
+          choices={["Draft", "Saved"] as const}
+          selected={info.saved ? "Saved" : "Draft"}
+          disabled={(v) => v === "Draft" && !publicationDrafts(c, root).length}
+          select={(v) => {
+            openPreview(c, root, focus, v === "Saved");
+          }}
+        />
+        {focus && !operation && (
+          <button
+            className="mini"
+            onClick={() => {
+              c.run(() => configure(c, focus));
+            }}
+          >
+            Request excluded · Edit
+          </button>
+        )}
+        <button
+          className="mini configure"
+          onClick={() => {
+            c.run(() => configure(c, root));
+          }}
+        >
+          <Icon name="sliders" /> Configure
+        </button>
+        <button
+          className="mini"
+          onClick={() => {
+            exportZip(c, root);
+          }}
+        >
+          <Icon name="export" /> Export ZIP
+        </button>
+      </div>
+      {info.issues.length > 0 && (
+        <details className="preview-issues">
+          <summary>Publication notes ({info.issues.length})</summary>
+          {info.issues.map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </details>
+      )}
       {pending && (
-        <div className="x-row">
+        <Modal
+          close={() => {
+            if (!busy) void submit(false);
+          }}
+        >
+          <h2>Send request?</h2>
           <strong>
             {desktop ? "Desktop" : "Server"} · {pending.method}
           </strong>
@@ -91,17 +199,19 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
               {atob(pending.binary).length} B · selected in preview
             </strong>
           )}
-          <button disabled={busy} onClick={() => void submit(false)}>
-            Cancel
-          </button>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => void submit(true)}
-          >
-            Send
-          </button>
-        </div>
+          <footer>
+            <button disabled={busy} onClick={() => void submit(false)}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void submit(true)}
+            >
+              Send
+            </button>
+          </footer>
+        </Modal>
       )}
       <iframe
         ref={frame}
@@ -113,7 +223,19 @@ export function Preview({ c, data }: { c: Client; data: unknown }) {
         }
         onLoad={() => {
           setStage("loaded");
-          frame.current?.contentWindow?.postMessage({ spec: data }, "*");
+          frame.current?.contentWindow?.postMessage(
+            {
+              spec: data,
+              focus: operation && {
+                method: operation.method,
+                path: operation.path,
+              },
+              dark:
+                getComputedStyle(document.documentElement).colorScheme !==
+                "light",
+            },
+            "*",
+          );
         }}
       />
     </section>

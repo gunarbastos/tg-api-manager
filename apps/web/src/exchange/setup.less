@@ -1,0 +1,421 @@
+.studio .exchange.setup-wizard {
+  width: min(1050px, 96vw);
+  height: min(820px, 93vh);
+  container-type: inline-size;
+  header,
+  footer {
+    flex: none;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  header {
+    b {
+      margin: 0;
+    }
+    > span {
+      color: var(--ui-muted);
+      overflow-wrap: anywhere;
+    }
+  }
+  button {
+    margin: 0;
+  }
+  small {
+    float: none;
+    color: var(--ui-muted);
+    font-size: 12px;
+  }
+  h3 {
+    margin: 0 0 12px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+  .seed-steps {
+    display: flex;
+    gap: 14px;
+    margin-left: auto;
+    color: var(--ui-muted);
+    font-size: 12px;
+    > span {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    span span {
+      width: 21px;
+      height: 21px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      border: 1px solid var(--ui-border);
+    }
+    [aria-current] {
+      color: var(--ui-text);
+      span {
+        background: var(--ui-primary);
+        border-color: var(--ui-accent);
+        color: var(--ui-on-primary);
+      }
+    }
+  }
+  .seed-body {
+    min-height: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .seed-page {
+    padding: 16px 18px;
+    overflow: auto;
+  }
+  .seed-list,
+  .seed-section {
+    background: var(--ui-bg);
+    border: 1px solid var(--ui-line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .seed-list details {
+    margin: 4px 12px 10px;
+    padding: 0;
+    border: none;
+    font-size: 12px;
+  }
+  .seed-list > div + div,
+  .seed-section > * + * {
+    border-top: 1px solid var(--ui-line);
+  }
+  .seed-node,
+  .seed-option,
+  .seed-node label,
+  .seed-prop,
+  .seed-prop label,
+  .seed-bind,
+  .seed-example,
+  .seed-caption,
+  .seed-caption > div,
+  .seed-destination,
+  .seed-destination > span,
+  .seed-request,
+  .seed-request button > span,
+  .seed-fields h3 {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .seed-node label,
+  label.seed-option,
+  .seed-prop label {
+    margin: 0;
+  }
+  .seed-node {
+    min-height: 38px;
+    padding: 3px 12px;
+    border-bottom: 1px solid var(--ui-line);
+    &.group {
+      background: var(--ui-raised);
+    }
+    button {
+      padding: 3px;
+      background: transparent;
+    }
+    strong {
+      width: 44px;
+      flex: none;
+    }
+    label {
+      flex: 1;
+      cursor: pointer;
+      min-height: 32px;
+    }
+    label span {
+      flex: 1;
+    }
+    code {
+      flex: 1.3;
+      color: var(--ui-muted);
+    }
+  }
+  .seed-node:hover,
+  .seed-option:hover,
+  .seed-request:hover {
+    background: var(--ui-hover);
+  }
+  input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+  }
+  .seed-option {
+    padding: 12px;
+    cursor: pointer;
+    align-items: flex-start;
+    input,
+    svg {
+      margin-top: 2px;
+    }
+    > span {
+      display: block;
+      flex: 1;
+    }
+    small {
+      display: block;
+      margin-top: 2px;
+    }
+  }
+  .seed-review {
+    display: grid;
+    grid-template-columns: minmax(204px, 23%) minmax(0, 1fr);
+    min-height: 0;
+    flex: 1;
+  }
+  .seed-fields,
+  nav {
+    overflow: auto;
+    padding: 14px 16px;
+  }
+  nav {
+    background: var(--ui-panel);
+    border-right: 1px solid var(--ui-line);
+    padding-inline: 10px;
+    h3 {
+      margin-left: 7px;
+    }
+  }
+  .seed-request {
+    border-radius: 5px;
+    padding: 2px 8px;
+    &:has([aria-current]) {
+      background: var(--ui-selected);
+      box-shadow: inset 2px 0 var(--ui-link);
+    }
+    button {
+      display: block;
+      text-align: left;
+      padding: 7px 0;
+      border: none;
+      background: none;
+      flex: 1;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    button span {
+      justify-content: space-between;
+      margin-top: 3px;
+    }
+    small {
+      font-size: 11px;
+    }
+  }
+  .seed-bulk {
+    padding: 13px 2px 0;
+    margin-top: 14px;
+    border-top: 1px solid var(--ui-line);
+    small {
+      display: block;
+      margin: 3px 0 8px;
+    }
+    .publish-options {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      button {
+        white-space: normal;
+        line-height: 1.25;
+        font-size: 11px;
+        padding: 4px 2px;
+      }
+    }
+  }
+  .seed-fields {
+    background: var(--ui-bg);
+    h3 {
+      flex-wrap: wrap;
+    }
+  }
+  .seed-section {
+    margin-top: 11px;
+  }
+  .seed-caption,
+  .seed-bind,
+  .seed-example,
+  .seed-prop {
+    justify-content: space-between;
+    padding: 7px 11px;
+    min-height: 38px;
+    flex-wrap: wrap;
+  }
+  .seed-caption {
+    background: var(--ui-raised);
+  }
+  .seed-destination {
+    font-size: 12px;
+    font-weight: 550;
+    flex-wrap: wrap;
+    gap: 5px;
+    svg {
+      color: var(--ui-link);
+    }
+    > span {
+      font-weight: 400;
+      gap: 5px;
+      color: var(--ui-detail);
+      svg {
+        width: 13px;
+        color: var(--ui-muted);
+      }
+    }
+  }
+  .seed-caption > div {
+    flex: 1;
+    flex-wrap: wrap;
+  }
+  .seed-caption input,
+  .seed-prop input:not([type="checkbox"]) {
+    font:
+      12px ui-monospace,
+      monospace;
+    flex: 1 1 140px;
+    padding: 5px 8px;
+    margin: 0;
+  }
+  .seed-caption input {
+    max-width: 234px;
+  }
+  .seed-prop > label {
+    flex: 1 1 190px;
+    flex-wrap: wrap;
+  }
+  .seed-prop > label + label {
+    font-size: 12px;
+    color: var(--ui-muted);
+    select {
+      color: var(--ui-text);
+      flex: 1 1 102px;
+      margin: 0;
+      padding: 4px 6px;
+    }
+  }
+  .seed-prop details {
+    flex-basis: 100%;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font-size: 12px;
+  }
+  .seed-bind {
+    justify-content: flex-start;
+    background: var(--ui-panel);
+    gap: 6px;
+    small {
+      margin-left: auto;
+    }
+  }
+  .seed-values {
+    padding: 10px 12px;
+  }
+  .seed-values pre {
+    margin: 4px 0 8px;
+  }
+  code {
+    font:
+      12px/1.4 ui-monospace,
+      monospace;
+    overflow-wrap: anywhere;
+  }
+  .seed-bind code,
+  .update {
+    color: var(--ui-link);
+  }
+  .changed {
+    color: var(--ui-warning);
+  }
+  .create {
+    color: var(--ui-success);
+  }
+  footer {
+    > span {
+      margin-right: auto;
+      font-size: 12px;
+      color: var(--ui-muted);
+    }
+    button {
+      min-width: 67px;
+    }
+    .primary {
+      min-width: 128px;
+    }
+  }
+  @container (max-width:715px) {
+    .seed-review {
+      grid-template-columns: 1fr;
+      grid-template-rows: minmax(0, auto) minmax(0, 1fr);
+    }
+    nav {
+      max-height: 26vh;
+      border-bottom: 1px solid var(--ui-line);
+      padding: 6px 10px;
+    }
+    nav h3 {
+      display: none;
+    }
+    .seed-request button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .seed-bulk {
+      margin-top: 4px;
+      padding-top: 5px;
+    }
+    .seed-bulk .publish-options {
+      display: flex;
+      button {
+        flex: 1 1 72px;
+        padding-inline: 5px;
+      }
+    }
+    .seed-steps {
+      margin-left: 0;
+      gap: 8px;
+    }
+    .seed-node label {
+      flex-wrap: wrap;
+      code {
+        flex-basis: 100%;
+      }
+    }
+    .seed-fields {
+      padding: 12px 8px;
+    }
+    .seed-example .publish-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    header,
+    footer {
+      padding: 10px;
+    }
+  }
+  @container (max-width:460px) {
+    footer > span {
+      flex-basis: 100%;
+    }
+    footer button {
+      min-width: auto;
+    }
+    footer .primary {
+      min-width: 110px;
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { toast } from "./feedback";
 import { desktop, local, platform } from "./platform";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -11,6 +12,14 @@ import {
   type Layout,
 } from "./layout";
 
+export async function resetLayout() {
+  if (desktop) {
+    await local("resize", JSON.stringify(defaults));
+    platform.layout = null;
+  } else
+    localStorage.removeItem("tgam.layout." + platform.server + platform.user);
+  window.dispatchEvent(new Event("tgam-layout-reset"));
+}
 export function useLayout(user: string) {
   const key = "tgam.layout." + user;
   const [layout, setLayout] = useState(() => {
@@ -20,6 +29,11 @@ export function useLayout(user: string) {
       return defaults;
     }
   });
+  const layoutFailed = useRef(false);
+  function failed() {
+    if (!layoutFailed.current) toast("Couldn’t save layout preferences.");
+    layoutFailed.current = true;
+  }
   function change(patch: Partial<Layout>) {
     setLayout((current) => ({ ...current, ...patch }));
     if (desktop) {
@@ -29,19 +43,29 @@ export function useLayout(user: string) {
       });
       platform.layout = next;
       if (platform.access)
-        void local("resize", next).catch(() => {
-          platform.warning = "Could not save layout preferences.";
-        });
+        void local("resize", next).then(() => {
+          layoutFailed.current = false;
+        }, failed);
       return;
     }
     try {
       // Other browser tabs may have resized a different divider since mount.
       const saved = parseLayout(localStorage.getItem(key));
       localStorage.setItem(key, JSON.stringify({ ...saved, ...patch }));
+      layoutFailed.current = false;
     } catch {
-      // Resizing still works if the browser disallows persistent storage.
+      failed();
     }
   }
+  useLayoutEffect(() => {
+    function reset() {
+      setLayout(defaults);
+    }
+    window.addEventListener("tgam-layout-reset", reset);
+    return () => {
+      window.removeEventListener("tgam-layout-reset", reset);
+    };
+  }, []);
   return { layout, change };
 }
 export type Preferences = ReturnType<typeof useLayout>;

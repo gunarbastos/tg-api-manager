@@ -1,5 +1,8 @@
+import { account } from "../account-preferences";
+import { decide as ask, problem, toast } from "../feedback";
 import { reviewList, refreshAnalysis } from "./analysis";
-import { forPreview, references } from "./assets";
+import { ExportFlow } from "./export";
+import { select, check, Sensitive } from "./options";
 import { Code } from "../edit/Code";
 import LocalReader from "./reader.worker?worker&inline";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,23 +24,7 @@ import type { Client } from "../client";
 import { desktop, errorMessage, RequestError } from "../platform";
 import type { Source } from "./read";
 import { definition, type Batch, defaults, json, type Options } from "./data";
-import {
-  formats,
-  initial,
-  generate,
-  selectItems,
-  download,
-  portable,
-  type ExportOptions,
-} from "./write";
-import {
-  scan,
-  applyReview,
-  decision,
-  type Finding,
-  type Action,
-  type Decisions as ValueChoices,
-} from "./review";
+import { scan, applyReview, type Decisions as ValueChoices } from "./review";
 import "./book.less";
 
 function reason(e: unknown) {
@@ -45,53 +32,12 @@ function reason(e: unknown) {
 }
 type ImportView = "Item" | "References" | "Sensitive values" | "Import log";
 type Mode = NonNullable<Client["exchange"]>;
-function select(
-  value: string,
-  options: readonly string[],
-  change: (value: string) => void,
-) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => {
-        change(e.target.value);
-      }}
-    >
-      {options.map((x) => (
-        <option key={x}>{x}</option>
-      ))}
-    </select>
-  );
-}
-function check(label: string, on: boolean, change: (on: boolean) => void) {
-  return (
-    <label className="pick">
-      <input
-        type="checkbox"
-        checked={on}
-        onChange={(e) => {
-          change(e.target.checked);
-        }}
-      />
-      {label}
-    </label>
-  );
-}
 function attempt<T>(fn: () => T) {
   try {
     return { result: fn(), error: "" };
   } catch (e) {
     return { error: reason(e) };
   }
-}
-function branch(items: Unit[], id: string) {
-  const ids = new Set(id ? [id] : items.map((i) => i.id));
-  for (let n = 0; n < 34; n++) {
-    const before = ids.size;
-    for (const i of items) if (i.parent && ids.has(i.parent)) ids.add(i.id);
-    if (ids.size === before) break;
-  }
-  return ids;
 }
 function Templates({
   unit,
@@ -132,10 +78,7 @@ function Templates({
   return missing.size ? (
     <details>
       <summary>{missing.size} variables outside this definition</summary>
-      <p>
-        Check workspace, environment and personal values. Keep templates for
-        later or add an empty shared variable and edit its value in the preview.
-      </p>
+
       {[...missing].map((k) => (
         <div className="x-row" key={k}>
           <code>{k}</code>
@@ -161,110 +104,6 @@ function Templates({
       ))}
     </details>
   ) : null;
-}
-function Sensitive({
-  findings,
-  choices,
-  change,
-}: {
-  findings: Finding[];
-  choices: ValueChoices;
-  change: (choices: ValueChoices) => void;
-}) {
-  const groups = Map.groupBy(findings, (f) => f.value);
-  function actions(list: Finding[], bulk = false) {
-    const eligible = (f: Finding, action: Action) =>
-      !f.manual && (action !== "Extract to variable" || !!f.scope);
-    const apply = (action: Action) => {
-      const next = new Map(choices);
-      for (const f of list) {
-        if (f.manual || (!f.scope && action === "Extract to variable"))
-          continue;
-        next.set(f.id, { action, value: f.value });
-      }
-      change(next);
-    };
-    return (
-      <div className="x-row">
-        {(["Keep", "Extract to variable", "Clear"] as const).map((action) => (
-          <button
-            key={action}
-            disabled={!list.some((f) => eligible(f, action))}
-            aria-pressed={
-              list.some((f) => eligible(f, action)) &&
-              list.every(
-                (f) => !eligible(f, action) || decision(f, choices) === action,
-              )
-            }
-            onClick={() => {
-              apply(action);
-            }}
-          >
-            {bulk && action === "Extract to variable"
-              ? "Extract all to variables"
-              : action + (bulk ? " all" : "")}
-          </button>
-        ))}
-      </div>
-    );
-  }
-  return (
-    <section className="sensitive">
-      <h3>
-        {groups.size} possible credentials · {findings.length} occurrences
-      </h3>
-      <p>
-        Values are kept unless you change them. Extraction moves a literal to a
-        shared folder or collection variable. It remains visible to members and
-        in exports. Clear removes the literal from this operation.
-      </p>
-      <p>
-        Bulk actions affect eligible fields only. Check scripts, original copies
-        and unrecognized bodies manually. Existing variables and references are
-        left alone.
-      </p>
-      {actions(findings, true)}
-      {[...groups.values()].map((list) => {
-        const first = list[0];
-        if (!first) return null;
-        const occurrence = (f: Finding) => (
-          <div key={f.id}>
-            {f.label}
-            {f.manual ? (
-              <p>Manual review only</p>
-            ) : (
-              <>
-                {!f.scope && <p>Extraction unavailable in this scope.</p>}
-                {actions([f])}
-              </>
-            )}
-          </div>
-        );
-        return (
-          <article key={first.id}>
-            {list.length === 1 ? (
-              occurrence(first)
-            ) : (
-              <>
-                <strong>
-                  {first.key} · {list.length} occurrences
-                </strong>
-                {actions(list)}
-                <details>
-                  <summary>Review occurrences</summary>
-                  {list.map(occurrence)}
-                </details>
-              </>
-            )}
-            <details>
-              <summary>Reveal original value</summary>
-              <pre>{first.value}</pre>
-            </details>
-          </article>
-        );
-      })}
-    </section>
-  );
 }
 function ImportSource({
   applied,
@@ -445,10 +284,6 @@ function ImportSource({
             ))}
         </select>
       </label>
-      <p className="tag">
-        Files stay on this device during analysis. References require selected
-        files or individual approval. No scripts run.
-      </p>
     </fieldset>
   );
 }
@@ -494,10 +329,23 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   const worker = useRef<Worker | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [history, setHistory] = useState<ImportRecord[]>([]);
-  const [working, setBusy] = useState(false),
-    [error, fail] = useState("");
+  const [working, setBusy] = useState(false);
+  function fail(message: string) {
+    if (message)
+      problem(
+        message,
+        mode.view === "Import"
+          ? "Import failed"
+          : exporting
+            ? "Export failed"
+            : "Exchange failed",
+      );
+  }
   const busy = working || parsing;
-  const [options, setOptions] = useState(defaults),
+  const [options, setOptions] = useState({
+      ...defaults,
+      group: account.grouping,
+    }),
     [sources, file] = useState<Source[]>([]),
     [paste, type] = useState("");
   const [batch, setBatch] = useState<Batch>();
@@ -526,29 +374,14 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     openView("Item");
   }
   const [assigned] = useState(() => new Map<string, string>());
-  const [sensitive, inspect] = useState(false);
+  const [sensitive, inspect] = useState(account.reviewImport);
   const [valueChoices, decide] = useState<ValueChoices>(new Map());
   const confirmation = useRef<HTMLDialogElement>(null);
   const [fatal, abort] = useState("");
-  const [approved, review] = useState<string[]>([]);
-  const [ack, accept] = useState(false);
-  const [selected, mark] = useState(new Set<string>());
-  const [settings, setSettings] = useState<ExportOptions>({
-    ...initial,
-    format:
-      mode.view === "ZIP"
-        ? "Swagger UI ZIP"
-        : mode.view === "Preview"
-          ? "OpenAPI 3.2.0"
-          : initial.format,
-  });
-
-  const [reveal, see] = useState(false);
-  const [name, rename] = useState("tgam");
   const dirty = c.tabs.filter((t) => t.modified);
   const importing = mode.view === "Import",
     logs = mode.view === "History",
-    preview = mode.view === "Preview";
+    exporting = !importing && !logs;
   const get = () => c.call<Snapshot>("/exchange");
   useEffect(() => {
     let active = true;
@@ -560,7 +393,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         if (active) {
           setSnapshot(s);
           setHistory(h);
-          mark(branch(s.items, mode.id));
         }
       })
       .catch((e: unknown) => {
@@ -580,24 +412,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   function close() {
     c.dismissExchange();
   }
-  function reset() {
-    review([]);
-    accept(false);
-    fail("");
-    see(false);
-  }
   function change(id: string, patch: Choice) {
-    reset();
     choose({ ...choices, [id]: { ...choices[id], ...patch } });
     advance();
   }
-  function exportOptions(patch: Partial<ExportOptions>) {
-    reset();
-    setSettings({ ...settings, ...patch });
-  }
   function task(action: () => Promise<void>) {
     setBusy(true);
-    fail("");
+
     void action()
       .catch((e: unknown) => {
         fail(reason(e));
@@ -612,7 +433,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     nextOptions = options,
     nextSensitive = sensitive,
   ) {
-    reset();
     if (input.some((f) => f.content.length > 33554432)) {
       fail("Input exceeds 32 MiB.");
       return;
@@ -661,7 +481,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         return;
       }
       if (!fresh.items.length && !fresh.remote.length) {
-        fail(fresh.issues.join(" ") || "No supported items found.");
+        toast("No supported items found.");
         return;
       }
       const next =
@@ -716,35 +536,19 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       });
   }
   const items = snapshot?.items ?? [];
-  const detected = useMemo(() => {
-    if (!sensitive || logs) return [];
-    if (importing) return scan(batch?.items ?? []);
-    if (!snapshot) return [];
-    return (
-      attempt(() => scan(selectItems(snapshot, selected, settings, [])))
-        .result ?? []
-    );
-  }, [batch, sensitive, snapshot, settings, selected, importing, logs]);
-  const findings = useMemo(
-    () =>
-      detected.map((f) => {
-        const choice = choices[f.scope];
-        return (
-          importing
-            ? choice?.mode === "keep" ||
-              choice?.mode === "skip" ||
-              Object.entries(choice?.fields ?? {}).some(
-                ([key, v]) => key.includes(".variables") && v === "local",
-              )
-            : settings.omit.includes("Variables") ||
-              settings.format.startsWith("OpenAPI") ||
-              settings.format === "Swagger UI ZIP"
+  const findings = useMemo(() => {
+    if (!sensitive || !batch) return [];
+    return scan(batch.items).map((f) => {
+      const choice = choices[f.scope];
+      return choice?.mode === "keep" ||
+        choice?.mode === "skip" ||
+        Object.entries(choice?.fields ?? {}).some(
+          ([key, v]) => key.includes(".variables") && v === "local",
         )
-          ? { ...f, scope: "" }
-          : f;
-      }),
-    [detected, choices, settings, importing],
-  );
+        ? { ...f, scope: "" }
+        : f;
+    });
+  }, [sensitive, batch, choices]);
   const reviewed = useMemo(
     () =>
       batch && {
@@ -763,25 +567,9 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       findings={findings}
       choices={valueChoices}
       change={(next) => {
-        reset();
         decide(next);
       }}
     />
-  );
-  const optIn = (
-    <label className="pick">
-      <input
-        type="checkbox"
-        checked={sensitive}
-        onChange={(e) => {
-          const on = e.target.checked;
-          reset();
-          inspect(on);
-          decide(new Map());
-        }}
-      />
-      Review sensitive values
-    </label>
   );
   const planned = useMemo(
     () =>
@@ -819,26 +607,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     ...(out?.remove ?? []),
   ]);
   const drafts = dirty.filter((t) => logs || affected.has(t.item.id));
-  const generated = attempt(() =>
-    snapshot && !importing && !logs
-      ? generate(snapshot, selected, settings, (units) =>
-          applyReview(units, findings, valueChoices, snapshot.items),
-        )
-      : undefined,
-  );
-  const exported = generated.result;
-  const data = exported?.data;
-  const paths = references(
-    exported && Object.keys(exported.assets).length ? data : undefined,
-  );
-  const assets = Object.fromEntries(
-    Object.entries(exported?.assets ?? {}).filter(([path]) => paths.has(path)),
-  );
-  const embedded = exported?.embedded ?? [];
-  const unreviewed = [...embedded, ...Object.keys(assets)].some(
-    (k) => !approved.includes(k),
-  );
-  const source = exported?.source;
   const sourcing = importing && (!batch || changing);
   const { entries, counts, unresolved } = reviewList(
     rows,
@@ -879,7 +647,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   }, [focus, sourcing]);
   function resolveUrl(useAddress: boolean) {
     if (!batch || !mismatch || !u) return;
-    reset();
     setBatch({
       ...batch,
       items: batch.items.map((i) =>
@@ -907,7 +674,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     show(i.id);
     if (i.id === focus) advance();
     if (!batch) return;
-    reset();
     setBatch({
       ...batch,
       items: batch.items.map((v) => (v.id === i.id ? i : v)),
@@ -944,7 +710,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         }
         choose(retained);
         setSnapshot(fresh);
-        accept(false);
+
         fail(
           "Workspace changed. Preview refreshed. Review affected choices again.",
         );
@@ -954,38 +720,11 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     }
     close();
     await c.refresh();
-    c.report(undo ? "Import undone." : "Import applied.");
-  }
-  async function save() {
-    if (!exported || !source || unreviewed) return;
-    if (preview) {
-      close();
-      c.preview(forPreview(data, assets));
-      return;
-    }
-    const filename =
-      (name.replace(/[^\w.-]/g, "_").slice(0, 80) || "tgam") +
-      "." +
-      exported.extension;
-    if (
-      await download(
-        filename,
-        exported.extension === "zip"
-          ? await portable(
-              source,
-              assets,
-              settings.format === "Swagger UI ZIP",
-              exported.yaml,
-            )
-          : source,
-      )
-    )
-      close();
   }
   const problems = unresolved;
   const overwrites = rows.filter((r) => r.local && r.result).length;
   const actionable = !!(affected.size || out?.links.length);
-  const issues = batch?.issues ?? exported?.issues ?? [];
+  const issues = batch?.issues ?? [];
 
   const activeView =
     view === "Item" && !rows.length
@@ -1007,6 +746,37 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       </button>
     );
   }
+  if (exporting)
+    return (
+      <dialog
+        className="exchange export-flow"
+        ref={dialog}
+        onCancel={(e) => {
+          e.preventDefault();
+          if (!busy) close();
+        }}
+      >
+        {snapshot ? (
+          <ExportFlow
+            c={c}
+            mode={mode}
+            snapshot={snapshot}
+            busy={busy}
+            task={task}
+          />
+        ) : (
+          <>
+            <header>
+              <b>{fatal ? "Cannot load workspace" : "Loading…"}</b>
+            </header>
+            {fatal && <p className="blocked">{fatal}</p>}
+            <footer>
+              <button onClick={close}>{fatal ? "Close" : "Cancel"}</button>
+            </footer>
+          </>
+        )}
+      </dialog>
+    );
   return (
     <dialog
       className={importing ? "exchange import-review" : "exchange"}
@@ -1017,15 +787,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       }}
     >
       <header>
-        <b>
-          {logs
-            ? "Import history"
-            : preview
-              ? "Review Swagger UI"
-              : mode.view === "ZIP"
-                ? "Export Swagger UI"
-                : mode.view}
-        </b>
+        <b>{logs ? "Import history" : "Import"}</b>
         <span>
           {snapshot
             ? "Workspace revision " + String(snapshot.version)
@@ -1035,7 +797,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           <button
             disabled={busy}
             onClick={() => {
-              reset();
               changeSource(true);
             }}
           >
@@ -1055,11 +816,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               Current source · {sources.map((f) => f.name).join(", ")}
             </p>
           )}
-          {error && (
-            <p role="status" className="blocked">
-              {error}
-            </p>
-          )}
+
           <ImportSource
             applied={options}
             sensitive={sensitive}
@@ -1071,7 +828,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             destination={destination}
             items={items}
             into={(id) => {
-              reset();
               into(id);
             }}
             analyze={() => {
@@ -1089,7 +845,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               else {
                 setOptions(opts);
                 inspect(on);
-                reset();
               }
             }}
           />
@@ -1097,12 +852,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       ) : (
         <div className="grid">
           <div className={importing ? "import-items" : undefined}>
-            {logs ? (
-              <p>
-                Only the last import can be undone. Later workspace changes
-                prevent undo.
-              </p>
-            ) : importing ? (
+            {importing && (
               <>
                 <div className="list-tools">
                   <input
@@ -1168,144 +918,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   ))}
                 </div>
               </>
-            ) : (
-              <>
-                {optIn}
-                {!preview && mode.view !== "ZIP" && (
-                  <label>
-                    Format
-                    {select(settings.format, formats, (v) => {
-                      exportOptions({ format: v as ExportOptions["format"] });
-                    })}
-                  </label>
-                )}
-                {!settings.format.startsWith("TGAM") && (
-                  <label>
-                    JSON comments{" "}
-                    {select(
-                      settings.comments ?? "Source",
-                      ["Source", "Effective"],
-                      (v) => {
-                        exportOptions({
-                          comments: v === "Effective" ? "Effective" : "Source",
-                        });
-                      },
-                    )}
-                  </label>
-                )}
-                {settings.format.startsWith("OpenAPI") &&
-                  !preview &&
-                  check(
-                    "ZIP with managed images",
-                    !!settings.assetZip,
-                    (assetZip) => {
-                      exportOptions({ assetZip });
-                    },
-                  )}
-                {settings.format.startsWith("OpenAPI") &&
-                  !preview &&
-                  check("YAML", settings.yaml, (yaml) => {
-                    exportOptions({ yaml });
-                  })}
-                {!settings.format.startsWith("OpenAPI") &&
-                  settings.format !== "Swagger UI ZIP" && (
-                    <details>
-                      <summary>Portability and exclusions</summary>
-                      {select(
-                        settings.strategy,
-                        ["Preserve hierarchy", "Flatten"],
-                        (strategy) => {
-                          exportOptions({ strategy });
-                        },
-                      )}
-                      {!settings.format.startsWith("TGAM") && (
-                        <>
-                          <label>
-                            OAuth registration
-                            {select(
-                              settings.registration,
-                              ["", "Web", "Desktop"],
-                              (registration) => {
-                                exportOptions({ registration });
-                              },
-                            )}
-                          </label>
-                          {check(
-                            "Restore original vendor scripts",
-                            settings.original,
-                            (original) => {
-                              exportOptions({ original });
-                            },
-                          )}
-                        </>
-                      )}
-                      {[
-                        "Variables",
-                        "Scripts",
-                        "OAuth",
-                        "Schemas",
-                        "Internal docs",
-                        "Examples",
-                        "Publication",
-                      ].map((x) => (
-                        <div key={x}>
-                          {check(
-                            "Omit " + x,
-                            settings.omit.includes(x),
-                            (on) => {
-                              exportOptions({
-                                omit: on
-                                  ? [...settings.omit, x]
-                                  : settings.omit.filter((y) => y !== x),
-                              });
-                            },
-                          )}
-                        </div>
-                      ))}
-                    </details>
-                  )}
-                <p>
-                  Saved versions only. Required ancestors and OAuth references
-                  are included automatically.
-                </p>
-                <button
-                  onClick={() => {
-                    reset();
-                    mark(new Set());
-                  }}
-                >
-                  Clear selection
-                </button>
-                <button
-                  onClick={() => {
-                    reset();
-                    mark(branch(items, ""));
-                  }}
-                >
-                  Select all
-                </button>
-                {items.map((i) => (
-                  <div key={i.id}>
-                    {check(
-                      i.kind +
-                        " · " +
-                        (i.kind === "environment"
-                          ? path(i.parent) + " / "
-                          : "") +
-                        i.name,
-                      selected.has(i.id),
-                      (on) => {
-                        reset();
-                        const ids = new Set(selected);
-                        for (const id of branch(items, i.id))
-                          if (on) ids.add(id);
-                          else ids.delete(id);
-                        mark(ids);
-                      },
-                    )}
-                  </div>
-                ))}
-              </>
             )}
           </div>
           <div ref={details} className={importing ? "review-pane" : undefined}>
@@ -1317,55 +929,16 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 {viewButton("Import log", issues.length)}
               </nav>
             )}
-            {importing && (error || planned.error) && (
+            {importing && planned.error && (
               <p className="blocked" role="status">
-                {error || planned.error}
+                {planned.error}
               </p>
             )}
-            {!!dirty.length && (
+            {!!drafts.length && (
               <p className="warning drafts">
-                Unsaved drafts remain local.{" "}
-                {dirty.map((t) => t.item.name).join(", ")}.{" "}
-                {drafts.length > 0 &&
-                  "Resolve affected drafts before applying."}
+                Unsaved changes · {drafts.map((t) => t.item.name).join(", ")}
               </p>
             )}
-            {embedded.map((url, i) => (
-              <div key={i}>
-                <img alt="Embedded raster" width="80" src={url} />
-                {check(
-                  "Approve embedded image " + String(i + 1),
-                  approved.includes(url),
-                  (on) => {
-                    review(
-                      on
-                        ? [...approved, url]
-                        : approved.filter((k) => k !== url),
-                    );
-                  },
-                )}
-              </div>
-            ))}
-            {Object.entries(assets).map(([path, img]) => (
-              <div key={path}>
-                <img
-                  alt={path}
-                  width="80"
-                  src={"data:" + img.type + ";base64," + img.data}
-                />
-                {check(
-                  "Approve image " + path,
-                  approved.includes(path),
-                  (on) => {
-                    review(
-                      on
-                        ? [...approved, path]
-                        : approved.filter((k) => k !== path),
-                    );
-                  },
-                )}
-              </div>
-            ))}
             {(!importing || activeView === "Import log") &&
               issues.map((x, n) => (
                 <p className="warning" key={n}>
@@ -1382,9 +955,18 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       ? "Undone"
                       : h.version === snapshot?.version && (
                           <button
-                            disabled={busy || !!drafts.length || !ack}
+                            disabled={busy || !!drafts.length}
                             onClick={() => {
-                              task(() => commit(h.id));
+                              task(async () => {
+                                if (
+                                  await ask({
+                                    title: "Undo import?",
+                                    message: h.label,
+                                    accept: "Undo import",
+                                  })
+                                )
+                                  await commit(h.id);
+                              });
                             }}
                           >
                             Undo import
@@ -1395,15 +977,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               ) : (
                 "No imports yet."
               )
-            ) : importing ? (
+            ) : (
               <>
-                {activeView === "References" && (
-                  <p>
-                    Files stay on this device during analysis. References
-                    require selected files or individual approval. No scripts
-                    run.
-                  </p>
-                )}
                 {activeView === "References" &&
                   batch?.remote.map((url) => (
                     <article key={url}>
@@ -1434,9 +1009,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                       </button>
                     </article>
                   ))}
-                {activeView === "Item" && !row && (
-                  <p>No matching items. Change the filter or search.</p>
-                )}
+                {activeView === "Item" && !row && <p>No matching items</p>}
                 {activeView === "Sensitive values" && sensitive && valuePanel}
                 {row && (
                   <article
@@ -1451,16 +1024,10 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     </span>
                     {row.blocked && <p className="blocked">{row.blocked}</p>}
                     {selectedItem.draft && (
-                      <p className="blocked">
-                        Save or discard the affected draft before applying.
-                      </p>
+                      <p className="blocked">Unsaved changes</p>
                     )}
                     {mismatch && (
                       <article className="url-choice">
-                        <p className="blocked">
-                          The URL and qryParams disagree. Choose which values to
-                          import.
-                        </p>
                         <p>URL</p>
                         <pre>{mismatch.raw}</pre>
                         <p>URL using qryParams</p>
@@ -1521,7 +1088,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                           aria-label="Associate with existing"
                           value={choices[focus]?.target ?? ""}
                           onChange={(e) => {
-                            reset();
                             choose({
                               ...choices,
                               [focus]: { target: e.target.value },
@@ -1674,47 +1240,11 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   </article>
                 )}
               </>
-            ) : (
-              exported && (
-                <>
-                  {sensitive && valuePanel}
-                  <button
-                    onClick={() => {
-                      see(!reveal);
-                    }}
-                  >
-                    {reveal ? "Hide" : "Inspect"} output
-                  </button>
-                  {reveal && (
-                    <Code
-                      label="Export preview"
-                      value={source ?? ""}
-                      lang={exported.yaml ? "YAML" : "JSON"}
-                    />
-                  )}
-                  {!preview && (
-                    <label>
-                      File name
-                      <div className="x-row">
-                        <input
-                          value={name}
-                          onChange={(e) => {
-                            rename(e.target.value);
-                          }}
-                        />
-                        .{exported.extension}
-                      </div>
-                    </label>
-                  )}
-                </>
-              )
             )}
           </div>
         </div>
       )}
-      {!importing && (error || generated.error) && (
-        <div role="alert">{error || generated.error}</div>
-      )}
+
       <dialog
         className="import-confirm"
         ref={confirmation}
@@ -1731,11 +1261,29 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           </>
         ) : (
           <>
-            <h3>Apply changes to existing items?</h3>
-            <p>
-              {overwrites} existing items will change and{" "}
-              {out?.remove.length ?? 0} will be deleted.
-            </p>
+            <h3>Confirm import</h3>
+            {overwrites > 0 && (
+              <details>
+                <summary>Update {overwrites}</summary>
+                <ul>
+                  {rows
+                    .filter((r) => r.local && r.result)
+                    .map((r) => (
+                      <li key={r.uid}>{path(r.local?.id ?? null)}</li>
+                    ))}
+                </ul>
+              </details>
+            )}
+            {!!out?.remove.length && (
+              <details>
+                <summary>Delete {out.remove.length}</summary>
+                <ul>
+                  {out.remove.map((id) => (
+                    <li key={id}>{path(id)}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <button
               onClick={() => {
                 confirmation.current?.close();
@@ -1773,19 +1321,12 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           <button disabled={busy && !parsing} onClick={close}>
             Cancel
           </button>
-        ) : (
-          check(
-            logs ? "Confirm undo" : "Reviewed contents and format limitations",
-            ack,
-            accept,
-          )
-        )}
+        ) : null}
         {sourcing && batch && (
           <button
             className="primary"
             disabled={busy}
             onClick={() => {
-              reset();
               changeSource(false);
             }}
           >
@@ -1795,27 +1336,14 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         {!logs && !sourcing && (
           <button
             className="primary"
-            disabled={
-              busy ||
-              (!importing && !ack) ||
-              !snapshot ||
-              (importing
-                ? !out || !!problems || !actionable
-                : unreviewed || !source || !selected.size)
-            }
+            disabled={busy || !snapshot || !out || !!problems || !actionable}
             onClick={() => {
-              if (importing && (overwrites || out?.remove.length))
+              if (overwrites || out?.remove.length)
                 confirmation.current?.showModal();
-              else task(() => (importing ? commit() : save()));
+              else task(() => commit());
             }}
           >
-            {busy
-              ? "Working…"
-              : importing
-                ? "Apply import"
-                : preview
-                  ? "Open preview"
-                  : "Export file"}
+            {busy ? "Working…" : "Apply import"}
           </button>
         )}
       </footer>

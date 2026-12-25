@@ -58,6 +58,19 @@ export interface PersonalRef {
   id: string;
   revision: number;
 }
+export interface OverrideChange {
+  key: string;
+  value: string;
+  revision: number;
+}
+// A reference alone leaves the saved definition and workspace version intact.
+type VariableSource = Item | (PersonalRef & { kind?: never });
+export type VariableSave = { overrides: OverrideChange[] } &
+  // A new environment only gets its own ID when the definition is saved.
+  (
+    | { environment: VariableSource }
+    | { source: VariableSource; target: string | null }
+  );
 export interface UnassignedEnvironment extends PersonalRef {
   name: string;
   formerPath: string;

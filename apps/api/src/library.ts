@@ -326,7 +326,9 @@ export async function entries(db: PoolClient, w: string) {
   return (
     await db.query<Entry>(
       `SELECT ${columns},method,
-       (SELECT json_agg(json_build_object('id',e->>'id','name',e->>'name','status',e#>'{output,status}')) FROM jsonb_array_elements(settings#>'{book,examples}') e) AS "exampleNames",
+       COALESCE(settings #>> '{auth,mode}'='OAuth 2.0' AND settings #>> '{auth,key}'<>'',false) AS "oauthBound",
+       (SELECT json_agg(json_build_object('id',e->>'id','name',e->>'name',
+         'status',e#>'{output,status}','hasInput',e ? 'input')) FROM jsonb_array_elements(settings#>'{book,examples}') e) AS "exampleNames",
        CASE WHEN kind='request' THEN $2::jsonb ELSE settings #- '{book,assets}' END AS settings
        FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
       [w, newItem("request").settings],

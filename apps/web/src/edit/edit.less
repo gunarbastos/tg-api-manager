@@ -103,6 +103,15 @@
       box-shadow: 0 0 0 100vmax #0009;
     }
   }
+  .remote-images {
+    padding: 5px 10px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--edge);
+    max-height: 35%;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    flex-shrink: 0;
+  }
   .code-host,
   .visual-host {
     flex: 1;
@@ -286,7 +295,7 @@
       min-height: 0;
     }
     .md-popup {
-      top: 38px;
+      top: 72px;
       bottom: auto;
       width: min(400px, 95%);
       button {
@@ -311,8 +320,7 @@
       max-width: 100%;
       max-height: 480px;
     }
-    [role="link"],
-    .unloaded {
+    [role="link"] {
       color: var(--prop);
       cursor: pointer;
       text-decoration: underline;
@@ -377,45 +385,6 @@
       ::backdrop {
         background: #0008;
       }
-    }
-  }
-}
-.preferences {
-  max-height: 49vh;
-  overflow: auto;
-  summary {
-    cursor: pointer;
-    color: var(--ui-link);
-  }
-  .bindings > div,
-  .record {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 4px 0;
-    span {
-      flex: 1;
-    }
-  }
-  .record {
-    position: sticky;
-    top: 0;
-    background: var(--ui-panel);
-    z-index: 2;
-  }
-  .option-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 4px;
-    label {
-      display: flex;
-      align-items: center;
-      gap: 3px;
-      min-width: 0;
-    }
-    input,
-    select {
-      min-width: 0;
     }
   }
 }
@@ -532,14 +501,52 @@
     background: var(--paper);
     border-color: var(--edge);
   }
-  button[title^="Bold"] {
-    font-weight: 800;
+  border-bottom: 1px solid var(--edge);
+  .doc-expand {
+    margin-left: auto;
   }
-  button[title^="Italic"] {
-    font-style: italic;
+  svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
   }
-  button[title^="Strike"] {
-    text-decoration: line-through;
+  .format-group {
+    display: inline-flex;
+    gap: 1px;
+    padding-left: 4px;
+    margin-left: 2px;
+    border-left: 1px solid var(--edge);
+  }
+  .format-group button {
+    width: 28px;
+    justify-content: center;
+  }
+  .format-group button[aria-label="Bold"] svg,
+  .format-menu svg:first-child {
+    stroke-width: 2.5;
+  }
+  .format-menu {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding: 4px;
+    border-radius: 4px;
+    svg + svg {
+      width: 12px;
+    }
+    select {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+    &:hover,
+    &:focus-within {
+      background: var(--sel);
+    }
   }
   button[aria-pressed="true"] {
     background: var(--sel);
@@ -578,11 +585,6 @@
   font-family: inherit;
   font-size: inherit;
   font-weight: 700;
-}
-dialog:has(.preferences) {
-  width: min(680px, 94vw);
-  max-height: 92vh;
-  overflow: auto;
 }
 .studio .part .source-edit {
   height: 135px;

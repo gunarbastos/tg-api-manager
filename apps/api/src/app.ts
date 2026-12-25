@@ -1,3 +1,4 @@
+import { validPreferences } from "../../../common/api/preferences.js";
 import { accountRoutes, active } from "./accounts.js";
 import { build } from "../../../common/api/version.js";
 import { desktopProtocol } from "../../../common/api/accounts.js";
@@ -235,7 +236,7 @@ export function buildApp(
             editor: unknown;
           }
         >(
-          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor, skin FROM users WHERE id=$1',
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor, skin, preferences FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
@@ -256,11 +257,26 @@ export function buildApp(
     },
   );
   app.post<{
-    Body: { verify: boolean; scriptTimeout?: number; editor?: unknown } | null;
+    Body: {
+      verify?: unknown;
+      scriptTimeout?: number;
+      editor?: unknown;
+      preferences?: unknown;
+      skin?: unknown;
+    } | null;
   }>("/settings", async (request, reply) => {
     const user = await authenticated(request, reply);
     if (!user) return;
-    if (typeof request.body?.verify !== "boolean")
+    const { preferences, skin } = request.body ?? {};
+    if (preferences !== undefined && !validPreferences(preferences))
+      throw new Problem("Invalid account preferences.");
+    if (skin !== undefined && !validSkin(skin))
+      throw new Problem("Unknown app skin.");
+    if (
+      !request.body ||
+      (typeof request.body.verify !== "boolean" &&
+        !(request.body.verify === undefined && preferences !== undefined))
+    )
       throw new Problem("Invalid TLS setting.");
     const seconds = request.body.scriptTimeout;
     const editor = request.body.editor;
@@ -278,8 +294,15 @@ export function buildApp(
     )
       throw new Problem("Script timeout must be 1–60 seconds.");
     await pool.query(
-      "UPDATE users SET verify_tls=$1,script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences) WHERE id=$2",
-      [request.body.verify, user.id, seconds ?? null, editor ?? null],
+      "UPDATE users SET verify_tls=COALESCE($1,verify_tls),script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences),preferences=preferences || $5::jsonb,skin=COALESCE($6,skin) WHERE id=$2",
+      [
+        request.body.verify ?? null,
+        user.id,
+        seconds ?? null,
+        editor ?? null,
+        preferences ?? {},
+        skin ?? null,
+      ],
     );
     return reply.code(204).send();
   });

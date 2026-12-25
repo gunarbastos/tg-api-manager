@@ -1,3 +1,4 @@
+import { problem } from "./feedback";
 import { useLayoutEffect, useRef, useState } from "react";
 import themes from "daisyui/theme/object";
 import { defaultSkin, type SkinSelection } from "../../../common/api/skins";
@@ -27,7 +28,7 @@ const catalog = [defaultSkin, ...Object.keys(themes).sort()].map((id) => {
   };
 });
 
-function paint(id: string) {
+export function paint(id: string) {
   const root = document.documentElement;
   root.dataset.skin = id;
   const theme = themes[id];
@@ -43,18 +44,20 @@ function paint(id: string) {
 }
 
 export function SkinPicker({
-  initial,
+  saved,
+  setSaved,
   locked,
 }: {
-  initial: string;
+  saved: string;
+  setSaved: (id: string) => void;
   locked: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
-  const [saved, setSaved] = useState(initial);
+
   const [preview, setPreview] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+
   const current = preview ?? saved;
   useLayoutEffect(() => {
     if (locked) panel.current?.hidePopover();
@@ -63,13 +66,13 @@ export function SkinPicker({
 
   async function apply() {
     setBusy(true);
-    setError("");
+
     try {
       await api("/settings/skin", { skin: current } satisfies SkinSelection);
       setSaved(current);
       panel.current?.hidePopover();
     } catch (err) {
-      setError(errorMessage(err));
+      problem(errorMessage(err), "Couldn’t apply skin");
     } finally {
       setBusy(false);
     }
@@ -94,7 +97,6 @@ export function SkinPicker({
           if (event.newState === "closed") {
             setPreview(null);
             setFilter("all");
-            setError("");
           }
         }}
         onToggle={(event) => {
@@ -104,48 +106,13 @@ export function SkinPicker({
               ?.scrollIntoView({ block: "nearest" });
         }}
       >
-        <div className="line">
-          <h2>App skin</h2>
-          <div className="skin-filters" role="group" aria-label="Color scheme">
-            {["all", "light", "dark"].map((mode) => (
-              <button
-                key={mode}
-                aria-pressed={mode === filter}
-                onClick={() => {
-                  setFilter(mode);
-                  panel.current?.querySelector(".skin-grid")?.scrollTo(0, 0);
-                }}
-              >
-                {label(mode)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="skin-grid">
-          {catalog
-            .filter((t) => filter === "all" || filter === t.scheme)
-            .map((t) => (
-              <button
-                key={t.id}
-                aria-pressed={current === t.id}
-                disabled={busy}
-                style={{ background: t.background, color: t.text }}
-                onClick={() => {
-                  setPreview(t.id);
-                  setError("");
-                }}
-              >
-                <span>{label(t.id)}</span>
-                {current === t.id && <Icon name="check" />}
-                <span className="skin-samples" aria-hidden="true">
-                  {t.swatches.map((color, i) => (
-                    <i key={i} style={{ background: color }} />
-                  ))}
-                </span>
-              </button>
-            ))}
-        </div>
-        {error && <div role="alert">{error}</div>}
+        <SkinGrid
+          current={current}
+          busy={busy}
+          setPreview={setPreview}
+          filter={filter}
+          setFilter={setFilter}
+        />
         <footer>
           <small aria-live="polite">
             {current === saved ? "Current" : "Preview"} · {label(current)}
@@ -167,6 +134,69 @@ export function SkinPicker({
             Apply
           </button>
         </footer>
+      </div>
+    </>
+  );
+}
+export const skinNames = catalog.map((t) => label(t.id)).join(" ");
+export function SkinGrid({
+  current,
+  busy = false,
+  setPreview,
+  filter,
+  setFilter,
+}: {
+  current: string;
+  busy?: boolean;
+  setPreview: (id: string) => void;
+  filter: string;
+  setFilter: (mode: string) => void;
+}) {
+  const grid = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      {" "}
+      <div className="line">
+        <b>App skin</b>
+        <div className="skin-filters" role="group" aria-label="Color scheme">
+          {["all", "light", "dark"].map((mode) => (
+            <button
+              type="button"
+              key={mode}
+              aria-pressed={mode === filter}
+              onClick={() => {
+                setFilter(mode);
+                grid.current?.scrollTo(0, 0);
+              }}
+            >
+              {label(mode)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="skin-grid" ref={grid}>
+        {catalog
+          .filter((t) => filter === "all" || filter === t.scheme)
+          .map((t) => (
+            <button
+              type="button"
+              key={t.id}
+              aria-pressed={current === t.id}
+              disabled={busy}
+              style={{ background: t.background, color: t.text }}
+              onClick={() => {
+                setPreview(t.id);
+              }}
+            >
+              <span>{label(t.id)}</span>
+              {current === t.id && <Icon name="check" />}
+              <span className="skin-samples" aria-hidden="true">
+                {t.swatches.map((color, i) => (
+                  <i key={i} style={{ background: color }} />
+                ))}
+              </span>
+            </button>
+          ))}
       </div>
     </>
   );

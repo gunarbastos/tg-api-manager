@@ -1,8 +1,19 @@
+import { account } from "./account-preferences";
 import { invoke } from "@tauri-apps/api/core";
 import type { Client, Tab } from "./client";
 import { desktop, platform } from "./platform";
 import { slots } from "../../../common/api/payload";
 import type { Definition, Execution, Result } from "../../../common/api/rest";
+export class Cancelled extends Error {}
+export class InputFailure extends Error {
+  constructor(
+    message: string,
+    readonly pane: string,
+    readonly target = "",
+  ) {
+    super(message);
+  }
+}
 export interface Binding {
   generated?: string;
   name: string;
@@ -121,12 +132,14 @@ export function choice(
   message: string,
   accept: string,
   other?: string,
+  optOut?: "warnFileChange" | "warnDestination",
 ) {
   if (c.automation)
     return c.automation.review(
       message + " · " + accept,
       !!other && other === "Trust this destination",
     );
+  if (optOut && !account[optOut]) return Promise.resolve(1);
   return new Promise<number>((resolve) => {
     signal.throwIfAborted();
     const cancel = () => {
@@ -138,7 +151,7 @@ export function choice(
       resolve(n);
     }
     signal.addEventListener("abort", cancel, { once: true });
-    c.patch(t, { filePrompt: { message, accept, other, finish } });
+    c.patch(t, { filePrompt: { message, accept, other, finish, optOut } });
   });
 }
 async function upload(
@@ -267,8 +280,10 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
           throw Error("Scripts cannot select local files.");
         let b = bindings.get(slot);
         if (!b)
-          throw Error(
-            "Choose a file for each enabled file part before sending.",
+          throw new InputFailure(
+            "Choose a file for the missing attachment.",
+            "Body",
+            '[data-file-slot="' + CSS.escape(slot) + '"]',
           );
         if (desktop && b.generated === undefined) {
           const changed = await native<Binding | null>(c, "check", b.token);
@@ -290,8 +305,9 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
                 new Date(Number(changed.modified) / 1e6).toLocaleString(),
               "Use current file",
               "Choose another",
+              "warnFileChange",
             );
-            if (!answer) throw Error("File changed. Send cancelled.");
+            if (!answer) throw new Cancelled("File changed. Send cancelled.");
             const selected: Binding | undefined =
               answer === 1
                 ? await native<Binding>(c, "accept", b.token, {
@@ -299,7 +315,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
                     size: changed.size,
                   })
                 : (await native<Binding[]>(c, "pick"))[0];
-            if (!selected) throw Error("Selection cancelled.");
+            if (!selected) throw new Cancelled("Selection cancelled.");
             if (b.token) await native(c, "forget", b.token);
             b = selected;
             bindings.set(slot, b);
@@ -342,8 +358,11 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
             (bindings.get(changed[0] ?? "")?.origin ?? "none"),
           "Send once",
           "Trust this destination",
+          changed.every((k) => bindings.get(k)?.origin)
+            ? "warnDestination"
+            : undefined,
         );
-        if (!answer) throw Error("File transfer cancelled.");
+        if (!answer) throw new Cancelled("File transfer cancelled.");
         if (answer === 2)
           for (const k of changed) {
             const b = bindings.get(k);

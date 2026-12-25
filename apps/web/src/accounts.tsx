@@ -1,3 +1,4 @@
+import { invalid, problem, toast } from "./feedback";
 import { useState, useEffect, type SubmitEvent } from "react";
 import qr from "qrcode-generator";
 import type {
@@ -56,7 +57,7 @@ function Providers({
   send: (input: object) => void;
 }) {
   const [p, set] = useState<ProviderConfig>(blank);
-  const [error, warn] = useState("");
+
   return (
     <section>
       <h2>Authentication providers</h2>
@@ -139,7 +140,7 @@ function Providers({
               const file = e.currentTarget.files?.[0];
               if (!file) return;
               if (file.type !== "image/png" || file.size > 49152) {
-                warn("Select a PNG up to 48 KiB.");
+                invalid("Select a PNG up to 48 KiB.", 'input[type="file"]');
                 return;
               }
               const reader = new FileReader();
@@ -147,14 +148,13 @@ function Providers({
                 if (typeof reader.result === "string") {
                   const icon = reader.result;
                   set((old) => ({ ...old, icon }));
-                  warn("");
                 }
               };
               reader.readAsDataURL(file);
             }}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+
         <div className="actions">
           {p.icon && (
             <button
@@ -196,7 +196,9 @@ function Providers({
             <button
               type="button"
               onClick={() => {
-                if (confirm("Remove provider and all identity links?")) {
+                if (
+                  confirm("Remove " + p.label + " and all linked identities?")
+                ) {
                   send({ key: p.key, action: "provider", remove: true });
                   set(blank);
                 }
@@ -222,8 +224,7 @@ export function Access({
   const [info, show] = useState<Security>(),
     [directory, list] = useState<Directory>(),
     [members, people] = useState<Members>();
-  const [error, warn] = useState(""),
-    [note, report] = useState(""),
+  const [note, report] = useState(""),
     [busy, wait] = useState(false);
   const [attempt, started] = useState<OidcStart>();
   const [pair, scan] = useState<{ secret: string; uri: string }>();
@@ -232,11 +233,11 @@ export function Access({
   const [tab, select] = useState(mode);
   function run(work: () => Promise<void>) {
     wait(true);
-    warn("");
+
     report("");
     void work()
       .catch((e: unknown) => {
-        warn(errorMessage(e));
+        problem(errorMessage(e));
       })
       .finally(() => {
         wait(false);
@@ -246,7 +247,7 @@ export function Access({
     void api<Security>("/account", {})
       .then(show)
       .catch((e: unknown) => {
-        warn(errorMessage(e));
+        problem(errorMessage(e));
       });
   }, []);
   function send(body: object) {
@@ -254,9 +255,7 @@ export function Access({
       const r = await api<Partial<CodeResult>>("/admin", body);
       list(await api<Directory>("/admin", {}));
       report(
-        r.url
-          ? "Private one-time link · valid for 30 minutes\n" + r.url
-          : "Updated.",
+        r.url ? "Private one-time link · valid for 30 minutes\n" + r.url : "",
       );
     });
   }
@@ -287,18 +286,14 @@ export function Access({
       enter("");
       show(await api<Security>("/account", {}));
       if (r.codes || r.code)
-        report(
-          "Save securely now. Shown once only.\n" +
-            (r.codes?.join("\n") ?? r.code ?? ""),
-        );
-      else if (!r.uri) report("Updated.");
+        report("One-time codes\n" + (r.codes?.join("\n") ?? r.code ?? ""));
     });
   }
   function backup(restore: boolean) {
     if (
       restore &&
       !confirm(
-        "Restore a trusted backup? Matching local records will be replaced. Close other windows and save open drafts first.",
+        "Replace matching local records with this backup and reload TGAM? Unsaved edits may be lost.",
       )
     )
       return;
@@ -307,7 +302,7 @@ export function Access({
         await local<boolean>(restore ? "import-backup" : "backup", password)
       ) {
         if (restore) window.location.reload();
-        else report("Backup saved.");
+        else toast("Backup saved.");
       }
       pass("");
     });
@@ -338,7 +333,7 @@ export function Access({
               onClick={() => {
                 select(x);
                 report("");
-                warn("");
+
                 pass("");
                 enter("");
                 scan(undefined);
@@ -353,8 +348,28 @@ export function Access({
             </button>
           ))}
         </div>
-        {error && <p role="alert">{error}</p>}
-        {note && <pre role="status">{note}</pre>}
+
+        {note && (
+          <Modal
+            close={() => {
+              report("");
+            }}
+          >
+            <h2>Shown once</h2>
+            <pre>{note}</pre>
+            <footer>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  report("");
+                }}
+              >
+                Done
+              </button>
+            </footer>
+          </Modal>
+        )}
         <fieldset disabled={busy}>
           {tab === "About TGAM" && (
             <>
@@ -388,12 +403,15 @@ export function Access({
           )}
           {tab === "Backup" && (
             <>
-              <p>
-                Encrypted backup for this installation URL and account. Includes
-                local authorizations, history, saved file bindings and recovery
-                data. Original files, sessions and MCP registration are
-                excluded.
-              </p>
+              <details>
+                <summary>Backup contents</summary>
+                <p>
+                  Encrypted backup for this installation URL and account.
+                  Includes local authorizations, history, saved file bindings
+                  and recovery data. Original files, sessions and MCP
+                  registration are excluded.
+                </p>
+              </details>
               <label>
                 Backup password · at least 15 characters
                 <input
@@ -456,7 +474,9 @@ export function Access({
                       onClick={() => {
                         if (
                           confirm(
-                            "Remove access and delete this member’s private workspace overrides, TLS settings and web grants?",
+                            "Remove @" +
+                              u.username +
+                              " and delete their private workspace overrides, TLS settings and web grants?",
                           )
                         )
                           manage({ remove: u.id });
@@ -552,9 +572,6 @@ export function Access({
               </label>
               {pair && (
                 <>
-                  <p>
-                    Scan with your authenticator, or enter this key manually.
-                  </p>
                   <img alt="Authenticator setup" src={image(pair.uri)} />
                   <code>{pair.secret}</code>
                 </>

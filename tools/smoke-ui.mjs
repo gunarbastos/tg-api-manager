@@ -22,6 +22,7 @@ export async function smoke({
     throw new Error(
       "Missing " +
         description +
+        (document.querySelector(".feedback-dialog")?.textContent ?? "") +
         (document.querySelector(".mcp-button")?.textContent ?? "") +
         (document.querySelector(".mcp-panel [role=alert]")?.textContent ?? "") +
         (document.querySelector(".x-preview")?.dataset.stage ?? "") +
@@ -134,8 +135,11 @@ export async function smoke({
     return "navigation";
   }
   if (mcp && desktop) {
-    (await wait(() => button("MCP"), "MCP control")).click();
-    await wait(() => button("Enable MCP"), "Access");
+    (await wait(() => button("MCP · Off"), "MCP control")).click();
+    await wait(
+      () => el('.mcp-access [aria-label="Enable MCP"]:enabled'),
+      "Access",
+    );
     if (mcp === "test") {
       button("Agents").click();
       await wait(
@@ -159,8 +163,12 @@ export async function smoke({
         }
       }
       button("Access").click();
-      await wait(() => button("Enable MCP"), "Access");
+      await wait(
+        () => el('.mcp-access [aria-label="Enable MCP"]:enabled'),
+        "Access",
+      );
     }
+    await click('.mcp-access [aria-label="Enable MCP"]');
     if (mcp === "qa") {
       el(".mcp-panel details").open = true;
       el(".mcp-panel details input[type=checkbox]").click();
@@ -180,6 +188,16 @@ export async function smoke({
       select.value = "Original content";
       select.dispatchEvent(new Event("change", { bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 100));
+      button("Save settings").click();
+      await wait(
+        () => el(".feedback-dialog")?.textContent.includes("All workspaces"),
+        "Assisted original response warning",
+      );
+      await click(".feedback-dialog footer button:first-child");
+      await wait(
+        () => !el(".feedback-dialog") && button("Save settings"),
+        "decline unmasked access",
+      );
     }
     if (mcp === "observer" || mcp === "limits") {
       const select = (element, value) => {
@@ -195,7 +213,7 @@ export async function smoke({
         await render();
         input(".mcp-panel input[type=number]", "2");
         await render();
-        button("Enable MCP").click();
+        button("Save settings").click();
         await wait(() => button("MCP · Observer"), "Observer");
         return "pass";
       }
@@ -212,7 +230,7 @@ export async function smoke({
         ),
       "selected Full access",
     );
-    button("Enable MCP").click();
+    button("Save settings").click();
     await wait(() => button("MCP · Full access"), "Active MCP");
     // Only enabled in the disposable debug fixture. Never approve a real user session.
     if (mcp === "test")
@@ -240,6 +258,59 @@ export async function smoke({
     row.click();
     if (!desktop) return "navigation";
   }
+  await click('[aria-label="Account menu"]');
+  (await wait(() => button("Settings"), "account settings")).click();
+  await wait(() => el(".settings-pane:enabled"), "account defaults");
+  const searchSettings = '.settings input[type="search"]';
+  const navigateSettings = async (name) => {
+    (
+      await wait(
+        () =>
+          [...document.querySelectorAll(".settings nav button")].find(
+            (b) => b.textContent === name,
+          ),
+        name,
+      )
+    ).click();
+    await wait(
+      () => el('.settings nav [aria-current="page"]')?.textContent === name,
+      "active " + name,
+    );
+  };
+  const initialSkin = document.documentElement.dataset.skin;
+  await click(".settings .skin-grid button[aria-pressed=false]");
+  await wait(
+    () => document.documentElement.dataset.skin !== initialSkin,
+    "settings skin preview",
+  );
+  await navigateSettings("Warnings");
+  const prompt = el('.settings [data-category="Warnings"] input');
+  const originalPrompt = prompt.checked;
+  prompt.click();
+  input(searchSettings, "font");
+  const font = await wait(
+    () =>
+      el(".settings [role=combobox]")?.getClientRects().length &&
+      el(".settings [role=combobox]"),
+    "search across categories",
+  );
+  font.click();
+  await click(".font-picker [role=option]:nth-child(2)");
+  await wait(() => font.value === "Cascadia Code", "font selection");
+  await navigateSettings("Keybinds");
+  input(searchSettings, "Send");
+  await wait(
+    () => el(".settings .bindings")?.innerText.includes("Send"),
+    "keybind search",
+  );
+  await navigateSettings("Warnings");
+  if (prompt.checked === originalPrompt) throw Error("Lost settings draft");
+  await click(".settings > footer button");
+  await wait(
+    () =>
+      !el(".settings") && document.documentElement.dataset.skin === initialSkin,
+    "cancel settings",
+  );
   const originalSkin = document.documentElement.dataset.skin;
   await click('[aria-label="Choose app skin"]');
   const skins = document.querySelectorAll("#skins .skin-grid button");
@@ -255,6 +326,519 @@ export async function smoke({
     () => document.documentElement.dataset.skin === originalSkin,
     "restore skin",
   );
+  if (!desktop) {
+    const divider = await wait(
+      () => el('[aria-label="Collections width"]'),
+      "collection splitter",
+    );
+    const bar = el(".collection-bar");
+    const actions = [...bar.querySelectorAll("button")];
+    const labels = () =>
+      actions.filter((b) => b.querySelector("span").getClientRects().length)
+        .length;
+    key(divider, "Home");
+    await wait(
+      () => divider.getAttribute("aria-valuenow") === "200" && labels() === 0,
+      "compact collection toolbar",
+    );
+    if (
+      bar.scrollWidth > bar.clientWidth ||
+      bar.querySelector("b").offsetHeight > actions[0].offsetHeight ||
+      actions.length !== 4 ||
+      actions.some(
+        (b) =>
+          !b.querySelector("svg")?.getClientRects().length ||
+          !b.title ||
+          b.getAttribute("aria-label") !== b.title,
+      )
+    )
+      throw Error("Collection actions or heading missing at minimum width");
+    await click('.collection-actions [aria-label="New"]');
+    await wait(
+      () => button("Collection") && button("Request") && button("Environment"),
+      "compact New actions",
+    );
+    await click('.collection-actions [aria-label="New"]');
+    key(divider, "End");
+    await wait(
+      () => labels() === actions.length,
+      "expanded collection toolbar",
+    );
+    divider.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+    await wait(
+      () => labels() > 0 && labels() < actions.length,
+      "partially collapsed collection toolbar",
+    );
+  }
+  const contextMenu = async (row) => {
+    const height = el("aside").scrollHeight;
+    const native = row.dispatchEvent(
+      new window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: window.innerWidth - 1,
+        clientY: window.innerHeight - 1,
+      }),
+    );
+    const menu = await wait(() => el(".options:popover-open"), "context menu");
+    const rect = menu.getBoundingClientRect();
+    if (
+      native ||
+      el("aside").scrollHeight !== height ||
+      rect.right > window.innerWidth ||
+      rect.bottom > window.innerHeight ||
+      rect.top < 0 ||
+      rect.left < 0
+    )
+      throw Error("Context menu shifted the tree or escaped the window");
+    return menu;
+  };
+  for (const name of ["Store API", "Products", "Find products"]) {
+    const row = el('.tree-link[title="' + name + '"]');
+    const menu = await contextMenu(row);
+    if (
+      menu.getAttribute("aria-label") !== "Actions for " + name ||
+      !button("Rename or edit")
+    )
+      throw Error("Wrong tree menu");
+    if (name === "Products")
+      row.dispatchEvent(
+        new window.MouseEvent("pointerdown", { bubbles: true }),
+      );
+    else key(menu, "Escape");
+    await wait(() => !menu.isConnected, "dismiss tree menu");
+  }
+  if (!recovery) {
+    const pickItem = (name) =>
+      el('.export-tree input[aria-label="' + name + '"]');
+    await click('.collection-actions [aria-label="Export"]');
+    await wait(
+      () =>
+        pickItem("Find products")?.checked && pickItem("Development")?.checked,
+      "workspace export tree",
+    );
+    const footerLayout = () =>
+      [...document.querySelectorAll(".export-flow footer button")].map((b) => [
+        b.offsetLeft,
+        b.offsetTop,
+        b.offsetWidth,
+        b.offsetHeight,
+      ]);
+    const setupLayout = footerLayout();
+    if (
+      setupLayout.length !== 3 ||
+      !button("Back")?.disabled ||
+      button("Export file") ||
+      el(".export-options .pick input").checked
+    )
+      throw Error("Wrong export setup");
+    button("Clear selection").click();
+    await wait(
+      () => button("Review export")?.disabled,
+      "empty export selection",
+    );
+    pickItem("Products").click();
+    await wait(
+      () =>
+        pickItem("List products").checked &&
+        pickItem("Store API").indeterminate,
+      "selected folder",
+    );
+    pickItem("List products").click();
+    await wait(() => pickItem("Products").indeterminate, "partial folder");
+    await wait(
+      () =>
+        pickItem("Workspace variables")?.disabled &&
+        pickItem("Workspace variables").checked,
+      "required workspace dependency",
+    );
+    await click(".export-options .pick input");
+    await click(".export-flow footer .primary");
+    await wait(
+      () => button("Export file") && el(".export-summary"),
+      "export review",
+    );
+    if (
+      button("Back").disabled ||
+      JSON.stringify(footerLayout()) !== JSON.stringify(setupLayout)
+    )
+      throw Error("Export footer changed between steps");
+    if (
+      !el(".export-tree").textContent.includes("Find products") ||
+      el(".export-tree").textContent.includes("List products") ||
+      !el(".export-tree").textContent.includes("Required") ||
+      !el(".export-summary").textContent.includes("Sensitive values")
+    )
+      throw Error("Reviewed selection differs from requested branch");
+    await click(".export-summary button:nth-child(2)");
+    await wait(() => el(".export-flow .sensitive"), "export sensitive values");
+    button("Back").click();
+    await wait(
+      () =>
+        pickItem("Products")?.indeterminate &&
+        el(".export-options .pick input").checked,
+      "restore export settings",
+    );
+    await click(".export-flow footer button");
+    await wait(() => !el(".exchange"), "cancel export");
+    await click('[aria-label="Actions for Find products"]');
+    (await wait(() => button("Export…"), "request export menu")).click();
+    await wait(
+      () =>
+        pickItem("Find products")?.checked &&
+        !pickItem("List products").checked,
+      "export request only",
+    );
+    await click(".export-flow footer .primary");
+    await wait(() => button("Export file"), "review saved request");
+    if (el(".export-summary").textContent.includes("Sensitive values"))
+      throw Error("Sensitive review must be opt-in");
+    button("Output").click();
+    await wait(
+      () => el(".export-flow .cm-content"),
+      "inspect generated output",
+    );
+    if (!desktop) {
+      const picker = window.showSaveFilePicker;
+      try {
+        let suggested,
+          bytes,
+          saved = false;
+        window.showSaveFilePicker = async ({ suggestedName }) => {
+          await Promise.resolve();
+          suggested = suggestedName;
+          throw new window.DOMException("Cancelled", "AbortError");
+        };
+        button("Export file").click();
+        await wait(
+          () =>
+            suggested &&
+            button("Export file") &&
+            !button("Export file").disabled,
+          "cancel save picker",
+        );
+        if (
+          !suggested.endsWith(".tgam.json") ||
+          !el(".export-flow .cm-content")
+        )
+          throw Error("Picker cancellation lost export review");
+        window.showSaveFilePicker = async () => ({
+          createWritable: async () => ({
+            write: async (value) => {
+              bytes = value;
+            },
+            close: async () => {
+              saved = true;
+            },
+          }),
+        });
+        button("Export file").click();
+        await wait(() => saved && !el(".exchange"), "save reviewed export");
+        const requests = JSON.parse(
+          new window.TextDecoder().decode(bytes),
+        ).items.filter((i) => i.kind === "request");
+        if (requests.length !== 1 || requests[0].name !== "Find products")
+          throw Error("Saved the wrong requests");
+      } finally {
+        if (picker) window.showSaveFilePicker = picker;
+        else delete window.showSaveFilePicker;
+      }
+    } else await click(".export-flow footer button");
+    await wait(() => !el(".exchange"), "close export");
+  }
+  const verbStart = (name) => {
+    const range = document.createRange();
+    range.selectNodeContents(el('.tree-link[title="' + name + '"] strong'));
+    return range.getBoundingClientRect().left;
+  };
+  if (
+    verbStart("Find products") !== verbStart("List products") ||
+    verbStart("Commented QUERY") !== verbStart("Incomplete XML")
+  )
+    throw Error("Sibling request methods are misaligned");
+  for (const name of ["Store API", "Products"]) {
+    const row = '.tree-link[title="' + name + '"]';
+    await click(row);
+    await wait(
+      () =>
+        el('.open-tab[data-active="true"] button:first-child')?.textContent ===
+        name,
+      name + " tab",
+    );
+    const icon = el('.open-tab[data-active="true"] button:first-child svg');
+    if (
+      !icon?.getBoundingClientRect().width ||
+      icon.querySelector("path").getAttribute("d") !==
+        el(row + " svg path").getAttribute("d")
+    )
+      throw Error(name + " tab icon does not match the tree");
+    await click('[data-pane="Variables"]');
+    await wait(
+      () =>
+        el(".configuration .pairs[data-personal-column]") &&
+        el(".variable-heading button"),
+      name + " variable overrides",
+    );
+    await click('[aria-label="Close ' + name + '"]');
+  }
+  const activeLabel = () =>
+    el('.open-tab[data-active="true"] span')?.textContent;
+  await click('[aria-label="Examples Commented QUERY"]');
+  const books = await wait(
+    () => el('.tree-link[title="Books"]'),
+    "Books example",
+  );
+  books.click();
+  await wait(
+    () =>
+      activeLabel() === "Example · Books" &&
+      books.closest(".tree-row").dataset.active === "true" &&
+      el('.direct-example [aria-label="Example method"]')?.value === "QUERY" &&
+      el('.direct-example [aria-label="Example name"]')?.value === "Books" &&
+      !el('[aria-label="Request examples"]'),
+    "example editor",
+  );
+  if (
+    button("Send") ||
+    el('.tree-link[title="Commented QUERY"]').closest(".tree-row").dataset
+      .active === "true"
+  )
+    throw Error("Example confused with its parent request");
+  button("Response").click();
+  await wait(
+    () =>
+      el('[aria-label="Status"]')?.value === "200" &&
+      el('[aria-label="Example response"]'),
+    "example response",
+  );
+  await contextMenu(books);
+  (
+    await wait(() => button("Open parent request"), "parent request action")
+  ).click();
+  await wait(
+    () => activeLabel() === "Commented QUERY" && button("Send"),
+    "parent request tab",
+  );
+  await click('[data-pane="Swagger UI"]');
+  (
+    await wait(
+      () => button("General") && el(".category-pane nav button:last-child"),
+      "Swagger categories",
+    )
+  ).click();
+  await wait(
+    () =>
+      el('.category-pane [aria-label="Publish Books"] [aria-pressed="true"]')
+        ?.textContent === "Full" &&
+      document.querySelectorAll(
+        '.category-pane [aria-label="Publish Books"] button',
+      ).length === 4 &&
+      el('.publish-row [aria-pressed="true"] svg'),
+    "per-example publication",
+  );
+  for (const [group, choices] of [
+    ["Include in Swagger UI", ["Exclude", "Include"]],
+    ["Publish Books", ["None", "Request Only", "Response Only", "Full"]],
+  ]) {
+    const controls = el('[aria-label="' + group + '"]');
+    for (const label of choices) {
+      [...controls.querySelectorAll("button")]
+        .find((b) => b.textContent.trim() === label)
+        .click();
+      await wait(
+        () =>
+          controls.querySelectorAll('[aria-pressed="true"]').length === 1 &&
+          controls.querySelector('[aria-pressed="true"]').textContent.trim() ===
+            label,
+        group + " " + label,
+      );
+    }
+  }
+  await click('[aria-label="Edit example Books"]');
+  await wait(
+    () => el('.example-heading [aria-label="Publish Books"] .publish-marker'),
+    "example publication selector",
+  );
+  await click(".example-layout nav button");
+  await wait(
+    () => el('.publish-examples [aria-label="Publish Books"] .publish-marker'),
+    "return to Swagger UI examples",
+  );
+  await click(".crumb .preview-api");
+  await wait(
+    () => el(".preview-images input"),
+    "review managed image before preview",
+  );
+  button("Cancel").click();
+  await wait(
+    () => !el("dialog") && activeLabel() === "Commented QUERY",
+    "stay in request after cancelled preview",
+  );
+  const publicationAction = async (name) => {
+    (
+      await wait(
+        () =>
+          [...document.querySelectorAll(".category-pane button")].find(
+            (b) =>
+              b.textContent.trim() === name &&
+              b.getClientRects().length &&
+              !b.disabled,
+          ),
+        name,
+      )
+    ).click();
+  };
+  await publicationAction("General");
+  const publicPath = '[aria-label="Public path"]';
+  const pathBefore = (await wait(() => el(publicPath), "public path")).value;
+  input(publicPath, "");
+  await wait(() => el(publicPath).value === "", "cleared public path");
+  await click(".crumb .preview-api");
+  await wait(
+    () =>
+      el(".feedback-dialog")?.textContent.includes(
+        "Set a public path on Commented QUERY",
+      ),
+    "preview path error",
+  );
+  button("Set up Swagger UI").click();
+  const advance = ".setup-wizard footer .primary";
+  await wait(
+    () => el('.setup-wizard [aria-label="Commented QUERY"]')?.checked,
+    "set up the request that blocked preview",
+  );
+  await click(advance);
+  await wait(() => el(".seed-option"), "choose Swagger suggestions");
+  await click(advance);
+  await wait(
+    () => el(".seed-caption input") && el(".seed-bind"),
+    "review schema links",
+  );
+  input(".seed-caption input", "ProductQuery");
+  await wait(() => {
+    const links = [...document.querySelectorAll(".seed-bind")].map(
+      (node) => node.textContent,
+    );
+    return (
+      links.some((s) =>
+        /Request body.*application\/json.*Schema.*ProductQuery/.test(s),
+      ) &&
+      links.some((s) => /Responses.*200.*application\/json.*Schema/.test(s))
+    );
+  }, "published request and response schema destinations");
+  await click(".setup-wizard footer button:first-of-type");
+  await wait(
+    () => !el(".setup-wizard") && el(publicPath)?.value === "",
+    "cancel without editing the path",
+  );
+  await click(".crumb .preview-api");
+  await click(".feedback-dialog .primary");
+  await wait(
+    () => !el(".feedback-dialog") && el(publicPath),
+    "return to public path",
+  );
+  input(publicPath, pathBefore);
+  await wait(() => el(publicPath).value === pathBefore, "restored path");
+  await publicationAction("Servers");
+  await publicationAction("Override");
+  await wait(
+    () =>
+      el(".pub-fields .pub-line input:nth-of-type(1)") &&
+      [...document.querySelectorAll(".pub-fields input")].some((i) =>
+        i.value.startsWith("http"),
+      ),
+    "inherited server URL",
+  );
+  await publicationAction("Restore inherited");
+  await publicationAction("Security schemes");
+  await publicationAction("Add scheme");
+  await publicationAction("Security requirements");
+  await publicationAction("Require authentication");
+  await wait(() => el(".pub-check input:checked"), "required scheme");
+  await publicationAction("Inherit");
+  await publicationAction("Manage schemes");
+  await click(".pub-fields .pub-card summary");
+  await publicationAction("Remove scheme");
+  await publicationAction("Request body");
+  await publicationAction("Add media type");
+  await wait(
+    () => el(".pub-line select")?.value === "application/json",
+    "request media",
+  );
+  await publicationAction("Reset");
+  await publicationAction("Responses");
+  await publicationAction("Add response");
+  await publicationAction("Add media type");
+  await wait(
+    () =>
+      el(".pub-card input")?.value === "200" &&
+      el(".pub-line select")?.value === "application/json",
+    "response status and content",
+  );
+  await publicationAction("Remove response");
+  await click('[data-pane="Examples"]');
+  await wait(
+    () =>
+      el(
+        '[aria-label="Request examples"] [aria-current]',
+      )?.textContent.includes("Books"),
+    "example list",
+  );
+  await click('[data-pane="Body"]');
+  await click('[aria-label="Actions for Books"]');
+  (
+    await wait(
+      () => el(".options:popover-open") && button("Open as draft"),
+      "example draft action",
+    )
+  ).click();
+  await wait(
+    () => activeLabel() === "Draft · Books" && button("Send"),
+    "runnable example draft",
+  );
+  await click('[aria-label="Close Draft · Books"]');
+  (await wait(() => button("Discard"), "discard unsaved draft")).click();
+  await wait(
+    () => !el("dialog") && activeLabel() === "Commented QUERY",
+    "parent preserved",
+  );
+  await click('[aria-label="Close Commented QUERY"]');
+  await wait(() => activeLabel() === "Example · Books", "example preserved");
+  button("Response").click();
+  await wait(() => el('[aria-label="Status"]'), "reopened example response");
+  const version = el('[aria-label="Example version"]');
+  const chooseVersion = (value) => {
+    version.value = value;
+    version.dispatchEvent(new window.Event("change", { bubbles: true }));
+  };
+  chooseVersion("Public copy");
+  (
+    await wait(
+      () => button("Customize public response"),
+      "public response action",
+    )
+  ).click();
+  await wait(() => el('[aria-label="Status"]'), "public response");
+  input('[aria-label="Status"]', "201");
+  await wait(
+    () => el('[aria-label="Status"]')?.value === "201",
+    "edited public status",
+  );
+  chooseVersion("Original");
+  await wait(
+    () => el('[aria-label="Status"]')?.value === "200",
+    "original unchanged",
+  );
+  chooseVersion("Public copy");
+  await wait(
+    () => el('[aria-label="Status"]')?.value === "201",
+    "public edit preserved",
+  );
+  button("Discard public override").click();
+  await wait(() => !el(".crumb .save:enabled"), "public override removed");
+  await click('[aria-label="Close Example · Books — Commented QUERY"]');
+  await click('[aria-label="Examples Commented QUERY"]');
   await click('.tree-link[title="Find products"]');
   const method = await wait(
     () => el('[aria-label="HTTP method"]'),
@@ -319,10 +903,8 @@ export async function smoke({
         () => !previous.isConnected && button("Send") && el(".response"),
         name + " completed",
       );
-      if (el(".execution [role=alert]")?.textContent)
-        throw Error(
-          "Lab failure: " + el(".execution [role=alert]").textContent,
-        );
+      if (el(".request-outcome")?.textContent)
+        throw Error("Lab failure: " + el(".request-outcome")?.textContent);
       const result = JSON.parse(response().textContent);
       if (result.executionHost !== expected) throw Error("Wrong lab transport");
       return result;
@@ -341,6 +923,12 @@ export async function smoke({
       "highlighted comments",
     );
     const body = el('[aria-label="Request body"]');
+    const surface = body.closest(".source-edit");
+    if (
+      surface.querySelector(".code-host").clientHeight <
+      surface.clientHeight * 0.6
+    )
+      throw Error("Body editor does not fill its pane");
     const authored = readCode(body);
     if (!authored.includes("disabled")) throw Error("Comments lost from draft");
     for (const [open, close] of [
@@ -396,7 +984,7 @@ export async function smoke({
     button("Docs").click();
     const mdButton = (label) =>
       [...document.querySelectorAll(".md-editor button")].find(
-        (b) => b.textContent === label,
+        (b) => (b.getAttribute("aria-label") ?? b.textContent) === label,
       );
     await wait(
       () =>
@@ -410,11 +998,36 @@ export async function smoke({
       el(".ProseMirror script")
     )
       throw Error("Untrusted mark loaded");
+    if (
+      !el('.formatting [aria-label="Bold"] svg') ||
+      !el('.formatting [aria-label="Italic"] svg')
+    )
+      throw Error("Missing formatting tools");
     mdButton("Markdown").click();
     const sourceNode = () => el('[aria-label="Markdown source"]');
     const original = readCode(await wait(sourceNode, "Markdown source"));
     if (!original.includes("<custom") || !original.includes("price"))
       throw Error("Source lost");
+    replaceCode(
+      sourceNode(),
+      original + "\n\n![test](https://images.example.invalid/test.png)",
+    );
+    mdButton("Preview").click();
+    await wait(
+      () =>
+        el(".remote-images")?.textContent.includes("images.example.invalid") &&
+        mdButton("Load for this request"),
+      "remote content consent",
+    );
+    if (el(".ProseMirror img[src^=http]") || el(".feedback-dialog"))
+      throw Error("Unexpected remote content");
+    mdButton("Markdown").click();
+    await wait(sourceNode, "Markdown after preview");
+    mdButton("Undo").click();
+    await wait(
+      () => readCode(sourceNode()) === original,
+      "undo remote example",
+    );
     replaceCode(sourceNode(), original.replace("price", "amount"));
     await wait(
       () => el(".crumb")?.textContent.includes("Unsaved"),
@@ -507,7 +1120,9 @@ export async function smoke({
     button("Send").click();
     await wait(
       () =>
-        el(".execution [role=alert]")?.textContent.includes("Choose a file"),
+        el(".feedback-stack")?.textContent.includes("Choose a file") &&
+        el('[data-file-slot][aria-invalid="true"]') &&
+        !el(".execution [role=alert]"),
       "missing file",
     );
     if (desktop) button("Choose file").click();
@@ -566,6 +1181,15 @@ export async function smoke({
       () => response()?.textContent.includes("parts"),
       "mixed response",
     );
+    const responseSurface = el(".response .source-edit");
+    if (
+      !responseSurface ||
+      responseSurface.querySelector(".code-host").clientHeight <
+        responseSurface.clientHeight * 0.6 ||
+      !el(".response-summary .pane-actions svg") ||
+      el(".response .tabs .pane-actions").querySelectorAll("svg").length !== 2
+    )
+      throw Error("Response editor or actions missing");
     const mixed = JSON.parse(response().textContent);
     if (
       mixed.executionHost !== expected ||
@@ -598,7 +1222,7 @@ export async function smoke({
     );
     button("Cancel").click();
     await wait(
-      () => el(".execution [role=alert]")?.textContent.includes("cancelled"),
+      () => el(".request-outcome")?.textContent.includes("cancelled"),
       "cancel ongoing download",
     );
     const collection = lab ? "Interchange Lab" : "Interchange " + expected;
@@ -647,13 +1271,13 @@ export async function smoke({
       },
     };
     const confirmExchange = async (label) => {
-      if (label !== "Apply import") await click(".exchange footer input");
       (
         await wait(() => {
           const b = button(label);
           return b && !b.disabled && b;
         }, label)
       ).click();
+      if (label === "Undo import") await click(".feedback-dialog .primary");
       await wait(() => !el(".exchange"), "finished " + label);
     };
     // A long conversion log must never hide the selected conflict or URL decisions.
@@ -841,7 +1465,11 @@ export async function smoke({
       "retained URL decision and rename",
     );
     button("Sensitive values").click();
-    for (const label of ["Extract all to variables", "Clear all", "Keep all"]) {
+    for (const label of [
+      "Extract all to shared variables",
+      "Clear all",
+      "Keep all",
+    ]) {
       (await wait(() => button(label), label)).click();
       await wait(
         () => button(label)?.getAttribute("aria-pressed") === "true",
@@ -870,6 +1498,9 @@ export async function smoke({
       const env = unit("environment", "Test", key + "-env", key);
       const probe = unit("request", "Probe " + api, key + "-probe", sub.id);
       for (const i of [folder, sub, env, probe]) delete i.settings.book;
+      folder.settings.variables = [
+        { key: "region", value: "folder", enabled: true, description: "" },
+      ];
       env.settings.auth.mode = "Inherit";
       env.settings.variables = [
         { key: "region", value: api, enabled: true, description: "" },
@@ -967,11 +1598,25 @@ export async function smoke({
       const top = probe.getBoundingClientRect().top;
       row.click();
       await wait(
-        () => row.closest(".tree-row").dataset.active === "true",
-        "highlighted environment",
+        () =>
+          row.closest(".tree-row").dataset.active === "true" &&
+          el(".crumb .visibility-label") &&
+          el(".crumb .rename")?.textContent.includes("Test"),
+        "opened environment editor",
       );
       if (activeEnv().value)
         throw Error("Single click activated an environment");
+      const cell = '.configuration [aria-label="My override for region"]';
+      input(cell, "draft-only");
+      await wait(() => el(".crumb .save:enabled"), "pending inline override");
+      if (
+        el(cell).type !== "password" ||
+        el('.configuration [aria-label="Value 1"]').value !== api ||
+        el("dialog")
+      )
+        throw Error("Override affected shared field or opened a dialog");
+      input(cell, "");
+      await wait(() => el(".crumb .save:disabled"), "clear pending override");
       if (api === "North")
         row.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
       else key(row, "Enter");
@@ -997,7 +1642,7 @@ export async function smoke({
     const north = el('[aria-label="Environments for North"]').closest(
       ".environment-node",
     );
-    north.querySelector(".dots").click();
+    await contextMenu(north.querySelector(".tree-row[data-chosen]"));
     (
       await wait(() => button("Duplicate as personal"), "personal copy")
     ).click();
@@ -1014,6 +1659,39 @@ export async function smoke({
     );
     if ((await runLab("Probe North")).headers["x-region"] !== "North")
       throw Error("Private environment did not reach the request");
+    privateRow.querySelector(".tree-link").click();
+    const overrideCell = '.configuration [aria-label="My override for region"]';
+    await wait(() => el(overrideCell), "private environment row");
+    input(overrideCell, "local-north");
+    await click(".crumb .save:enabled");
+    await wait(
+      () =>
+        el(overrideCell)?.placeholder.startsWith("••") &&
+        !el(overrideCell).value &&
+        !el(".crumb .save:enabled"),
+      "private value saved and masked",
+    );
+    if (el('.configuration [aria-label="Value 1"]').value !== "North")
+      throw Error("Original value overwritten");
+    await openLab("North");
+    await click('[data-pane="Variables"]');
+    await wait(
+      () =>
+        el(overrideCell)?.placeholder.startsWith("••") &&
+        el(".variable-heading button")?.textContent.includes("North / Test"),
+      "folder shows existing private environment override",
+    );
+    if (el('.configuration [aria-label="Value 1"]').value !== "folder")
+      throw Error("Folder value overwritten");
+    input(overrideCell, "from-folder");
+    await click(".crumb .save:enabled");
+    await wait(
+      () => !el(overrideCell).value && !el(".crumb .save:enabled"),
+      "save folder override",
+    );
+    if ((await runLab("Probe North")).headers["x-region"] !== "from-folder")
+      throw Error("Folder override did not reach the request");
+    await openLab("Probe North");
     privateRow.querySelector(".dots").click();
     (
       await wait(
@@ -1041,10 +1719,10 @@ export async function smoke({
     )
       throw Error("Imported QUERY wire data");
     await click('[aria-label="Actions for ' + collection + '"]');
-    (await wait(() => button("Preview Swagger UI"), "preview action")).click();
+    await click(".options:popover-open .preview-action");
     const consent = await wait(
       () =>
-        [...document.querySelectorAll(".exchange label")]
+        [...document.querySelectorAll(".preview-images label")]
           .find((l) => l.textContent.includes("Approve image"))
           ?.querySelector("input"),
       "image consent",
@@ -1060,7 +1738,20 @@ export async function smoke({
       () => el('.x-preview[data-image="true"]'),
       "approved Swagger image",
     );
-    await click('[aria-label="Interchange options"]');
+    await click(".preview-bar .configure");
+    await wait(
+      () => el(".publication-tree .operation input:checked"),
+      "included operations",
+    );
+    await click('[aria-label="Preview Swagger UI for ' + collection + '"]');
+    await click(".preview-images input");
+    await confirmExchange("Open preview");
+    await wait(
+      () =>
+        el('.x-preview[data-ready="true"]') &&
+        document.querySelectorAll(".open-tab .swagger-icon").length === 1,
+      "reuse preview tab",
+    );
     (await wait(() => button("Import history"), "import log")).click();
     await confirmExchange("Undo import");
     await wait(
@@ -1095,6 +1786,14 @@ export async function smoke({
         ),
       "post script source",
     );
+    const scriptSurface = el(".configuration > fieldset > .source-edit");
+    if (
+      !scriptSurface ||
+      scriptSurface.querySelector(".code-host").clientHeight <
+        scriptSurface.clientHeight * 0.6 ||
+      !el(".script-tabs .pane-actions")
+    )
+      throw Error("Script editor or actions missing");
     button("Session variables").click();
     await wait(
       () => readCode(el('[aria-label="Session JSON"]'))?.includes("42"),
@@ -1212,22 +1911,31 @@ export async function smoke({
       () => button("Send") && el(".script-event.pass"),
       "post on transport deadline",
     );
+    await click(".feedback-dialog[role=alertdialog] .primary");
+    await wait(() => !el(".feedback-dialog"), "acknowledge transport deadline");
     await openLab("6 · Cancel a loop");
     button("Send").click();
     await wait(() => el(".script-report"), "running script");
     await new Promise((r) => setTimeout(r, 350));
     button("Cancel").click();
     await wait(
-      () => el(".execution [role=alert]").textContent.includes("cancelled"),
+      () => el(".request-outcome")?.textContent.includes("cancelled"),
       "script cancellation",
     );
     button("Send").click();
     await wait(
       () =>
         button("Send") &&
-        el(".execution [role=alert]").textContent.includes("timed out"),
+        el(".request-outcome")?.textContent.includes("timed out"),
       "script deadline",
     );
+    if (
+      !el(".feedback-stack")?.textContent.includes(
+        "Pre-request script failed",
+      ) ||
+      el(".feedback-dialog")
+    )
+      throw Error("Unexpected script failure presentation");
     await click('[aria-label="Send options"]');
     await click(".send-once");
     await wait(
@@ -1268,14 +1976,16 @@ export async function smoke({
         input('dialog [aria-label="Key 1"]', "state");
         input('dialog [aria-label="Value 1"]', "sample");
         const save = button("Save configuration");
-        const position = save.getBoundingClientRect().top;
         save.click();
         await wait(
-          () => el("dialog [role=alert]")?.textContent.includes("Managed"),
+          () =>
+            el('dialog [aria-label="Key 1"][aria-invalid="true"]') &&
+            el("dialog .feedback-toast")?.textContent.includes(
+              "parameter name",
+            ) &&
+            !el(".feedback-dialog"),
           "reserved parameter error",
         );
-        if (save.getBoundingClientRect().top !== position)
-          throw Error("Validation displaced controls");
         input('dialog [aria-label="Key 1"]', "audience");
         save.click();
         await wait(
@@ -1406,15 +2116,31 @@ export async function smoke({
     button("Send").click();
     (await wait(() => button("Cancel"), "cancel")).click();
     await wait(
-      () => el(".execution [role=alert]").textContent.includes("cancelled"),
+      () => el(".request-outcome")?.textContent.includes("cancelled"),
       "cancellation",
+    );
+    const slowMethod = el('[aria-label="HTTP method"]');
+    slowMethod.value = "POST";
+    slowMethod.dispatchEvent(new Event("change", { bubbles: true }));
+    button("Send").click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    (await wait(() => button("Cancel"), "cancel POST")).click();
+    await wait(
+      () => el(".feedback-dialog")?.textContent.includes("Keep waiting"),
+      "warn before cancel",
+    );
+    await click(".feedback-dialog .primary");
+    await wait(
+      () => el(".request-outcome")?.textContent.includes("cancelled"),
+      "cancel POST confirmed",
     );
     input(".execution input", "1");
     button("Send").click();
     await wait(
-      () => el(".execution [role=alert]").textContent.includes("timed out"),
+      () => el(".request-outcome")?.textContent.includes("timed out"),
       "timeout",
     );
+    await click(".feedback-dialog[role=alertdialog] .primary");
     input('[aria-label="Request URL"]', "{{baseUrl}}/retained");
   }
   if (recovery === "draft") {
