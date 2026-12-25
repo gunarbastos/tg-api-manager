@@ -443,6 +443,14 @@ export async function smoke({
         pickItem("Find products")?.checked && pickItem("Development")?.checked,
       "workspace export tree",
     );
+    const nativeOptions = [...el(".export-options select").options].filter(
+      (o) => o.value.startsWith("TGAM"),
+    );
+    if (
+      nativeOptions.length !== 1 ||
+      nativeOptions[0].value !== "TGAM Native JSON"
+    )
+      throw Error("Unexpected native export options");
     const footerLayout = () =>
       [...document.querySelectorAll(".export-flow footer button")].map((b) => [
         b.offsetLeft,
@@ -560,9 +568,10 @@ export async function smoke({
         });
         button("Export file").click();
         await wait(() => saved && !el(".exchange"), "save reviewed export");
-        const requests = JSON.parse(
-          new window.TextDecoder().decode(bytes),
-        ).items.filter((i) => i.kind === "request");
+        const packet = JSON.parse(new window.TextDecoder().decode(bytes));
+        if (packet.format !== "TGAM" || packet.version !== "1.3")
+          throw Error("Incorrect TGAM Native JSON header");
+        const requests = packet.items.filter((i) => i.kind === "request");
         if (requests.length !== 1 || requests[0].name !== "Find products")
           throw Error("Saved the wrong requests");
       } finally {

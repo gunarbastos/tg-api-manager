@@ -1,6 +1,7 @@
 import { languageChoices, languageDefaults } from "./languages.js";
+export const nativeFormat = "TGAM Native JSON";
 export const formats = [
-  "TGAM Native JSON",
+  nativeFormat,
   "Postman Collection 2.1",
   "Postman Environment",
   "Requestly Collection 1.0.0",
@@ -8,9 +9,6 @@ export const formats = [
   "OpenAPI 3.2.0",
   "OpenAPI 3.1.0",
   "Swagger UI ZIP",
-  "TGAM Native JSON 1.2",
-  "TGAM Native JSON 1.1",
-  "TGAM Native JSON 1.0",
 ] as const;
 const requestTabs = [
   "Params",
@@ -65,7 +63,7 @@ export const accountDefaults: AccountPreferences = {
   otherTab: "Body",
   containerTab: "Headers",
   response: "Raw",
-  format: formats[0],
+  format: nativeFormat,
   grouping: "Tags",
 };
 export function validPreferences(

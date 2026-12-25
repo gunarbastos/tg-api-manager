@@ -288,10 +288,11 @@ export const messages = {
   "Bearer token": ["Token portador", "ベアラートークン"],
   Before: ["Antes", "前"],
   Binary: ["Binário", "バイナリ"],
-  "Binary source cannot be represented here. Use Native 1.1 or exclude it.": [
-    "O código-fonte binário não pode ser exibido aqui. Use o Native 1.1 ou exclua-o.",
-    "バイナリソースはここでは表現できません。Native 1.1を使用するか、除外してください。",
-  ],
+  "Binary source cannot be represented here. Use TGAM Native JSON or exclude it.":
+    [
+      "Este formato não suporta a origem dos dados binários. Use TGAM Native JSON ou exclua o item.",
+      "バイナリソースはここでは表現できません。TGAM Native JSON を使用するか、除外してください。",
+    ],
   "Binary upload expected.": [
     "É esperado o envio de um arquivo binário.",
     "バイナリデータのアップロードが必要です。",
@@ -1391,10 +1392,10 @@ export const messages = {
   ],
   "Export review": ["Revisão da exportação", "エクスポート内容の確認"],
   "Export saved": ["Exportação salva", "エクスポートを保存しました"],
-  "Export selected item IDs or workspace. format: TGAM Native JSON, Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.":
+  "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.":
     [
-      "Exporte os IDs dos itens selecionados ou o conteúdo do espaço de trabalho. Formatos disponíveis: TGAM Native JSON, Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP.",
-      "選択したアイテムIDまたはワークスペースをエクスポートします。形式はTGAM Native JSON、Postman Collection 2.1、Requestly Collection 1.0.0、Postman Environment、Requestly Environment、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。",
+      "Exporte os itens selecionados por ID ou o espaço de trabalho. TGAM Native JSON sempre usa a versão atual. Outros formatos disponíveis incluem Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP.",
+      "ID で選択した項目またはワークスペースをエクスポートします。TGAM Native JSON は常に現行バージョンで出力されます。その他の形式はPostman Collection 2.1、Requestly Collection 1.0.0、Postman Environment、Requestly Environment、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。",
     ],
   "Export the saved version?": [
     "Exportar a versão salva?",
@@ -2389,10 +2390,10 @@ export const messages = {
   "Move to…": ["Mover para…", "「…に移動」…"],
   "Move up": ["Mover para cima", "上に移動"],
   "Multipart rows": ["Linhas multipart", "マルチパート行"],
-  "Multipart settings cannot be represented. Use Native 1.1 or exclude this item.":
+  "Multipart settings cannot be represented. Use TGAM Native JSON or exclude this item.":
     [
-      "As configurações de múltiplos arquivos não podem ser representadas. Use o método Native 1.1 ou exclua este item.",
-      "マルチパート設定は表現できません。Native 1.1を使用するか、この項目を除外してください。",
+      "Este formato não suporta as configurações multipart. Use TGAM Native JSON ou exclua este item.",
+      "マルチパート設定は表現できません。TGAM Native JSON を使用するか、この項目を除外してください。",
     ],
   "Multiple collections. Choose the destination for each unassigned environment.":
     [
@@ -2816,10 +2817,10 @@ export const messages = {
     "JSONを解析し、失敗した場合は例外をスローする",
   ],
   "Parse response": ["Analisar resposta", "レスポンスを解析する"],
-  "Parse supplied sources [{name,content}] locally. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.":
+  "Parse supplied sources [{name,content}] locally. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.":
     [
-      "Analise localmente as fontes fornecidas [{name, content}]. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Revisualize o conteúdo para resolver quaisquer conflitos.",
-      "指定されたソース〔{name, content}〕をローカルで解析します。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。整合性の問題がある場合は、再度レビューを行って解決してください。",
+      "Analise localmente as fontes fornecidas [{name, content}]. O TGAM detecta automaticamente a versão do arquivo nativo. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Revisualize o conteúdo para resolver quaisquer conflitos.",
+      "指定されたソース〔{name, content}〕をローカルで解析します。TGAM Native JSON のバージョンは自動的に検出されます。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。整合性の問題がある場合は、再度レビューを行って解決してください。",
     ],
   "Parsing exceeded 30 seconds. Select fewer files.": [
     "A análise dos arquivos demorou mais de 30 segundos. Selecione menos arquivos.",
@@ -4829,7 +4830,6 @@ export const messages = {
   "editor settings": ["configurações do editor", "エディタ設定"],
   eligible: ["elegível", "適格"],
   environment: ["ambiente", "環境"],
-  "environment scope": ["escopo do ambiente", "環境範囲"],
   environments: ["ambientes", "環境設定"],
   error: ["erro", "エラー"],
   example: ["exemplo", "例"],
@@ -4918,7 +4918,6 @@ export const messages = {
   "review sensitive values": ["Revisar valores sensíveis", "機密値の確認"],
   row: ["linha", "行"],
   "scheme name": ["nome do esquema", "スキーム名"],
-  "scoped environment": ["Ambiente delimitado", "スコープ設定された環境"],
   script: ["script", "スクリプト"],
   selected: ["selecionado", "選択済み"],
   server: ["servidor", "サーバー"],
@@ -5012,10 +5011,6 @@ export const messages = {
     "· As regras de cabeçalho herdadas foram omitidas.",
     "· 継承されたヘッダールールは省略されています。",
   ],
-  "· JSON comment removal requires TGAM Native 1.2.": [
-    "· A remoção de comentários em JSON requer o TGAM Native 1.2.",
-    "· JSON内のコメントを削除するには、TGAM Native 1.2が必要です。",
-  ],
   "· JSON comments removed from export.": [
     "· Os comentários em JSON são removidos na exportação.",
     "· エクスポート時にJSON内のコメントが削除されます。",
@@ -5030,10 +5025,6 @@ export const messages = {
     "· ローカルファイルおよび元のソースコードは省略しています。",
   ],
   "· MCP companion": ["· Companheiro do MCP", "· MCPコンパニオン"],
-  "· Managed images require TGAM Native 1.2.": [
-    "· As imagens gerenciadas requerem o TGAM Native 1.2.",
-    "· Managed Imagesの利用にはTGAM Native 1.2が必要です。",
-  ],
   "· Missing from request": [
     "· Faltando na requisição",
     "· リクエストに含まれていない",
@@ -5042,15 +5033,20 @@ export const messages = {
     "· Faltando no exemplo",
     "· サンプルから欠落している",
   ],
-  "· New payloads require TGAM Native 1.1.": [
-    "· Novos payloads requerem o TGAM Native 1.1.",
-    "· 新しいペイロードを使用するには、TGAM Native 1.1が必要です。",
-  ],
   "· OAuth grant and secret excluded.": [
     "· O acesso via OAuth, bem como o código secreto, não estão incluídos.",
     "· OAuth認証に必要なグラント情報およびシークレット情報は含まれていません。",
   ],
   "· Off": ["· Desativado", "· オフ"],
+  "· Environment scope omitted. Use TGAM Native JSON to preserve ownership.": [
+    "· O escopo do ambiente foi omitido. Use TGAM Native JSON para manter o vínculo com a coleção ou pasta.",
+    "· 環境のスコープが省略されました。コレクションやフォルダーとの関連付けを保持するには TGAM Native JSON を使用してください。",
+  ],
+  "· A scoped environment was omitted. Use TGAM Native JSON to preserve ownership.":
+    [
+      "· Um ambiente de coleção ou pasta foi omitido. Use TGAM Native JSON para manter o vínculo.",
+      "· コレクションまたはフォルダーに属する環境が省略されました。関連付けを保持するには TGAM Native JSON を使用してください。",
+    ],
   "· Parent omitted.": ["· Pai omitido.", "· 親要素は省略されています。"],
   "· Post-response": ["· Resposta pós-envio", "· レスポンス送信後"],
   "· Pre-request": ["· Requisição prévia", "· リクエスト前処理"],
@@ -5064,10 +5060,6 @@ export const messages = {
     "· スクリプト実行時に1回再試行",
   ],
   "· Revision": ["· Revisão", "· リビジョン"],
-  "· Scoped environments require TGAM Native 1.3.": [
-    "· Ambientes com escopo específico requerem o TGAM Native 1.3.",
-    "· スコープ設定された環境では、TGAM Native 1.3が必要です。",
-  ],
   "· Script omitted.": [
     "· Esboço omitido.",
     "· スクリプトは省略されています。",

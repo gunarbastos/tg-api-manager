@@ -21,8 +21,8 @@ import type { Snapshot, Unit } from "../../../../common/api/interchange";
 import { hierarchy, publish, type PublicationReporter } from "./spec";
 import { json, type Obj } from "./data";
 
-import { formats } from "../../../../common/api/preferences";
-export { formats };
+import { formats, nativeFormat } from "../../../../common/api/preferences";
+export { formats, nativeFormat };
 export type Format = (typeof formats)[number];
 export interface ExportOptions {
   format: Format;
@@ -35,7 +35,7 @@ export interface ExportOptions {
   assetZip?: boolean;
 }
 export const initial: ExportOptions = {
-  format: formats[0],
+  format: nativeFormat,
   yaml: false,
   strategy: "Preserve hierarchy",
   registration: "",
@@ -115,14 +115,12 @@ export function selectItems(
       if (e.auth) settings.auth = e.auth.config;
       settings.variables = [];
     }
-    if (u.kind === "environment" && u.parent && !opts.format.startsWith("TGAM"))
+    if (u.kind === "environment" && u.parent && opts.format !== nativeFormat)
       warn(
         u.name +
-          " · " +
           (opts.format.endsWith("Environment")
-            ? "environment scope"
-            : "scoped environment") +
-          " omitted. Use TGAM Native 1.3 to preserve ownership.",
+            ? " · Environment scope omitted. Use TGAM Native JSON to preserve ownership."
+            : " · A scoped environment was omitted. Use TGAM Native JSON to preserve ownership."),
         u.id,
       );
     if (u.parent && !inc.has(u.parent)) {
@@ -135,7 +133,7 @@ export function selectItems(
       settings.auth = { mode: "No Auth", key: "", value: "", query: false };
       (settings.book ??= {}).unsupportedAuth = "OAuth configuration omitted";
     }
-    if (!opts.format.startsWith("TGAM")) {
+    if (opts.format !== nativeFormat) {
       const publishing =
         opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
       const requests = (b?.examples ?? []).flatMap((e) =>
@@ -546,6 +544,7 @@ export function compileDocument(
   review: (items: Unit[]) => Unit[] = (items) => items,
   report?: PublicationReporter,
 ) {
+  if (!formats.includes(opts.format)) throw Error("Unsupported export format.");
   const issues: string[] = [];
   // Preserve the string list used by preview and MCP. A shared notice may
   // belong to several operations, even when their display names coincide.
@@ -586,7 +585,7 @@ export function compileDocument(
     assets = pictures(data, items, warn, publication.owners);
     operations = publication.operations;
     included = publication.included;
-  } else if (opts.format.startsWith("TGAM Native")) {
+  } else if (opts.format === nativeFormat) {
     included = new Set(items.map((u) => u.id));
     const packet = pack(
       {
@@ -597,54 +596,6 @@ export function compileDocument(
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
-    const blockers: string[] = [];
-    if (opts.format !== "TGAM Native JSON")
-      for (const unit of packet.items) {
-        if (unit.kind === "environment" && unit.parent)
-          blockers.push(
-            unit.name + " · Scoped environments require TGAM Native 1.3.",
-          );
-      }
-    if (opts.format.endsWith("1.2")) packet.version = "1.2";
-    if (opts.format.endsWith("1.1") || opts.format.endsWith("1.0")) {
-      for (const u of packet.items) {
-        const b = u.settings.book;
-        if (Object.keys(b?.assets ?? {}).length)
-          blockers.push(u.name + " · Managed images require TGAM Native 1.2.");
-        if (b) delete b.assets;
-        for (const d of [
-          u.request,
-          ...(b?.examples ?? []).flatMap((e) => [
-            e.input?.request,
-            e.publicInput?.request,
-          ]),
-        ]) {
-          if (d?.stripComments)
-            blockers.push(
-              u.name + " · JSON comment removal requires TGAM Native 1.2.",
-            );
-          if (d) delete d.stripComments;
-        }
-      }
-      packet.version = "1.1";
-    }
-    if (opts.format.endsWith("1.0")) {
-      for (const i of packet.items)
-        if (
-          i.request.payload ||
-          i.settings.book?.originalBody ||
-          i.settings.book?.examples?.some(
-            (e) =>
-              e.input?.request.payload ||
-              e.publicInput?.request.payload ||
-              e.output?.bytes !== undefined ||
-              e.publicOutput?.bytes !== undefined,
-          )
-        )
-          blockers.push(i.name + " · New payloads require TGAM Native 1.1.");
-      packet.version = "1.0";
-    }
-    if (blockers.length) throw Error([...new Set(blockers)].join("\n"));
     data = packet;
   } else {
     data = foreign(items, opts, issues, impacts);
@@ -677,7 +628,7 @@ export function compileDocument(
         ? "zip"
         : yaml
           ? "yaml"
-          : opts.format.startsWith("TGAM Native")
+          : opts.format === nativeFormat
             ? "tgam.json"
             : "json",
   };

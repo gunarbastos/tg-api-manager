@@ -138,7 +138,7 @@ export interface PreviewRow {
 }
 export function plan(
   s: Snapshot,
-  p: Packet,
+  p: Pick<Packet, "items" | "source" | "complete">,
   choices: Decisions,
   assigned: Map<string, string>,
   activate = false,

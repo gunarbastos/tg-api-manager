@@ -1835,6 +1835,44 @@ void test("app skins persist per account independently of other settings", async
   assert.deepEqual(await settings(alice), { ...before, verify: false, editor });
 });
 
+void test("native export migration changes only retired defaults and preserves personal settings", async (t) => {
+  const { db } = await instance(t);
+  const settings = {
+    applicationLanguage: "ja-JP",
+    timeout: 45,
+    warnPublish: false,
+  };
+  const current = { ...settings, format: "TGAM Native JSON" };
+  const other = { ...settings, format: "OpenAPI 3.2.0" };
+  const cases = [
+    { ...settings, format: "TGAM Native JSON 1.0" },
+    { ...settings, format: "TGAM Native JSON 1.1" },
+    { ...settings, format: "TGAM Native JSON 1.2" },
+    current,
+    other,
+    settings,
+  ];
+  for (const [i, preferences] of cases.entries()) {
+    await db.query(
+      "INSERT INTO users(username, display_name, password_hash, preferences) VALUES ($1, 'Migration', 'unused', $2)",
+      ["migration" + String(i), preferences],
+    );
+  }
+  await db.query(
+    await readFile(
+      new URL("../../migrations/018_native_export_format.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  const { rows } = await db.query<{ preferences: unknown }>(
+    "SELECT preferences FROM users WHERE username LIKE 'migration%' ORDER BY username",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.preferences),
+    [current, current, current, current, other, settings],
+  );
+});
+
 void test("account defaults and individual warning choices merge only for the signed-in user", async (t) => {
   const { alice, bob, post, get, login } = await sharedFixture(t);
   const read = async (cookie: string) =>
@@ -1882,6 +1920,7 @@ void test("account defaults and individual warning choices merge only for the si
     { loadRemote: true },
     { allow: "*" },
     { format: "other" },
+    { format: "TGAM Native JSON 1.2" },
   ])
     assert.equal(
       (await post("/settings", { preferences: bad }, alice)).statusCode,

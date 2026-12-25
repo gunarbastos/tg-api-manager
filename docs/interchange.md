@@ -56,15 +56,15 @@ ask for confirmation. **Cancel** leaves the workspace untouched.
 
 ## Format choices
 
-| Files                   | Read                  | Write                                   | What to expect                                                                                                                                                                       |
-| ----------------------- | --------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0 through 1.3       | 1.3 default, compatible 1.0 through 1.2 | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
-| Postman Collection JSON | 2.0, 2.1              | 2.1                                     | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                                   | Records and environments. Exclude QUERY or use Native. Check example and script limitations in the export log.                                                                       |
-| Environment JSON        | Postman and Requestly | Postman and Requestly                   | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
-| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default             | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
-| Swagger JSON or YAML    | 2.0                   | —                                       | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
-| Swagger UI              | —                     | Static ZIP                              | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
+| Files                   | Read                  | Write                       | What to expect                                                                                                                                                                       |
+| ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TGAM Native JSON        | 1.0 through 1.3       | 1.3                         | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
+| Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Check example and script limitations in the export log.                                                                       |
+| Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
+| Swagger JSON or YAML    | 2.0                   | —                           | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
+| Swagger UI              | —                     | Static ZIP                  | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
 
 The [OpenAPI specification](https://spec.openapis.org/oas/v3.2.0.html)
 defines an API description, including the query operation. A collection can
@@ -82,12 +82,17 @@ Long descriptions move to internal Markdown. File selections remain unbound.
 Review any [script conversion warnings](script-conversion.md). Shared
 environment writes target the selected environment.
 Requestly export continues to use the 1.0.0 records shape.
-Use Native to resume work in TGAM. IDs, revisions, generated defaults and
-formatting can differ after import.
+
+Choose **TGAM Native JSON** to resume work in TGAM. Every new file includes
+`"format": "TGAM"` and `"version": "1.3"` at the top level. Import detects
+versions 1.0 through 1.3 automatically. Re-exporting an older document writes
+the current version. Saved defaults for older native versions switch to
+**TGAM Native JSON** without changing other preferences.
+IDs, revisions, generated defaults and formatting can differ after import.
 
 ## Environment ownership
 
-Native 1.3 preserves collection and folder environments, including nested environments in a branch export. Repeat imports merge changes to the parent separately from variable edits. Review conflicting moves under **parent**. Personal selections and credentials stay private. Earlier Native versions support workspace environments only. Use 1.3 to export scoped environments.
+Native 1.3 preserves collection and folder environments, including nested environments in a branch export. Repeat imports merge changes to the parent separately from variable edits. Review conflicting moves under **parent**. Personal selections and credentials stay private. Earlier Native versions support workspace environments only.
 
 Requestly and Postman environments default to the imported collection. If all requests are under one top-level folder, that folder owns the environments. For separate environment files, select a destination. When several collections are possible, review the parent on each environment before applying. External exports warn when scope is lost.
 
@@ -225,9 +230,9 @@ document. API access control belongs on the target.
 
 ## Payload portability
 
-Use Native 1.1 or later for repeated names, explicit framing, disabled parts,
-inline hex, per-part headers, original source and examples. The 1.0 option
-refuses definitions requiring 1.1. Slot IDs survive a Native round trip.
+Use TGAM Native JSON for repeated names, explicit framing, disabled parts,
+inline hex, per-part headers, original source and examples. Slot IDs survive
+a native round trip.
 Imports still use workspace identity, version checks and conflict review.
 Do not infer attachment identity from a matching name, ID or file path.
 A saved revision changed by another client requires fresh file selection.
@@ -259,7 +264,7 @@ validate exact multipart framing.
 
 ## Advanced editing and publication
 
-Native 1.2 carries the original Markdown, assets and per-request JSON comment preference, including examples. Previous versions still import. Legacy export rejects managed images and enabled comment stripping. For external formats review **Source** or **Effective**. Effective removes enabled JSON comments from the outgoing copy before conversion. A literal body can contain disabled values or secrets. OpenAPI JSON examples must parse and retain their token spelling. Duplicate keys or a lossy number conversion require a reviewed alternative. No export changes a saved request.
+TGAM Native JSON carries the original Markdown, assets and per-request JSON comment preference, including examples. For external formats review **Source** or **Effective**. Effective removes enabled JSON comments from the outgoing copy before conversion. A literal body can contain disabled values or secrets. OpenAPI JSON examples must parse and retain their token spelling. Duplicate keys or a lossy number conversion require a reviewed alternative. No export changes a saved request.
 
 Keep the internal and public fields independent. Use **More → Copy from** for an explicit, reviewed replacement. Images attached to an item are available to workspace members. Internal denotes audience, not an access control boundary. A full Native backup can contain unused or internal attachments. Public output follows the selected publication fields. Review each referenced managed image before preview or export. Data images embedded in public Markdown also require review. SVG is unsupported. Remote images are never fetched for an export.
 

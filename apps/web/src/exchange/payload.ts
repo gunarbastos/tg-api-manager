@@ -60,7 +60,7 @@ export function external(d: Definition, rq: boolean) {
   if (d.mode === "Binary" && p) {
     if (p.source === "Hex" || rq)
       throw Error(
-        "Binary source cannot be represented here. Use Native 1.1 or exclude it.",
+        "Binary source cannot be represented here. Use TGAM Native JSON or exclude it.",
       );
     return { mode: "file", file: { src: null } };
   }
@@ -78,7 +78,7 @@ export function external(d: Definition, rq: boolean) {
     )
   )
     throw Error(
-      "Multipart settings cannot be represented. Use Native 1.1 or exclude this item.",
+      "Multipart settings cannot be represented. Use TGAM Native JSON or exclude this item.",
     );
   const formdata = p.parts.map((r, i) => ({
     key: r.key,

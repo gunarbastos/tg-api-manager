@@ -352,14 +352,28 @@ try {
       assert.match(blocked.error, /Review images in the TGAM export dialog/);
     }
     const native = await call("export_definitions", { ids });
-    assert.equal(JSON.parse(native.content).version, "1.3");
+    const packet = JSON.parse(native.content);
+    assert.equal(packet.format, "TGAM");
+    assert.equal(packet.version, "1.3");
+    const retired = await call(
+      "export_definitions",
+      { ids, format: "TGAM Native JSON 1.2" },
+      true,
+    );
+    assert.match(retired.error, /Unsupported export format/);
     assert.match(native.content, /neverResolve/);
     const exported = await call("export_definitions", { ids: [id, parent] });
     assert.match(exported.content, /QUERY/);
-    const parsed = await call("preview_import", {
-      sources: [{ name: "check.json", content: exported.content }],
-    });
-    assert.ok(parsed.details || parsed.page);
+    for (const version of ["1.0", "1.1", "1.2", "1.3"]) {
+      const content = JSON.stringify({
+        ...JSON.parse(exported.content),
+        version,
+      });
+      const parsed = await call("preview_import", {
+        sources: [{ name: "check.json", content }],
+      });
+      assert.ok(parsed.details?.length || parsed.page);
+    }
     assert.ok(
       (await call("list_history")).items.some((h) => h.mcp === run.run),
     );

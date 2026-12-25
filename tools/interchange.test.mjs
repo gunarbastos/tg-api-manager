@@ -20,7 +20,7 @@ const { defaults } = await load("data");
 const { translate, validate } = await load("convert");
 const { scan, applyReview } = await load("review");
 globalThis.window = {};
-const { generate, initial, download } = await load("write");
+const { generate, initial, download, formats } = await load("write");
 const setup = await load("setup");
 const swagger = await load("../mcp/swagger");
 const { reviewSetup, assertFresh, checkDraftPlan } = await load(
@@ -102,6 +102,70 @@ const snapshot = {
 const ids = new Set(snapshot.items.map((x) => x.id));
 const output = (format, extra = {}) =>
   generate(snapshot, ids, { ...initial, format, ...extra });
+test("native export has a single current format in the app and MCP", async () => {
+  const { output: exportDefinitions } = await load("../mcp/exchange");
+  const format = "TGAM Native JSON";
+  assert.deepEqual(
+    formats.filter((f) => f.startsWith("TGAM")),
+    [format],
+  );
+  assert.equal(initial.format, format);
+  for (const args of [{}, { format }]) {
+    const result = await exportDefinitions(snapshot, args);
+    const doc = JSON.parse(result.content);
+    assert.equal(result.extension, "tgam.json");
+    assert.equal(doc.format, "TGAM");
+    assert.equal(doc.version, "1.3");
+  }
+  for (const version of ["1.0", "1.1", "1.2"]) {
+    const retired = format + " " + version;
+    assert.throws(() => output(retired), /Unsupported export format/);
+    await assert.rejects(
+      exportDefinitions(snapshot, { format: retired }),
+      /Unsupported export format/,
+    );
+  }
+});
+
+test("native imports detect versions 1.0 through 1.3 and always re-export as 1.3", () => {
+  const sample = JSON.parse(files["01-lab.tgam.json"]);
+  const parse = (version) =>
+    read(
+      [
+        {
+          name: "collection.json",
+          content: JSON.stringify({ ...sample, version }),
+        },
+      ],
+      defaults,
+    );
+  for (const version of ["1.0", "1.1", "1.2", "1.3"]) {
+    const batch = parse(version);
+    assert.equal(batch.source, sample.source);
+    assert.deepEqual(batch.items, sample.items);
+    const { output: imported } = plan(blank, batch, {}, new Map());
+    const items = [...blank.items, ...imported.changes];
+    const result = generate(
+      { ...blank, items, links: imported.links },
+      new Set(items.map((i) => i.id)),
+      initial,
+    );
+    const doc = JSON.parse(result.source);
+    assert.equal(doc.format, "TGAM");
+    assert.equal(doc.version, "1.3");
+    assert.equal(doc.items.length, items.length);
+    assert.deepEqual(
+      read([{ name: "roundtrip.tgam.json", content: result.source }], defaults)
+        .items,
+      doc.items,
+    );
+  }
+  for (const version of [undefined, 1.3, "1.4"]) {
+    const batch = parse(version);
+    assert.equal(batch.items.length, 0);
+    assert.match(batch.issues.join(" "), /Unsupported TGAM document/);
+  }
+});
 test("preview links and path fixes identify the right request even when names match", async () => {
   const { OperationError } = await load("spec");
   const items = ["collection", "request", "request"].map((kind, i) => ({
@@ -392,7 +456,6 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
   const packet = { items: [...blank.items, ...items], links: [], version: 1 },
     selected = new Set(items.map((x) => x.id));
   const write = (format) => generate(packet, selected, { ...initial, format });
-  assert.throws(() => write("TGAM Native JSON 1.0"), /1.1/);
   for (const format of [
     "TGAM Native JSON",
     "Postman Collection 2.1",
@@ -429,7 +492,7 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
   );
 });
 
-test("Native 1.2 preserves JSON comments and image identity, public ZIP contains only referenced images", async () => {
+test("Native JSON preserves comments and image identity, public ZIP contains only referenced images", async () => {
   const copy = structuredClone(snapshot);
   const request = copy.items[3];
   const image = "assets/00000000-0000-0000-0000-000000000001.gif",
@@ -446,7 +509,6 @@ test("Native 1.2 preserves JSON comments and image identity, public ZIP contains
   request.request.body = '/* disabled */ {"v":1}';
   const write = (format, extra = {}) =>
     generate(copy, ids, { ...initial, format, ...extra });
-  assert.throws(() => write("TGAM Native JSON 1.1"), /1.2/);
   const native = write("TGAM Native JSON");
   const imported = read(
     [{ name: "editing.tgam.json", content: native.source }],
@@ -1040,11 +1102,17 @@ test("scoped environments retain identity and merge moves independently of edits
     exported.data.items.map((i) => i.id),
     ["ws", "root", "a", "env"],
   );
-  assert.throws(
-    () =>
-      generate(s, selection, { ...initial, format: "TGAM Native JSON 1.2" }),
-    /1.3/,
+  const older = read(
+    [
+      {
+        name: "older.json",
+        content: JSON.stringify({ ...exported.data, version: "1.2" }),
+      },
+    ],
+    defaults,
   );
+  assert.equal(older.items.length, 0);
+  assert.match(older.issues.join(" "), /Invalid native definition/);
   const foreign = generate(s, selection, {
     ...initial,
     format: "Postman Collection 2.1",

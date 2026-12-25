@@ -580,14 +580,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     () =>
       attempt(() =>
         snapshot && reviewed
-          ? plan(
-              snapshot,
-              { ...reviewed, version: "1.3", format: "TGAM" },
-              choices,
-              assigned,
-              true,
-              destination,
-            )
+          ? plan(snapshot, reviewed, choices, assigned, true, destination)
           : undefined,
       ),
     [snapshot, reviewed, choices, assigned, destination],
@@ -695,14 +688,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
         const next = attempt(
           () =>
             reviewed &&
-            plan(
-              fresh,
-              { ...reviewed, format: "TGAM", version: "1.3" },
-              choices,
-              assigned,
-              true,
-              destination,
-            ),
+            plan(fresh, reviewed, choices, assigned, true, destination),
         ).result;
         const retained = { ...choices };
         for (const r of next?.rows ?? []) {

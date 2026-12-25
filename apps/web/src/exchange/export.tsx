@@ -19,6 +19,7 @@ import {
   formats,
   generate,
   initial,
+  nativeFormat,
   portable,
   requiredItems,
   selectItems,
@@ -99,7 +100,7 @@ export function ExportFlow({
   }, [picked, items, settings.omit]);
   const required = useMemo(
     () =>
-      settings.format.startsWith("TGAM")
+      settings.format === nativeFormat
         ? requiredItems(items, selected, settings)
         : undefined,
     [items, selected, settings],
@@ -404,7 +405,7 @@ export function ExportFlow({
                 reset();
                 inspect(on);
               })}
-              {!settings.format.startsWith("TGAM") && (
+              {settings.format !== nativeFormat && (
                 <label>
                   {tr("JSON comments")}{" "}
                   {select(
@@ -443,7 +444,7 @@ export function ExportFlow({
                         },
                       )}
                     </label>
-                    {!settings.format.startsWith("TGAM") && (
+                    {settings.format !== nativeFormat && (
                       <>
                         <label>
                           {tr("OAuth registration")}

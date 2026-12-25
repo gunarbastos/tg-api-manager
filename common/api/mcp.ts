@@ -287,14 +287,14 @@ const list = [
   [
     "Interchange",
     "preview_import",
-    "Parse supplied sources [{name,content}] locally. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
+    "Parse supplied sources [{name,content}] locally. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
     "sources! choices activate parent options",
     false,
   ],
   [
     "Interchange",
     "export_definitions",
-    "Export selected item IDs or workspace. format: TGAM Native JSON, Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.",
+    "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.",
     "ids format yaml options",
     false,
   ],
