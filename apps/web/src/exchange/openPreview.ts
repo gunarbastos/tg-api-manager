@@ -10,8 +10,9 @@ import { compileDocument, initial } from "./write";
 
 export interface SwaggerPreview extends Pick<
   ReturnType<typeof compileDocument>,
-  "assets" | "embedded" | "operations" | "issues"
+  "assets" | "embedded" | "operations" | "issues" | "diagnostics"
 > {
+  review: import("./Findings").ReviewData;
   root: string;
   focus: string;
   title: string;
@@ -35,6 +36,15 @@ export function preparePreview(
   );
   const { data, assets, embedded, operations, issues } = out;
   return {
+    review: {
+      version: s.version,
+      dismissed: s.dismissed,
+      items: [
+        { id: root, name: title },
+        ...rows.map(({ unit: { id, name } }) => ({ id, name })),
+      ],
+    },
+    diagnostics: out.diagnostics,
     root,
     focus,
     title: title + " · Swagger UI",

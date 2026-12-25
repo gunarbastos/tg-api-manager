@@ -2498,3 +2498,56 @@ void test("variable grids save overrides in the chosen environment or across env
   );
   assert.equal(await version(), before);
 });
+void test("Swagger dismissals are private, versioned and expire after another member fixes a finding", async (t) => {
+  const { alice, bob, charlie, path, get, post, save } = await sharedFixture(t);
+  const { diagnose } = await import("../../../../common/api/swagger-check.js");
+  const root = newItem("collection", null, "Store");
+  root.settings.book = { publish: { included: true } };
+  const api = await save(root);
+  const item = newItem("request", api.id, "Get product");
+  item.settings.book = { publish: { included: true, path: "/product" } };
+  let req = await save(item);
+  const load = async (cookie: string) =>
+    (await get(path + "/exchange", cookie)).json<
+      import("../../../../common/api/interchange.js").Snapshot
+    >();
+  const initial = await load(alice);
+  const key = diagnose(initial.items, api.id).find(
+    (d) => d.code === "fallback_response",
+  )?.key;
+  assert.ok(key);
+  const mark = { key, root: api.id, dismiss: true, version: initial.version };
+  const url = path + "/swagger-dismissals";
+  assert.equal((await post(url, mark, charlie)).statusCode, 404);
+  assert.equal(
+    (await post(url, { ...mark, key: "0123456789abcdef" }, alice)).statusCode,
+    409,
+  );
+  assert.equal((await post(url, mark, alice)).statusCode, 200);
+  assert.deepEqual((await load(bob)).dismissed, []);
+  assert.equal((await load(alice)).version, initial.version);
+  assert.equal(
+    (await post(url, { ...mark, dismiss: false }, alice)).statusCode,
+    200,
+  );
+  assert.deepEqual((await load(alice)).dismissed, []);
+  await post(url, mark, alice);
+  req = await save({ ...req, name: "Updated name" });
+  assert.deepEqual((await load(alice)).dismissed, [key]);
+  const before = req.settings;
+  req = await save({
+    ...req,
+    settings: {
+      ...req.settings,
+      book: {
+        publish: {
+          ...req.settings.book?.publish,
+          responses: '{"200":{"description":"OK"}}',
+        },
+      },
+    },
+  });
+  await save({ ...req, settings: before });
+  assert.deepEqual((await load(alice)).dismissed, []);
+  assert.equal((await post(url, mark, alice)).statusCode, 409);
+});

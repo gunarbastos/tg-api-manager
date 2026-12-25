@@ -22,6 +22,8 @@ RUN cargo build --manifest-path common/engine/Cargo.toml --locked --release
 
 FROM deps
 COPY --from=worker /app/common/engine/target/release/tgam-script common/engine/target/release/tgam-script
+COPY tools/build-validators.mjs tools/
+COPY tools/schemas tools/schemas
 COPY tsconfig.base.json ./
 COPY apps/api ./apps/api
 COPY tools/copy-api-assets.mjs ./tools/copy-api-assets.mjs

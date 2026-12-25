@@ -147,6 +147,7 @@ mkdir(out + "/SBOM");
 for (const f of [
   "LICENSE",
   "common/engine/NOTICES.txt",
+  "tools/schemas/LICENSE",
   "apps/web/public/editor-licenses.txt",
   "apps/web/public/swagger/LICENSE",
   "apps/web/public/swagger/NOTICE",

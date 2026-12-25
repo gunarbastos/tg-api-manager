@@ -122,6 +122,7 @@ try {
   } else if (process.env.TGAM_MCP_TEST === "observer") {
     assert.ok(!tools.some((t) => t.name === "send_request"));
     assert.ok(!tools.some((t) => t.name === "stage_swagger_setup"));
+    assert.ok(!tools.some((t) => t.name === "dismiss_swagger_finding"));
     for (const name of [
       "get_swagger_configuration",
       "validate_swagger",
@@ -395,6 +396,33 @@ try {
         .selected,
       0,
     );
+    const findings = await call("validate_swagger", {
+      id,
+      severity: "suggestion",
+    });
+    const mark = {
+      id,
+      version: findings.version,
+      key: findings.diagnostics[0].key,
+      dismiss: true,
+    };
+    await call("dismiss_swagger_finding", mark, true);
+    await call("dismiss_swagger_finding", { ...mark, requestedByUser: true });
+    assert.ok(
+      !(await call("validate_swagger", { id })).diagnostics.some(
+        (d) => d.key === mark.key,
+      ),
+    );
+    assert.ok(
+      (
+        await call("validate_swagger", { id, includeDismissed: true })
+      ).diagnostics.some((d) => d.key === mark.key && d.dismissed),
+    );
+    await call("dismiss_swagger_finding", {
+      ...mark,
+      dismiss: false,
+      requestedByUser: true,
+    });
     await call("undo_changes", { version: committed.version });
     const firstSetup = await call("preview_swagger_setup", { id });
     const path = firstSetup.suggestions.find((s) => s.area === "paths");

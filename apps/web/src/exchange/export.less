@@ -148,6 +148,46 @@
       margin-left: 4px;
     }
   }
+  .export-row:has(.request-warnings) label {
+    flex: 0 1 auto;
+  }
+  .export-row .request-warnings {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 38px;
+    min-height: 26px;
+    justify-content: center;
+    padding: 3px 6px;
+    margin: 0;
+    border: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--ui-warning);
+    background: transparent;
+    svg {
+      color: currentColor;
+    }
+    &:hover,
+    &:focus-visible {
+      background: var(--ui-warning-bg);
+    }
+  }
+  .warning-filter {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: end;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--ui-line);
+    margin-bottom: 12px;
+    label {
+      flex: 1 1 170px;
+      min-width: 0;
+    }
+    select {
+      text-overflow: ellipsis;
+    }
+  }
   .export-summary {
     nav {
       margin-top: 14px;
@@ -213,6 +253,29 @@
     }
     footer > span {
       display: none;
+    }
+  }
+}
+.studio .exchange.export-flow {
+  .resolution,
+  .resolution-plan {
+    margin-block: 8px;
+    padding: 8px;
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-line);
+    border-radius: 6px;
+    textarea {
+      width: 100%;
+      font-family: monospace;
+    }
+    button {
+      margin: 6px 6px 0 0;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 22vh;
+      overflow: auto;
     }
   }
 }

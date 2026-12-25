@@ -1,3 +1,4 @@
+import { dismiss, dismissed, expireDismissals } from "./swagger-dismissals.js";
 import {
   addPersonal,
   appendSelected,
@@ -108,6 +109,7 @@ export function restRoutes(
     return transaction(pool, async (db) => {
       const rights = await access(db, w, user, change !== "read");
       const result = await run({ db, w, user, rights });
+      if (change === "write") await expireDismissals({ db, w, user, rights });
       if (change === "write")
         await db.query(
           "UPDATE workspaces SET rest_version=rest_version+1 WHERE id=$1",
@@ -150,7 +152,14 @@ export function restRoutes(
     ),
   );
   app.get<{ Params: Params }>(path + "/exchange", async (req) =>
-    scoped(req, "read", snapshot),
+    scoped(req, "read", async (c) => ({
+      ...(await snapshot(c)),
+      dismissed: await dismissed(c.db, c.w, c.user),
+    })),
+  );
+  app.post<{ Params: Params; Body: Parameters<typeof dismiss>[1] }>(
+    path + "/swagger-dismissals",
+    async (req) => scoped(req, "personal", (c) => dismiss(c, req.body)),
   );
   app.get<{ Params: Params }>(path + "/imports", async (req) =>
     scoped(

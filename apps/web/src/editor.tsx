@@ -8,6 +8,7 @@ import { Paths, capture, Documentation, Alternatives } from "./exchange/book";
 import { Examples } from "./exchange/Examples";
 import { openPreview } from "./exchange/openPreview";
 import { rootOf } from "./exchange/publication";
+import { useLiveFindings } from "./exchange/Findings";
 import { Preview } from "./exchange/preview";
 import { Scripts, ReportView, SendControls } from "./scripts";
 import { OAuthPanel, Familiar } from "./oauth";
@@ -113,6 +114,17 @@ export function Editor({
   const request = item.kind === "request",
     workspace = item.kind === "workspace",
     container = ["collection", "folder"].includes(item.kind);
+  const root = request || container ? rootOf(c, item) : "";
+  const review = useLiveFindings(
+    c,
+    t,
+    !t.preview &&
+      !t.historical &&
+      !t.example &&
+      (t.pane === "Swagger UI" || (request && s.book?.publish?.included))
+      ? root
+      : "",
+  );
   const entries = c.library.entries;
   const environment = c.overrideTarget(t);
   const target = entries.find((e) => e.id === environment);
@@ -313,10 +325,6 @@ export function Editor({
   const pane = (key: string) => {
     c.patch(t, { pane: key, fromPublication: false });
   };
-  const root =
-    request || item.kind === "collection" || item.kind === "folder"
-      ? rootOf(c, item)
-      : "";
   const related = c.publicationSaves(t);
   const tabs = request
     ? ["Params", "Body", "Headers", "Authorization"]
@@ -401,6 +409,7 @@ export function Editor({
           </small>
         )}
         {t.modified && <small>{tr("Unsaved")}</small>}
+        {review.trigger}
         {root && !request && item.id && (
           <button
             className="setup-api"
@@ -605,6 +614,7 @@ export function Editor({
                 ))}
               </div>
               <Alternatives c={c} t={t} parents={parents} />
+              {t.pane === "Swagger UI" && review.field}
               {(t.pane === "Docs" || t.pane === "Swagger UI") && (
                 <Documentation key={t.pane} c={c} t={t} parents={parents} />
               )}

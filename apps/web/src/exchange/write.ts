@@ -1,3 +1,7 @@
+import {
+  diagnose,
+  type Diagnostic,
+} from "../../../../common/api/swagger-check";
 import { pictures, forPreview, embeddedImages } from "./assets";
 import { jsonComments, activeJson } from "../../../../common/api/json";
 import type { Picture } from "../../../../common/api/images";
@@ -79,7 +83,7 @@ export function selectItems(
   s: Snapshot,
   selected: Set<string>,
   opts: ExportOptions,
-  issues: string[],
+  warn: (message: string, id: string) => void,
 ) {
   const inc = new Set([...selected, ...requiredItems(s.items, selected, opts)]);
   if (opts.omit.includes("OAuth")) {
@@ -112,17 +116,18 @@ export function selectItems(
       settings.variables = [];
     }
     if (u.kind === "environment" && u.parent && !opts.format.startsWith("TGAM"))
-      issues.push(
+      warn(
         u.name +
           " · " +
           (opts.format.endsWith("Environment")
             ? "environment scope"
             : "scoped environment") +
           " omitted. Use TGAM Native 1.3 to preserve ownership.",
+        u.id,
       );
     if (u.parent && !inc.has(u.parent)) {
       u.parent = null;
-      issues.push(u.name + " · Parent omitted.");
+      warn(u.name + " · Parent omitted.", u.id);
     }
     if (opts.omit.includes("Variables")) settings.variables = [];
     if (opts.omit.includes("Scripts")) delete settings.scripts;
@@ -146,8 +151,8 @@ export function selectItems(
         if (d.stripComments || jsonComments(d.body).ranges.length) {
           if (opts.comments === "Effective" && d.stripComments) {
             d.body = activeJson(d.body);
-            issues.push(u.name + " · JSON comments removed from export.");
-          } else issues.push(u.name + " · JSON comments retained.");
+            warn(u.name + " · JSON comments removed from export.", u.id);
+          } else warn(u.name + " · JSON comments retained.", u.id);
         }
       }
     }
@@ -541,22 +546,44 @@ export function compileDocument(
   review: (items: Unit[]) => Unit[] = (items) => items,
   report?: PublicationReporter,
 ) {
-  const issues: string[] = [],
-    items = review(selectItems(s, selected, opts, issues));
+  const issues: string[] = [];
+  // Preserve the string list used by preview and MCP. A shared notice may
+  // belong to several operations, even when their display names coincide.
+  const issueOwners = new Map<string, Set<string>>();
+  function warn(message: string, id?: string) {
+    issues.push(message);
+    if (!id) return;
+    const ids = issueOwners.get(message) ?? new Set<string>();
+    ids.add(id);
+    issueOwners.set(message, ids);
+  }
+  const items = review(selectItems(s, selected, opts, warn));
   const spec =
     opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
   const impacts: ScriptImpacts = { enabled: [], omitted: [], original: [] };
   let data: unknown;
+  let assets: Record<string, Picture> = {};
+  let diagnostics: Diagnostic[] = [];
   let included: Set<string>;
   let operations: ReturnType<typeof publish>["operations"] = [];
   if (spec) {
+    const root = items.find((x) => x.kind === "collection");
+    if (root)
+      diagnostics = diagnose(
+        items,
+        root.id,
+        opts.format.includes("3.1") ? "3.1.0" : "3.2.0",
+      );
     const publication = publish(
       items,
       opts.format.includes("3.1") ? "3.1.0" : "3.2.0",
-      issues,
+      warn,
       report,
     );
+    const blocker = diagnostics.find((x) => x.severity === "error");
+    if (blocker && !report) throw Error(blocker.message);
     data = publication.doc;
+    assets = pictures(data, items, warn, publication.owners);
     operations = publication.operations;
     included = publication.included;
   } else if (opts.format.startsWith("TGAM Native")) {
@@ -633,7 +660,6 @@ export function compileDocument(
         .map((i) => i.id),
     );
   }
-  const assets = spec ? pictures(data, items, issues) : {};
   const yaml = spec && opts.yaml && opts.format !== "Swagger UI ZIP";
   return {
     data,
@@ -643,7 +669,9 @@ export function compileDocument(
     impacts,
     embedded: spec ? embeddedImages(data) : [],
     yaml,
+    diagnostics,
     issues: [...new Set(issues)],
+    issueOwners,
     extension:
       opts.format === "Swagger UI ZIP" || (spec && opts.assetZip)
         ? "zip"

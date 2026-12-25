@@ -16,3 +16,5 @@ apps/web/public/swagger/
 
 apps/web/public/docs/
 /release/
+
+common/api/validators.js

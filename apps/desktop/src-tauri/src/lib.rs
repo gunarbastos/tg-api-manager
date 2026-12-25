@@ -351,6 +351,7 @@ fn route(method: &str, path: &str) -> bool {
                     | "oauth"
                     | "oauth-config"
                     | "exchange"
+                    | "swagger-dismissals"
                     | "transfer",
                 ],
             ) => true,
@@ -975,6 +976,8 @@ mod tests {
         assert!(route("GET", &format!("{base}?settings=1&since=-1")));
         assert!(route("POST", &format!("{base}/execute")));
         assert!(route("POST", &format!("{base}/environment-values")));
+        assert!(route("POST", &format!("{base}/swagger-dismissals")));
+        assert!(!route("GET", &format!("{base}/swagger-dismissals")));
         assert!(!route("GET", &format!("{base}/environment-values")));
         assert!(route("POST", "/settings/skin"));
         assert!(!route("POST", "/settings/other"));

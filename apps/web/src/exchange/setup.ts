@@ -1,3 +1,5 @@
+import { publicPath } from "../../../../common/api/publication";
+export { publicPath };
 import {
   type Snapshot,
   type Book,
@@ -61,18 +63,6 @@ export interface Proposal {
   kept: { area: Area; detail: string }[];
 }
 const reference = "#/components/schemas/";
-export function publicPath(base: string, prefix: string) {
-  // Work from the template, never resolve a selected environment or credentials.
-  let path = (base.split(/[?#]/)[0] ?? "")
-    .trim()
-    .replace(/^(?:https?:)?\/\/[^/]+/i, "")
-    .replace(/^\{\{[^{}]+\}\}(?=\/|$)/, "")
-    .replace(/\/:([\w.-]+)(?=\/|$)/g, "/{$1}")
-    .replace(/\{\{([^{}\/]+)\}\}/g, "{$1}");
-  if (!path && base.trim()) path = "/";
-  if (prefix && path.startsWith(prefix + "/")) path = path.slice(prefix.length);
-  return path.startsWith("/") ? path : "";
-}
 function valueType(row: Field) {
   if (row.valueType && types.includes(row.valueType)) return row.valueType;
   const v = row.value.trim();

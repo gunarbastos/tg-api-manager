@@ -675,11 +675,33 @@ export class Runtime {
             : {}),
         });
       }
+      case "dismiss_swagger_finding": {
+        need(a, "validate_swagger");
+        const ctx = await swaggerContext(c, clients, a, args);
+        const report = validateSwagger(ctx, args.format, {
+          includeDismissed: true,
+        });
+        const finding = report.diagnostics.find(
+          (d) => d.key && d.key === args.key && d.severity !== "error",
+        );
+        if (!finding || args.version !== report.version)
+          throw Error("Finding changed. Validate again.");
+        await approve({ finding, dismiss: args.dismiss });
+        await c.call("/swagger-dismissals", {
+          root: ctx.root,
+          key: finding.key,
+          version: report.version,
+          dismiss: args.dismiss,
+        });
+        window.dispatchEvent(new Event("swagger-dismissals"));
+        return { key: finding.key, dismissed: args.dismiss };
+      }
       case "validate_swagger":
         return safe(
           validateSwagger(
             await swaggerContext(c, clients, a, args),
             args.format,
+            args,
           ),
         );
       case "get_swagger_configuration":

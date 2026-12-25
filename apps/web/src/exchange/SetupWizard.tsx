@@ -1,3 +1,5 @@
+import { Findings } from "./Findings";
+import { diagnose } from "../../../../common/api/swagger-check";
 import { tr, labelText, quantity, formatMessage } from "../i18n";
 import {
   useRef,
@@ -776,6 +778,25 @@ function Setup({
           </div>
         )}
       </fieldset>
+      {step === 2 &&
+        !issue &&
+        (() => {
+          const changes = setupChanges(data.items, selected, sections, names);
+          const items = data.items.map((u) => {
+            const book = changes.get(u.id);
+            return book ? { ...u, settings: { ...u.settings, book } } : u;
+          });
+          return (
+            <Findings
+              c={c}
+              data={data}
+              root={mode.root}
+              findings={diagnose(items, mode.root)}
+              canDismiss={false}
+              resolve={() => null}
+            />
+          );
+        })()}
       {issue && (
         <div className="seed-issue" role="alert">
           {labelText(issue)}

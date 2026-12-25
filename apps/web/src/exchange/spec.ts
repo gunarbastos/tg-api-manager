@@ -1,10 +1,17 @@
-import { specPayload, schemaFor } from "./payload";
+import { schemaFor } from "./payload";
 import { validTree } from "../../../../common/api/interchange";
-import { field, methods, type Field } from "../../../../common/api/rest";
+import { mime, example, upload } from "../../../../common/api/publication";
+import {
+  fragment,
+  hierarchy,
+  publication,
+} from "../../../../common/api/publication";
+import { specPayload } from "./payload";
+
+import { field, methods } from "../../../../common/api/rest";
 import { editUrl } from "../../../../common/api/prepare";
 import type {
   Example,
-  Parameter,
   Publication,
   Unit,
 } from "../../../../common/api/interchange";
@@ -362,105 +369,11 @@ export function openapi(
   }
 }
 
-export function fragment(v: string | undefined): unknown {
-  if (!v?.trim()) return undefined;
-  const value: unknown = JSON.parse(v);
-  if (!validTree(value))
-    throw Error("Unsupported key or excessive depth in documentation.");
-  return value;
-}
-export function hierarchy(items: Unit[], u: Unit) {
-  const chain = [u],
-    ws = items.find((i) => i.kind === "workspace");
-  let p = u.parent;
-  while (p) {
-    const row = items.find((i) => i.id === p);
-    if (!row) break;
-    if (chain.includes(row)) throw Error("Folder cycle");
-    chain.unshift(row);
-    p = row.parent;
-  }
-  if (ws && ws !== u) chain.unshift(ws);
-  return chain;
-}
-// Keep provenance alongside the same merge that determines the exported values.
-export function publication(chain: Unit[], origins?: Map<string, string>) {
-  const p: Publication = {},
-    params = new Map<string, Parameter>(),
-    responses: Obj = {},
-    schemes: Obj = {},
-    tags = new Set<string>();
-  for (const i of chain) {
-    const q = i.settings.book?.publish ?? {};
-    Object.assign(p, q);
-    if (origins)
-      for (const key of Object.keys(q))
-        if (!["params", "responses", "schemes", "tags"].includes(key))
-          origins.set(key, i.id);
-    for (const tag of q.tags?.split(",") ?? [])
-      if (tag.trim()) {
-        if (!tags.has(tag.trim())) origins?.set("tag:" + tag.trim(), i.id);
-        tags.add(tag.trim());
-      }
-    for (const f of q.params ?? []) {
-      const k =
-        f.location +
-        ":" +
-        (f.location === "header" ? f.key.toLowerCase() : f.key);
-      origins?.set("parameter:" + k, i.id);
-      if (f.enabled) params.set(k, f);
-      else params.delete(k);
-    }
-    for (const [k, x] of Object.entries(obj(fragment(q.responses)))) {
-      origins?.set("response:" + k, i.id);
-      if (x === null) Reflect.deleteProperty(responses, k);
-      else responses[k] = x;
-    }
-    const securitySchemes = obj(fragment(q.schemes));
-    if (origins)
-      for (const key of Object.keys(securitySchemes))
-        origins.set("scheme:" + key, i.id);
-    Object.assign(schemes, securitySchemes);
-  }
-  return {
-    p,
-    params: [...params.values()],
-    responses,
-    schemes,
-    tags: [...tags],
-  };
-}
-function mime(headers: Field[]) {
-  return (
-    headers
-      .find((x) => x.enabled && x.key.toLowerCase() === "content-type")
-      ?.value.split(";")[0] ?? "text/plain"
-  );
-}
-function example(target: Obj, type: string, name: string, body: string) {
-  const content = obj(target.content),
-    m = obj(content[type]),
-    examples = obj(m.examples);
-  if ([type, name].some((k) => Object.hasOwn(Object.prototype, k)))
-    throw Error("Invalid example or media name.");
-  if (Object.hasOwn(examples, name))
-    throw Error("Duplicate published example: " + name);
-  if (type.toLowerCase().includes("json")) {
-    const value = fragment(body);
-    const tokens = (s: string) =>
-      s.match(/"(?:[^"\\]|\\.)*"|[^\s"]/g)?.join("");
-    if (value === undefined || tokens(body) !== tokens(JSON.stringify(value)))
-      throw Error(
-        "JSON example cannot round-trip exactly. Review duplicate keys, number spelling and escapes in " +
-          name,
-      );
-    examples[name] = { value };
-  } else examples[name] = { value: body };
-  delete m.example;
-  m.examples = examples;
-  content[type] = m;
-  target.content = content;
-}
+export {
+  fragment,
+  hierarchy,
+  publication,
+} from "../../../../common/api/publication";
 // Keep editor navigation metadata out of the public OpenAPI document.
 export class OperationError extends Error {
   readonly id: string;
@@ -483,7 +396,7 @@ export type PublicationReporter = (
 export function publish(
   items: Unit[],
   version: string,
-  issues: string[],
+  warn: (message: string, id: string) => void,
   report?: PublicationReporter,
 ) {
   const collections = items.filter((i) => i.kind === "collection");
@@ -563,45 +476,25 @@ export function publish(
     const body = obj(fragment(p.body));
     if (i.request.mode === "Binary" || i.request.mode === "Multipart") {
       if (!body.content) Object.assign(body, schemaFor(i.request, version));
-      const cfg = i.request.payload;
-      const enabled = cfg?.parts.filter((r) => r.enabled) ?? [];
-      const simple =
-        cfg &&
-        !cfg.custom &&
-        cfg.content === "Automatic" &&
-        ["post", "patch", "put"].includes(method) &&
-        (i.request.mode === "Binary"
-          ? cfg.source === "File"
-          : enabled.length > 0 &&
-            new Set(enabled.map((r) => r.key)).size === enabled.length &&
-            enabled.every(
-              (r) =>
-                r.key &&
-                !r.override &&
-                !r.headers.length &&
-                r.media === "Automatic" &&
-                r.filename === (r.kind === "File" ? "Selected" : "Omit"),
-            ));
+      const { simple, enabled } = upload(i.request);
       if (!simple || p.body) {
         op["x-tgam-try-it"] = false;
-        issues.push(
-          i.name +
-            " · documentation only. Review encoding, part order and header compatibility.",
-        );
       } else {
         op["x-tgam-files"] =
           i.request.mode === "Binary"
             ? [""]
             : enabled.filter((r) => r.kind === "File").map((r) => r.key);
         op["x-tgam-payload"] = i.request.mode;
-        issues.push(
-          i.name +
-            " · Try it out needs fresh file selections. The embedded preview accepts up to 1 MiB.",
-        );
+        if (p.tryIt)
+          warn(
+            i.name +
+              " · Try it out needs fresh file selections. The embedded preview accepts up to 1 MiB.",
+            i.id,
+          );
       }
     }
     section = "Parameters";
-    op.parameters = params
+    const parameters: Obj[] = params
       .filter(
         (f) =>
           !["accept", "authorization", "content-type"].includes(
@@ -620,22 +513,21 @@ export function publish(
       }));
     for (const m of path.matchAll(/\{([^{}]+)\}/g))
       if (!params.some((f) => f.location === "path" && f.key === m[1]))
-        throw new OperationError(
-          "Document path parameter " + String(m[1]) + " on " + path,
-          i.id,
-          "Parameters",
-        );
+        if (!parameters.some((f) => f.name === m[1] && f.in === "path"))
+          parameters.push({
+            name: m[1],
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          });
+    op.parameters = parameters;
     section = "Examples";
     for (const e of i.settings.book?.examples ?? []) {
       const input = e.publicInput ?? e.input,
         output = e.publicOutput ?? e.output;
       if (input && ["Full", "Request Only"].includes(e.publication)) {
-        if (input.request.payload)
-          issues.push(
-            e.name +
-              " · executable payload omitted from public example. See request schema.",
-          );
-        else example(body, mime(input.headers), e.name, input.request.body);
+        if (!input.request.payload)
+          example(body, mime(input.headers), e.name, input.request.body);
       }
       if (output && ["Full", "Response Only"].includes(e.publication)) {
         const r = obj(
@@ -708,12 +600,9 @@ export function publish(
       }
       const key = ref.slice(21);
       if (!Object.hasOwn(publicSchemas, key)) {
-        if (!Object.hasOwn(schemas, key)) {
-          const error = Error("Missing schema: " + key);
-          if (!report) throw error;
-          report(error, owner, "Schemas");
-          return;
-        }
+        // A missing local model affects that model only. Keep its reference and
+        // surface the problem through the shared diagnostics.
+        if (!Object.hasOwn(schemas, key)) return;
         publicSchemas[key] = schemas[key];
         refs(schemas[key], owner);
       }
@@ -724,5 +613,5 @@ export function publish(
   if (!validTree(doc))
     throw Error("Publication is too large or contains unsafe keys.");
 
-  return { doc, interactive, included, operations };
+  return { doc, interactive, included, operations, owners };
 }

@@ -67,6 +67,11 @@ export async function output(snapshot: Snapshot, args: Args) {
     );
   return {
     issues: result.issues,
+    diagnostics: safe(
+      result.diagnostics.filter(
+        (d) => d.severity === "error" || !snapshot.dismissed?.includes(d.key),
+      ),
+    ),
     extension: result.extension,
     redaction: "Sensitive fields masked before conversion",
     content:

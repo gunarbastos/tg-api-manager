@@ -47,6 +47,7 @@ export function ExportTree({
   included,
   required,
   omitOAuth,
+  warnings,
 }: {
   tree: Node[];
   selected: Set<string>;
@@ -54,6 +55,8 @@ export function ExportTree({
   included?: Set<string>;
   required?: Set<string> | undefined;
   omitOAuth?: boolean;
+  warnings?:
+    { counts: Map<string, number>; show: (id: string) => void } | undefined;
 }) {
   const [closed, collapse] = useState(new Set<string>());
   const [filteredClosed, fold] = useState(new Set<string>());
@@ -74,6 +77,13 @@ export function ExportTree({
       .map((child) => row(child, level + 1, match))
       .filter(Boolean);
     if ((!shown || !match) && !nested.length) return null;
+    const warningsHere =
+      shown && item.kind === "request"
+        ? warnings?.counts.get(item.id)
+        : undefined;
+    const warningLabel = warningsHere
+      ? tr("Warnings") + " · " + item.name + " (" + String(warningsHere) + ")"
+      : undefined;
     const locked = !!required?.has(item.id) && !children.length;
     const omitted = !!omitOAuth && item.kind === "oauth";
     const count = ids.filter(
@@ -139,6 +149,20 @@ export function ExportTree({
               </small>
             )}
           </label>
+          {warnings && warningsHere && (
+            <button
+              type="button"
+              className="request-warnings"
+              title={warningLabel}
+              aria-label={warningLabel}
+              onClick={() => {
+                warnings.show(item.id);
+              }}
+            >
+              <Icon name="warning" />
+              {warningsHere}
+            </button>
+          )}
         </div>
         {open && nested}
       </div>

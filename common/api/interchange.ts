@@ -91,6 +91,7 @@ export interface Link {
   base: Unit | null;
 }
 export interface Snapshot {
+  dismissed?: string[];
   version: number;
   items: Unit[];
   links: Link[];

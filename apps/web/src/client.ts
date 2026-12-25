@@ -1,3 +1,4 @@
+import { diagnose } from "../../../common/api/swagger-check";
 import { tr } from "./i18n";
 import { rootOf } from "./exchange/publication";
 import { account } from "./account-preferences";
@@ -64,6 +65,7 @@ export interface Tab {
   preview?: import("./exchange/openPreview").SwaggerPreview;
   example?: string | undefined;
   selectedExample?: string;
+  hiddenFindings?: Set<string> | undefined;
   publicationSection?: string;
   fromPublication?: boolean;
   sent?: Item;
@@ -783,6 +785,7 @@ export class Client {
     this.patch(t, {
       item,
       saved: item,
+      hiddenFindings: undefined,
       modified: false,
       conflict: false,
       editing: false,
@@ -1103,7 +1106,29 @@ export class Client {
             t.item.personal ? "/personal-environments" : "/items",
             t.item,
           );
+      const hidden = t.hiddenFindings;
       this.replace(t, saved);
+      if (hidden?.size) {
+        try {
+          const data =
+            await this.call<import("../../../common/api/interchange").Snapshot>(
+              "/exchange",
+            );
+          const root = rootOf(this, saved);
+          for (const d of diagnose(data.items, root)) {
+            if (d.severity !== "error" && hidden.has(d.key))
+              await this.call("/swagger-dismissals", {
+                root,
+                version: data.version,
+                key: d.key,
+                dismiss: true,
+              });
+          }
+          window.dispatchEvent(new Event("swagger-dismissals"));
+        } catch {
+          toast(tr("Couldn’t save this warning preference."));
+        }
+      }
       for (const [slot, b] of t.files) await remember(this, t, slot, b);
       if (this.active === t) this.focus(t);
       await this.refresh();

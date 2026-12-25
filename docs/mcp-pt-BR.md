@@ -167,3 +167,22 @@ Use `patch.swagger` nas entradas de `preview_changes` ou em `update_draft`. Por 
 Informe os valores diretamente em JSON. O campo `body` recebe um objeto de corpo de requisição. Os campos `servers`, `security` e `tagDefinitions` recebem listas. Em `schemes` e `schemas`, use o nome de cada definição como chave. Esses mapas e `responses` substituem apenas as entradas indicadas. O valor null remove a definição local de um esquema de dados ou de segurança. Usar null para um código de resposta suprime a resposta herdada. Para restaurar a herança, defina o campo de publicação local como null. Em `parameters`, identifique o parâmetro por `in` e `name` e, se quiser, informe `type`, `schema`, `description`, `required`, `enabled` ou `remove: true`. Para exemplos, escolha `None`, `Request Only`, `Response Only` ou `Full`, conforme as amostras disponíveis.
 
 Lotes que atualizam apenas o Swagger UI retornam uma pré-visualização compacta. As demais alterações mantêm a representação habitual. Guarde o Markdown interno em `settings.book.docs`. Use alterações separadas para `swagger` e para os dados brutos de `settings.book`.
+
+### Revisar e dispensar problemas
+
+Use `validate_swagger` com `"severity":"warning"` para verificar recursos perdidos ou `"severity":"suggestion"` para melhorias opcionais e verificações de consistência. As contagens e `valid` ainda abrangem a API inteira. O campo `id` identifica a origem, `affected` lista as operações afetadas e `field` localiza o problema. Confira `skipped` separadamente. Um parâmetro de caminho ausente será gerado como texto obrigatório na saída. Uma referência a um modelo local ausente pode ficar sem resolução. A requisição salva permanece intacta.
+
+Somente a pedido explícito do usuário, chame `dismiss_swagger_finding` com a versão dos dados salvos e a chave retornadas pela validação. Substitua os identificadores do exemplo. O modo Observador não permite dispensar problemas. O modo Assistido pede aprovação. São necessárias as permissões de validação e de dispensa.
+
+```json
+{
+  "workspace": "<workspace>",
+  "id": "<api>",
+  "version": 12,
+  "key": "<finding-key>",
+  "dismiss": true,
+  "requestedByUser": true
+}
+```
+
+Use `"includeDismissed":true` para ver problemas ocultos e `"dismiss":false` para restaurar um deles. Os erros permanecem visíveis. A dispensa é pessoal e expira ao corrigir o problema nos dados salvos. Se ele voltar, será exibido novamente. Revise as correções com `preview_changes` ou atualize um rascunho e valide de novo. Confirme as propostas com o usuário antes de alterar requisições executáveis.

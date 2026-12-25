@@ -131,7 +131,10 @@ test("preview links and path fixes identify the right request even when names ma
   second.settings.book.publish.path = "/products";
   failsAt("General");
   second.settings.book.publish.path = "/products/{id}";
-  failsAt("Parameters");
+  assert.equal(
+    build().diagnostics.find((d) => d.code === "missing_path_parameter").id,
+    "second",
+  );
   second.settings.book.publish.path = "/orders";
   const result = build();
   assert.deepEqual(result.operations, [
@@ -1570,11 +1573,11 @@ test("Swagger validation collects independent errors across the owning API", () 
   for (const i of items) (i.settings.book ??= {}).publish = { included: true };
   const extra = structuredClone(items[2]);
   extra.id = "3";
-  extra.settings.book.publish.path = "/other/{id}";
+  extra.settings.book.publish.path = "/other?bad";
   items.push(extra);
   const result = swagger.validateSwagger(swaggerContext(items));
   assert.deepEqual(
-    result.diagnostics.map((d) => d.id),
+    result.diagnostics.filter((d) => d.severity === "error").map((d) => d.id),
     ["2", "3"],
   );
   assert.equal(result.errors, 2);
@@ -1755,4 +1758,246 @@ test("Swagger draft reads select one workspace context and include live example 
     modified: true,
   });
   assert.throws(() => assertFresh(draft, review), /changed/);
+});
+test("Swagger export filters shared, direct and file warnings by request ID without changing the output", async () => {
+  const { exportWarnings } = await load("exportWarnings");
+  const items = setupFixture();
+  const [api, folder, first] = items;
+  api.settings.book.publish.included = true;
+  folder.settings.book = {
+    publish: { included: true, security: '[{"unknown":[]}]' },
+  };
+  first.settings.book = { publish: { included: true, path: "/one/{id}" } };
+  const second = structuredClone(first);
+  second.id = "other";
+  second.settings.book.publish.path = "/two";
+  const image = "assets/ff510bed-aec1-4e3b-9c1b-d6d6ec2df26f.gif";
+  second.settings.book.publish.description = "![Missing](" + image + ")";
+  const clean = structuredClone(first);
+  clean.id = "clean";
+  clean.parent = api.id;
+  clean.settings.book.publish.path = "/clean";
+  items.push(second, clean);
+  for (const format of ["Swagger UI ZIP", "OpenAPI 3.2.0"]) {
+    const output = generate(
+      swaggerContext(items).snapshot,
+      new Set(items.map((u) => u.id)),
+      { ...initial, format },
+    );
+    const source = output.source;
+    const review = (id, hidden = []) =>
+      exportWarnings(output.diagnostics, hidden, output, [], id);
+    const all = review("");
+    assert.equal(all.total, 3);
+    assert.equal(all.counts.get(first.id), 2);
+    assert.equal(all.counts.get(second.id), 2);
+    assert.ok(!all.counts.has(clean.id));
+    assert.deepEqual(review(first.id).issues, []);
+    assert.deepEqual(review(second.id).issues, [
+      "Missing managed image " + image,
+    ]);
+    assert.deepEqual(
+      review(first.id)
+        .findings.map((d) => d.code)
+        .sort(),
+      ["missing_path_parameter", "missing_scheme"],
+    );
+    const shared = review(second.id).findings[0];
+    assert.equal(shared.id, folder.id);
+    assert.deepEqual(shared.affected, [first.id, second.id]);
+    const dismissed = review("", [shared.key]);
+    assert.equal(dismissed.total, 2);
+    assert.equal(dismissed.counts.get(first.id), 1);
+    assert.equal(dismissed.counts.get(second.id), 1);
+    assert.equal(output.source, source);
+  }
+});
+test("Swagger diagnoses inherited problems once, with owner and exact schema location", () => {
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0"));
+  const folder = items[1].settings.book.publish;
+  folder.security = '[{"secret":[]}]';
+  folder.schemes = '{"bad":{"type":"apiKey","in":"bad"}}';
+  folder.responses =
+    '{"999":{"content":{"bad type":{"schema":{"properties":{"x":{"type":"bad"}}}}}}}';
+  const other = structuredClone(items[2]);
+  other.id = "second";
+  other.settings.book.publish.path = "/another/{sku}";
+  items.push(other);
+  const run = () => swagger.validateSwagger(swaggerContext(items));
+  const result = run();
+  for (const code of [
+    "invalid_status",
+    "invalid_scheme",
+    "invalid_response",
+    "invalid_media",
+    "invalid_schema",
+    "missing_scheme",
+  ]) {
+    const found = result.diagnostics.filter((d) => d.code === code);
+    assert.equal(found.length, 1, code);
+    assert.equal(found[0].id, "1");
+    assert.deepEqual(found[0].affected, ["2", "second"]);
+  }
+  assert.equal(result.valid, true);
+  folder.security = "[";
+  folder.responses = "{";
+  assert.equal(
+    run().diagnostics.filter((d) => d.code === "invalid_json").length,
+    2,
+  );
+});
+test("Swagger recovers missing path parameters, keeps local references and blocks collisions", () => {
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0"));
+  const p = items[2].settings.book.publish;
+  p.path = "/a/{new}";
+  p.body =
+    '{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Unknown"}}}}';
+  const ctx = swaggerContext(items),
+    output = () =>
+      generate(ctx.snapshot, new Set(["0", "1", "2", "other"]), {
+        ...initial,
+        format: "OpenAPI 3.2.0",
+      });
+  const result = output();
+  assert.ok(
+    result.data.paths["/v1/a/{new}"].query.parameters.some(
+      (f) => f.name === "new" && f.required,
+    ),
+  );
+  assert.ok(result.diagnostics.some((d) => d.code === "missing_schema"));
+  const other = structuredClone(items[2]);
+  other.id = "other";
+  other.settings.book.publish.path = "/a/{id}";
+  items.push(other);
+  assert.throws(output, /same operation/);
+  assert.equal(swagger.validateSwagger(ctx).valid, false);
+});
+test("Swagger consistency sync preserves host and private values and refuses authority changes", async () => {
+  const { pathChange, compareRequest } = await load("consistency");
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0"));
+  const u = items[2],
+    q = u.request;
+  u.settings.book.publish.path = "/new/{id}";
+  q.params.push({ enabled: true, key: "foo", value: "private" });
+  const result = compareRequest(items, u);
+  assert.equal(result.request.base, "{{base}}/v1/new/{id}");
+  assert.equal(result.request.paths[0].unset, true);
+  assert.deepEqual(result.inDocs, ["foo"]);
+  assert.equal(q.base, "{{base}}/v1/products/:sku");
+  assert.equal(pathChange(q, "//other.example"), undefined);
+  assert.equal(pathChange(q, "/a?token=bad"), undefined);
+  assert.equal(
+    pathChange({ ...q, base: "https://api.example/old" }, "/new").base,
+    "https://api.example/new",
+  );
+});
+test("Swagger export resolutions preserve saved documents and can restore omitted operations", async () => {
+  const { resolved, emptyReview } = await server.ssrLoadModule(
+    "/apps/web/src/exchange/Resolutions.tsx",
+  );
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0"));
+  const copy = structuredClone(items[2]);
+  copy.id = "second";
+  items.push(copy);
+  const before = structuredClone(items),
+    ctx = swaggerContext(items);
+  const plan = emptyReview();
+  const run = () =>
+    generate(
+      resolved(ctx.snapshot, plan),
+      new Set(items.filter((u) => !plan.omitted.has(u.id)).map((u) => u.id)),
+      { ...initial, format: "OpenAPI 3.2.0" },
+    );
+  assert.throws(run, /Duplicate/);
+  plan.omitted.add(copy.id);
+  assert.equal(run().operations.length, 1);
+  plan.omitted.clear();
+  plan.books.set(copy.id, {
+    ...copy.settings.book,
+    publish: { ...copy.settings.book.publish, path: "/new/{sku}" },
+  });
+  assert.equal(run().operations.length, 2);
+  assert.deepEqual(items, before);
+});
+test("Swagger isolates example failures and recognizes schema combinations, cycles and bounds", () => {
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0"));
+  const book = items[2].settings.book;
+  book.schemas = [
+    {
+      name: "Pet",
+      id: "pet",
+      source: JSON.stringify({
+        type: "object",
+        properties: { child: { $ref: "#/components/schemas/Pet" } },
+      }),
+    },
+  ];
+  book.publish.body = JSON.stringify({
+    content: {
+      "application/json": { schema: { $ref: "#/components/schemas/Pet" } },
+    },
+  });
+  book.publish.responses = '{"200":{"description":"OK"}}';
+  const example = book.examples[0];
+  example.publication = "Response Only";
+  const run = () => swagger.validateSwagger(swaggerContext(items));
+  assert.equal(
+    run().diagnostics.some((d) => d.code === "missing_schema"),
+    false,
+  );
+  example.publicOutput.headers = [
+    { key: "Content-Type", value: "application/json", enabled: true },
+  ];
+  example.publicOutput.body = '{"bad":';
+  book.schemas[0].source = '{"oneOf":"bad"}';
+  const invalid = run();
+  assert.ok(
+    invalid.diagnostics.some(
+      (d) => d.code === "invalid_example" && d.severity === "error",
+    ),
+  );
+  assert.ok(
+    invalid.diagnostics.some(
+      (d) => d.code === "invalid_schema" && d.field.includes("oneOf"),
+    ),
+  );
+  example.publication = "None";
+  book.schemas[0].source = '{"type":"integer","minimum":5,"maximum":4}';
+  assert.ok(run().diagnostics.some((d) => d.code === "schema_bounds"));
+  assert.equal(run().valid, true);
+  book.schemas[0].source =
+    '{"type":["integer","null"],"minimum":0,"maximum":5}';
+  assert.ok(
+    !run().diagnostics.some((d) =>
+      ["schema_bounds", "invalid_schema"].includes(d.code),
+    ),
+  );
+});
+test("Swagger filtering keeps global counts and honors dismissal only for nonblocking findings", () => {
+  const seed = setupFixture(),
+    items = stage(seed, setup.proposals(seed, "0", "0")),
+    ctx = swaggerContext(items);
+  items[2].settings.book.publish.security = '[{"Missing":[]}]';
+  const run = (options) =>
+    swagger.validateSwagger(ctx, "OpenAPI 3.1.0", options);
+  const first = run({});
+  const key = first.diagnostics.find((d) => d.code === "missing_scheme").key;
+  ctx.snapshot.dismissed = [
+    key,
+    first.diagnostics.find((d) => d.severity === "error").key,
+  ];
+  const filtered = run({ severity: "warning" });
+  assert.equal(filtered.valid, false);
+  assert.equal(filtered.errors, first.errors);
+  assert.ok(!filtered.diagnostics.some((d) => d.key === key));
+  assert.equal(
+    run({ includeDismissed: true }).diagnostics.find((d) => d.key === key)
+      .dismissed,
+    true,
+  );
 });

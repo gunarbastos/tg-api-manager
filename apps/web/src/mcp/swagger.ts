@@ -1,3 +1,7 @@
+import {
+  diagnose,
+  type Diagnostic,
+} from "../../../../common/api/swagger-check";
 import type {
   Snapshot,
   Unit,
@@ -291,70 +295,14 @@ export function configuration(
 export function validateSwagger(
   ctx: SwaggerContext,
   format: unknown = "OpenAPI 3.2.0",
+  options: Args = {},
 ) {
   if (format !== "OpenAPI 3.2.0" && format !== "OpenAPI 3.1.0")
     throw Error("Choose OpenAPI 3.2.0 or OpenAPI 3.1.0.");
-  const { snapshot, scope, root } = ctx;
+  const { snapshot, root } = ctx;
   const rows = branch(snapshot.items, root);
-  const scoped = new Set([
-    scope,
-    ...branch(snapshot.items, scope).map((r) => r.unit.id),
-  ]);
-  const diagnostics: {
-    severity: "error" | "warning" | "info";
-    code: string;
-    id: string;
-    section: string;
-    message: string;
-    action: string;
-  }[] = [];
-  const report = (error: unknown, id: string, section: string) => {
-    const message =
-      error instanceof SyntaxError
-        ? "Invalid JSON in documentation."
-        : error instanceof Error
-          ? error.message
-          : "Cannot publish this document.";
-    if (error instanceof OperationError) section = error.section;
-    const [code, action] =
-      error instanceof SyntaxError
-        ? [
-            "invalid_json",
-            "Correct the JSON fragment in the indicated section.",
-          ]
-        : error instanceof OperationError
-          ? error.section === "Parameters"
-            ? [
-                "missing_path_parameter",
-                "Add the required path parameter or correct the path.",
-              ]
-            : message.startsWith("Duplicate")
-              ? [
-                  "duplicate_operation",
-                  "Change the public path or exclude one operation.",
-                ]
-              : [
-                  "invalid_path",
-                  "Set a public path beginning with / and check the prefix.",
-                ]
-          : section === "Schemas"
-            ? ["invalid_schema", "Check schema names and local references."]
-            : message.startsWith("QUERY")
-              ? [
-                  "unsupported_method",
-                  "Use OpenAPI 3.2.0 or exclude this operation.",
-                ]
-              : message.startsWith("Enable publication")
-                ? [
-                    "no_operations",
-                    "Include at least one request and all its ancestors.",
-                  ]
-                : [
-                    "publication_error",
-                    "Review this item's Swagger UI settings.",
-                  ];
-    diagnostics.push({ severity: "error", code, id, section, message, action });
-  };
+  const diagnostics: Diagnostic[] = [];
+  const failures: { error: unknown; id: string; section: string }[] = [];
   let operations = 0,
     imageReview = false;
   try {
@@ -363,39 +311,67 @@ export function validateSwagger(
       new Set([root, ...rows.map((r) => r.unit.id)]),
       { ...initial, format },
       undefined,
-      report,
+      (error, id, section) => failures.push({ error, id, section }),
     );
     operations = out.operations.length;
     imageReview = !!(out.embedded.length || Object.keys(out.assets).length);
+    diagnostics.push(...out.diagnostics);
     for (const message of out.issues)
       diagnostics.push({
         severity: "warning",
+        key: "",
         code: "publication_warning",
         id: root,
         section: "Publication",
+        field: "",
+        affected: [root],
+        consistency: false,
         message,
         action: "Review the export warning.",
       });
-  } catch (e) {
-    report(e, root, "Publication");
+  } catch (error) {
+    diagnostics.push(...diagnose(snapshot.items, root, format.slice(8)));
+    failures.push({ error, id: root, section: "Publication" });
   }
-  for (const { unit, blocked } of rows) {
+  for (const { error, id, section } of failures) {
     if (
-      unit.kind !== "request" ||
-      !scoped.has(unit.id) ||
-      (!blocked && unit.settings.book?.publish?.included)
+      diagnostics.some(
+        (d) =>
+          d.severity === "error" && (d.affected.includes(id) || id === root),
+      )
     )
       continue;
     diagnostics.push({
-      severity: "info",
-      code: blocked ? "excluded_ancestor" : "excluded",
-      id: unit.id,
-      section: "Operations",
-      message: blocked ? "Excluded by " + blocked : unit.name + " is excluded.",
-      action: "To publish, include the request and its ancestors.",
+      severity: "error",
+      key: "",
+      code: "publication_error",
+      id,
+      affected: [id],
+      field: "",
+      section: error instanceof OperationError ? error.section : section,
+      consistency: false,
+      message:
+        error instanceof SyntaxError
+          ? "Invalid JSON in documentation."
+          : error instanceof Error
+            ? error.message
+            : "Cannot publish this document.",
+      action: "Review the indicated section.",
     });
   }
-  const errors = diagnostics.filter((d) => d.severity === "error").length;
+  const dismissed = new Set(snapshot.dismissed);
+  const visible = diagnostics
+    .map((d) => ({
+      ...d,
+      dismissed: d.severity !== "error" && dismissed.has(d.key),
+    }))
+    .filter((d) => !d.dismissed || options.includeDismissed === true);
+  const errors = visible.filter((d) => d.severity === "error").length;
+  if (
+    options.severity !== undefined &&
+    !["error", "warning", "suggestion"].some((x) => x === options.severity)
+  )
+    throw Error("Choose error, warning or suggestion.");
   return {
     ...contextInfo(ctx),
     format,
@@ -403,7 +379,17 @@ export function validateSwagger(
     operations,
     imageReview,
     errors,
-    warnings: diagnostics.filter((d) => d.severity === "warning").length,
-    diagnostics,
+    warnings: visible.filter((d) => d.severity === "warning").length,
+    suggestions: visible.filter((d) => d.severity === "suggestion").length,
+    skipped: rows
+      .filter(
+        (r) =>
+          r.unit.kind === "request" &&
+          (r.blocked || !r.unit.settings.book?.publish?.included),
+      )
+      .map((r) => r.unit.id),
+    diagnostics: visible.filter(
+      (d) => !options.severity || options.severity === d.severity,
+    ),
   };
 }

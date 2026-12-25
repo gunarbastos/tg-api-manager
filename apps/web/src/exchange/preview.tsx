@@ -1,4 +1,5 @@
-import { notice, tr } from "../i18n";
+import { Findings } from "./Findings";
+import { tr } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../client";
 import { desktop } from "../platform";
@@ -160,6 +161,15 @@ export function Preview({ c, info }: Props) {
             {tr("Request excluded · Edit")}
           </button>
         )}
+        <Findings
+          popover
+          c={c}
+          data={info.review}
+          canDismiss={info.saved}
+          root={root}
+          findings={info.diagnostics}
+          notes={info.issues}
+        />
         <button
           className="mini configure"
           onClick={() => {
@@ -179,17 +189,6 @@ export function Preview({ c, info }: Props) {
           {" " + tr("Export ZIP")}
         </button>
       </div>
-      {info.issues.length > 0 && (
-        <details className="preview-issues">
-          <summary>
-            {tr("Publication notes (")}
-            {info.issues.length})
-          </summary>
-          {info.issues.map((x) => (
-            <p key={x}>{notice(x)}</p>
-          ))}
-        </details>
-      )}
       {pending && (
         <Modal
           close={() => {

@@ -572,6 +572,30 @@ export async function smoke({
     } else await click(".export-flow footer button");
     await wait(() => !el(".exchange"), "close export");
   }
+  await click('[aria-label="Actions for Commented QUERY"]');
+  (await wait(() => button("Export…"), "Swagger export menu")).click();
+  const target = await wait(
+    () => el(".export-options select"),
+    "export target",
+  );
+  target.value = "OpenAPI 3.1.0";
+  target.dispatchEvent(new Event("change", { bubbles: true }));
+  await click(".export-flow footer .primary");
+  const upgrade = await wait(
+    () => button("Use OpenAPI 3.2"),
+    "review incompatible QUERY",
+  );
+  if (!button("Export file")?.disabled)
+    throw Error("Unresolved export enabled");
+  upgrade.click();
+  await wait(
+    () =>
+      el(".export-summary")?.textContent.includes("OpenAPI 3.2.0") &&
+      !button("Use OpenAPI 3.2"),
+    "recalculate resolved export",
+  );
+  await click(".export-flow footer button");
+  await wait(() => !el(".exchange"), "cancel without changing request");
   const verbStart = (name) => {
     const range = document.createRange();
     range.selectNodeContents(el('.tree-link[title="' + name + '"] strong'));
@@ -717,8 +741,98 @@ export async function smoke({
   await publicationAction("General");
   const publicPath = '[aria-label="Public path"]';
   const pathBefore = (await wait(() => el(publicPath), "public path")).value;
+  input(publicPath, "/products/{pending}");
+  const trigger = ".crumb .review-trigger";
+  const panel = ".crumb .review-popover:popover-open";
+  await wait(
+    () => el(trigger)?.textContent.includes("Warnings 1"),
+    "counted parameter warning",
+  );
+  await click('[data-pane="Params"]');
+  await wait(() => !el(publicPath), "leave publication settings");
+  const addressTop = el(".command").getBoundingClientRect().top;
+  await click(trigger);
+  await wait(
+    () =>
+      el(panel + " article[data-level=warning]")?.textContent.includes(
+        "generated as a string",
+      ),
+    "recoverable parameter warning outside Swagger UI",
+  );
+  if (el(".command").getBoundingClientRect().top !== addressTop)
+    throw Error("Request review moved the editor");
+  (
+    await wait(() => button("Dismiss in draft"), "dismiss warning in draft")
+  ).click();
+  await wait(
+    () =>
+      el(panel)?.textContent.includes("Show dismissed issues") &&
+      !el(trigger).textContent.includes("Warnings"),
+    "draft warning hidden",
+  );
+  const hidden = [...document.querySelectorAll(panel + " summary")].find((e) =>
+    e.textContent.includes("Show dismissed issues"),
+  );
+  hidden.click();
+  (await wait(() => button("Restore"), "restore warning")).click();
+  await wait(
+    () =>
+      el(trigger).textContent.includes("Warnings 1") &&
+      !el(panel)?.textContent.includes("Show dismissed issues"),
+    "restored draft warning",
+  );
+  await click(panel + " .review-heading button");
+  await wait(
+    () => !el(panel) && document.activeElement === el(trigger),
+    "close review and return focus",
+  );
+  await click(".crumb .preview-api");
+  await click(".preview-images input");
+  (await wait(() => button("Open preview"), "approve preview")).click();
+  const frame = await wait(
+    () => el('.x-preview[data-ready="true"] iframe'),
+    "draft preview with warning",
+  );
+  const frameTop = frame.getBoundingClientRect().top;
+  const previewReview = ".preview-bar .review-trigger";
+  if (!el(previewReview)?.textContent.includes("Warnings 1"))
+    throw Error("Missing draft preview warning count");
+  await click(previewReview);
+  await wait(
+    () =>
+      el(
+        ".preview-bar .review-popover:popover-open article[data-level=warning]",
+      ),
+    "preview warning popover",
+  );
+  if (frame.getBoundingClientRect().top !== frameTop)
+    throw Error("Review moved Swagger UI");
+  await click(previewReview);
+  await wait(
+    () => !el(".review-popover:popover-open"),
+    "toggle preview review",
+  );
+  await click('.open-tab[data-active="true"] button:last-child');
+  await wait(() => activeLabel() === "Commented QUERY", "return to request");
+  await click('[data-pane="Swagger UI"]');
+  await wait(() => el(publicPath), "return to public path field");
   input(publicPath, "");
   await wait(() => el(publicPath).value === "", "cleared public path");
+  await wait(
+    () =>
+      el(
+        ".configuration .field-finding[data-level=error]",
+      )?.textContent.includes("Invalid public path"),
+    "live Swagger draft path diagnostic",
+  );
+  await click(trigger);
+  const blocker = await wait(
+    () => el(panel + " article[data-level=error]"),
+    "publication blocker in review",
+  );
+  if (blocker.textContent.includes("Dismiss"))
+    throw Error("Publication blocker can be dismissed");
+  await click(trigger);
   await click(".crumb .preview-api");
   await wait(
     () =>
@@ -765,6 +879,10 @@ export async function smoke({
   );
   input(publicPath, pathBefore);
   await wait(() => el(publicPath).value === pathBefore, "restored path");
+  await wait(
+    () => !el(".configuration .field-finding[data-level=error]"),
+    "clear fixed path diagnostic",
+  );
   await publicationAction("Servers");
   await publicationAction("Override");
   await wait(
@@ -1529,6 +1647,10 @@ export async function smoke({
     const main = packet.items.find((i) => i.kind === "collection").settings
       .book;
     packet.version = "1.3";
+    const published = packet.items.find((i) => i.name === request).settings.book
+      .publish;
+    published.security = '[{"missingKey":[]}]';
+    published.responses = '{"999":{"description":"Invalid status"}}';
     const parent = packet.items.find((i) => i.kind === "collection").id;
     for (const api of ["North", "South"]) {
       const key = parent + "-" + api;
@@ -1782,6 +1904,44 @@ export async function smoke({
       () => el(".publication-tree .operation input:checked"),
       "included operations",
     );
+    await click(".publish-row .zip");
+    await click(".export-flow footer .primary");
+    const includedItems = () =>
+      [...document.querySelectorAll(".export-summary nav button")].find((b) =>
+        b.textContent.startsWith("Included items"),
+      );
+    (await wait(includedItems, "included requests")).click();
+    const warningButton = await wait(
+      () =>
+        [...document.querySelectorAll(".export-row .request-warnings")].find(
+          (b) => b.getAttribute("aria-label").includes(request),
+        ),
+      "request warning count",
+    );
+    if (warningButton.textContent.trim() !== "2")
+      throw Error("Unexpected request warning count");
+    warningButton.click();
+    const warningFilter = await wait(
+      () => el(".export-flow .warning-filter select"),
+      "request filter",
+    );
+    if (
+      !warningFilter.selectedOptions[0].textContent.includes(request) ||
+      !el('.export-summary [aria-pressed="true"]').textContent.startsWith(
+        "Warnings",
+      ) ||
+      document.querySelectorAll('.export-details article[data-level="warning"]')
+        .length !== 2 ||
+      el(".export-details h3")
+    )
+      throw Error("Incorrect request warning filter");
+    (await wait(() => button("Clear filter"), "clear request filter")).click();
+    await wait(
+      () => !warningFilter.value && el(".export-details h3"),
+      "restore export-wide notices",
+    );
+    await click(".export-flow footer button");
+    await wait(() => !el(".exchange"), "leave review without exporting");
     await click('[aria-label="Preview Swagger UI for ' + collection + '"]');
     await click(".preview-images input");
     await confirmExchange("Open preview");

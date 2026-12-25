@@ -5,6 +5,8 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 
+COPY tools/build-validators.mjs tools/
+COPY tools/schemas tools/schemas
 COPY tsconfig.base.json ./
 COPY common ./common
 COPY apps/web ./apps/web

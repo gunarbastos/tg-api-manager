@@ -1,3 +1,8 @@
+import {
+  diagnose,
+  type Diagnostic,
+} from "../../../../common/api/swagger-check";
+import { DocumentationReview, emptyReview, resolved } from "./Resolutions";
 import { notice, tr, labelText } from "../i18n";
 import { account } from "../account-preferences";
 import { useMemo, useState } from "react";
@@ -16,13 +21,20 @@ import {
   initial,
   portable,
   requiredItems,
+  selectItems,
   type ExportOptions,
 } from "./write";
+import { exportWarnings } from "./exportWarnings";
 import { ExportTree, exportTree } from "./ExportTree";
 import "./export.less";
 
 type Section =
-  "Included items" | "Sensitive values" | "Images" | "Warnings" | "Output";
+  | "Documentation review"
+  | "Included items"
+  | "Sensitive values"
+  | "Images"
+  | "Warnings"
+  | "Output";
 
 function prepare(
   snapshot: Snapshot,
@@ -96,7 +108,12 @@ export function ExportFlow({
   const [valueChoices, decide] = useState<Decisions>(new Map());
   const [approved, review] = useState<string[]>([]);
   const [result, setResult] = useState<ReturnType<typeof prepare>>();
+  const [plan, revise] = useState(emptyReview);
+  const [blocked, block] = useState<Diagnostic[]>();
+  const reviewing = !!result || !!blocked;
   const [view, setView] = useState<Section>("Included items");
+  const [request, filterRequest] = useState("");
+  const [dismissed, setDismissed] = useState(snapshot.dismissed ?? []);
   function close() {
     c.dismissExchange();
   }
@@ -108,9 +125,24 @@ export function ExportFlow({
     reset();
     configure({ ...settings, ...patch });
   }
-  function analyze(choices: Decisions, start = false) {
+  function analyze(
+    choices: Decisions,
+    start = false,
+    changes = plan,
+    options = settings,
+  ) {
+    if (start) filterRequest("");
+    const source = resolved(snapshot, changes);
+    const selection = new Set(
+      [...selected].filter((id) => !changes.omitted.has(id)),
+    );
+    const publishing =
+      options.format.startsWith("OpenAPI") ||
+      options.format === "Swagger UI ZIP";
     try {
-      const next = prepare(snapshot, selected, settings, sensitive, choices);
+      const next = prepare(source, selection, options, sensitive, choices);
+      block(undefined);
+
       if (start)
         setView(
           next.exported.embedded.length ||
@@ -122,6 +154,30 @@ export function ExportFlow({
       decide(choices);
     } catch (err) {
       const message = err instanceof Error ? err.message : errorMessage(err);
+      if (publishing) {
+        try {
+          const units = selectItems(source, selection, options, () => {});
+          const roots = units.filter((u) => u.kind === "collection");
+          if (roots.length === 1 && roots[0]) {
+            const diagnostics = diagnose(
+              units,
+              roots[0].id,
+              options.format.includes("3.1") ? "3.1.0" : "3.2.0",
+            );
+            if (diagnostics.some((d) => d.severity === "error")) {
+              filterRequest("");
+              block(diagnostics);
+              setResult(undefined);
+              setView("Documentation review");
+              return;
+            }
+          }
+        } catch {
+          /* Show the original publication error below. */
+        }
+        setResult(undefined);
+        block(undefined);
+      }
       if (
         mode.view === "Export" &&
         settings.format !== initial.format &&
@@ -149,15 +205,16 @@ export function ExportFlow({
   const embedded = exported?.embedded ?? [];
   const imageKeys = [...embedded, ...Object.keys(assets)];
   const unreviewed = imageKeys.some((key) => !approved.includes(key));
-  function section(label: Section, count?: number) {
+  function section(label: Section, count?: number, title: Section = label) {
     return (
       <button
         aria-pressed={view === label}
         onClick={() => {
+          if (label !== "Documentation review") filterRequest("");
           setView(label);
         }}
       >
-        {labelText(label)}
+        {labelText(title)}
         {count !== undefined && <span>{count}</span>}
       </button>
     );
@@ -169,6 +226,85 @@ export function ExportFlow({
     (item) =>
       selected.has(item.id) &&
       (item.kind === "collection" || item.kind === "environment"),
+  );
+  const diagnostics = blocked ?? exported?.diagnostics ?? [];
+  const parents = useMemo(
+    () =>
+      diagnostics.length || plan.books.size || plan.omitted.size
+        ? requiredItems(items, selected, settings)
+        : undefined,
+    [items, selected, settings, diagnostics.length, plan],
+  );
+  const api =
+    roots.find((u) => u.kind === "collection") ??
+    items.find((u) => u.kind === "collection" && parents?.has(u.id));
+  const [applied, setApplied] = useState(false);
+  const publishing =
+    settings.format.startsWith("OpenAPI") ||
+    settings.format === "Swagger UI ZIP";
+  const warnings = exportWarnings(
+    diagnostics,
+    dismissed,
+    exported,
+    result?.skipped ?? [],
+    request,
+  );
+  const requests =
+    publishing && result && view === "Documentation review"
+      ? items.filter(
+          (u) =>
+            u.kind === "request" &&
+            (warnings.counts.has(u.id) || u.id === request),
+        )
+      : [];
+  const paths = new Map(exported?.operations.map((op) => [op.id, op.path]));
+  const documentation = api && (
+    <DocumentationReview
+      c={c}
+      root={api.id}
+      data={{ ...snapshot, dismissed }}
+      onDismissals={setDismissed}
+      plan={plan}
+      committed={applied}
+      done={() => {
+        setApplied(true);
+      }}
+      findings={warnings.findings}
+      task={task}
+      change={(next, upgrade) => {
+        const options: ExportOptions = upgrade
+          ? { ...settings, format: "OpenAPI 3.2.0" }
+          : settings;
+        reset();
+        revise(next);
+        configure(options);
+        analyze(new Map(), false, next, options);
+      }}
+    />
+  );
+  const notices = (
+    <>
+      {warnings.issues.map((issue) => (
+        <p className="warning" key={issue}>
+          {notice(issue)}
+        </p>
+      ))}
+      {!!warnings.skipped.length && (
+        <>
+          <h3>
+            {tr("Not included in") + " "}
+            {settings.format}
+          </h3>
+          <ul>
+            {warnings.skipped.map((item) => (
+              <li key={item.id}>
+                {item.name} · {labelText(item.kind)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   );
   const name =
     root?.name ??
@@ -226,15 +362,23 @@ export function ExportFlow({
     <>
       <header>
         <b>
-          {result
+          {reviewing
             ? tr("Review export")
             : mode.view === "ZIP"
               ? tr("Export Swagger UI")
               : tr("Export")}
         </b>
-        <span>{result ? tr("2 of 2") : tr("1 of 2")}</span>
+        <span>{reviewing ? tr("2 of 2") : tr("1 of 2")}</span>
       </header>
-      {!result ? (
+      {blocked ? (
+        <div className="grid" inert={busy}>
+          <div className="export-summary">
+            <b>{settings.format}</b>
+            <nav>{section("Documentation review", warnings.total)}</nav>
+          </div>
+          <div className="export-details">{documentation}</div>
+        </div>
+      ) : !result ? (
         <div className="grid" key="selection">
           <div className="export-options">
             {mode.view === "Export" ? (
@@ -363,17 +507,27 @@ export function ExportFlow({
             <b>{settings.format}</b>
             <nav aria-label={tr("Export review")}>
               {section("Included items", result.exported.included.size)}
+              {publishing &&
+                (!!diagnostics.length ||
+                  warnings.total > 0 ||
+                  !!plan.books.size ||
+                  !!plan.omitted.size) &&
+                section(
+                  "Documentation review",
+                  warnings.total,
+                  warnings.total || request
+                    ? "Warnings"
+                    : "Documentation review",
+                )}
               {sensitive && section("Sensitive values", findings.length)}
               {!!imageKeys.length &&
                 section(
                   "Images",
                   imageKeys.filter((k) => !approved.includes(k)).length,
                 )}
-              {!!(result.exported.issues.length || result.skipped.length) &&
-                section(
-                  "Warnings",
-                  result.exported.issues.length + result.skipped.length,
-                )}
+              {!publishing &&
+                warnings.total > 0 &&
+                section("Warnings", warnings.total)}
               {section("Output")}
             </nav>
           </div>
@@ -383,11 +537,65 @@ export function ExportFlow({
             }
             key={view}
           >
+            {view === "Documentation review" && (
+              <>
+                {!!requests.length && (
+                  <div className="warning-filter">
+                    <label>
+                      {tr("Filter by request")}
+                      <select
+                        value={request}
+                        autoFocus={!!request}
+                        onChange={(event) => {
+                          filterRequest(event.target.value);
+                        }}
+                      >
+                        <option value="">{tr("All requests")}</option>
+                        {requests.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.request.method} · {u.name} {paths.get(u.id)} (
+                            {warnings.counts.get(u.id) ?? 0})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {request && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          filterRequest("");
+                        }}
+                      >
+                        {tr("Clear filter")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {request && !warnings.counts.has(request) && (
+                  <p role="status">
+                    {tr("No active warnings for this request.")}
+                  </p>
+                )}
+                {documentation}
+                {notices}
+              </>
+            )}
             {view === "Included items" && (
               <ExportTree
                 tree={tree}
                 selected={selected}
                 included={result.exported.included}
+                warnings={
+                  publishing
+                    ? {
+                        counts: warnings.counts,
+                        show(id) {
+                          filterRequest(id);
+                          setView("Documentation review");
+                        },
+                      }
+                    : undefined
+                }
               />
             )}
             {view === "Sensitive values" && (
@@ -400,30 +608,7 @@ export function ExportFlow({
                 }}
               />
             )}
-            {view === "Warnings" && (
-              <>
-                {result.exported.issues.map((issue, i) => (
-                  <p className="warning" key={i}>
-                    {notice(issue)}
-                  </p>
-                ))}
-                {!!result.skipped.length && (
-                  <>
-                    <h3>
-                      {tr("Not included in") + " "}
-                      {settings.format}
-                    </h3>
-                    <ul>
-                      {result.skipped.map((item) => (
-                        <li key={item.id}>
-                          {item.name} · {labelText(item.kind)}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </>
-            )}
+            {view === "Warnings" && notices}
             {view === "Output" && (
               <Code
                 label={tr("Export preview")}
@@ -454,9 +639,13 @@ export function ExportFlow({
           {tr("Cancel")}
         </button>
         <button
-          disabled={busy || !result}
+          disabled={busy || !reviewing}
           onClick={() => {
             setResult(undefined);
+            block(undefined);
+            revise(emptyReview());
+            setApplied(false);
+            reset();
           }}
         >
           {tr("Back")}
@@ -464,7 +653,7 @@ export function ExportFlow({
         <button
           className="primary"
           data-width-label={reviewLabel}
-          disabled={busy || (result ? unreviewed : !selected.size)}
+          disabled={busy || !!blocked || (result ? unreviewed : !selected.size)}
           onClick={() => {
             if (result) task(save);
             else analyze(valueChoices, true);
@@ -473,7 +662,7 @@ export function ExportFlow({
           <span>
             {busy
               ? tr("Working…")
-              : !result
+              : !reviewing
                 ? labelText(reviewLabel)
                 : tr("Export file")}
           </span>

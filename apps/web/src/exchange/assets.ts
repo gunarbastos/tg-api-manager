@@ -8,10 +8,16 @@ import {
 import type { Unit } from "../../../../common/api/interchange";
 
 const markdown = parser.configure(GFM);
-export function references(data: unknown, embedded = new Set<string>()) {
+export function references(
+  data: unknown,
+  embedded = new Set<string>(),
+  owners?: WeakMap<object, string>,
+  onImage?: (path: string, owner: string) => void,
+) {
   const paths = new Set<string>();
-  function visit(v: unknown) {
+  function visit(v: unknown, owner = "") {
     if (!v || typeof v !== "object") return;
+    owner = owners?.get(v) ?? owner;
     for (const [k, s] of Object.entries(v)) {
       if (
         k === "description" &&
@@ -46,11 +52,14 @@ export function references(data: unknown, embedded = new Set<string>()) {
                       .toLowerCase(),
                   ) ?? "")
             ).replace(/^<|>$/g, "");
-            if (imagePath.test(path)) paths.add(path);
+            if (imagePath.test(path)) {
+              paths.add(path);
+              if (owner) onImage?.(path, owner);
+            }
             if (path.startsWith("data:")) embedded.add(path);
           },
         });
-      } else visit(s);
+      } else visit(s, owner);
     }
   }
   visit(data);
@@ -71,9 +80,20 @@ export function embeddedImages(data: unknown) {
   }
   return [...images];
 }
-export function pictures(data: unknown, items: Unit[], issues: string[]) {
+export function pictures(
+  data: unknown,
+  items: Unit[],
+  warn: (message: string, id?: string) => void,
+  owners: WeakMap<object, string>,
+) {
   const result: Record<string, Picture> = {};
-  for (const path of references(data)) {
+  const affected = new Map<string, Set<string>>();
+  const paths = references(data, undefined, owners, (path, id) => {
+    const ids = affected.get(path) ?? new Set<string>();
+    ids.add(id);
+    affected.set(path, ids);
+  });
+  for (const path of paths) {
     for (const u of items) {
       const img = u.settings.book?.assets?.[path];
       if (!img) continue;
@@ -84,7 +104,9 @@ export function pictures(data: unknown, items: Unit[], issues: string[]) {
         throw Error("Invalid or conflicting image " + path);
       result[path] = img;
     }
-    if (!result[path]) issues.push("Missing managed image " + path);
+    if (!result[path])
+      for (const id of affected.get(path) ?? [undefined])
+        warn("Missing managed image " + path, id);
   }
   return result;
 }

@@ -1,9 +1,8 @@
+import { obj, type Obj } from "../../../../common/api/publication";
+export { obj, type Obj };
 import { validPayload } from "../../../../common/api/payload";
 import { field, newItem, type Field } from "../../../../common/api/rest";
 import type { Unit } from "../../../../common/api/interchange";
-export type Obj = Record<string, unknown>;
-export const obj = (v: unknown): Obj =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {};
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown, alt = ""): string =>
   typeof v === "string" ? v : alt;

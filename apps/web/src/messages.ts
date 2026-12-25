@@ -5166,4 +5166,241 @@ export const messages = {
   ],
   "· using": ["· usando", "· 使用中"],
   "↔ Current draft": ["↔ Esboço atual", "↔ 現在のドラフト"],
+  "Invalid documentation JSON. Fix the JSON or remove the fragment.": [
+    "JSON da documentação inválido. Corrija ou remova o trecho.",
+    "ドキュメントの JSON が無効です。修正または削除してください。",
+  ],
+  "Invalid public path. Use a path starting with / without a query or fragment.":
+    [
+      "Caminho público inválido. Use um caminho iniciado por / sem consulta nem fragmento.",
+      "公開パスが無効です。/ で始め、クエリとフラグメントを除いてください。",
+    ],
+  "Two requests publish the same operation. Edit the path or omit one request.":
+    [
+      "Duas requisições publicam a mesma operação. Altere o caminho ou omita uma delas.",
+      "同じ操作が重複しています。パスを変更するか、一方を除外してください。",
+    ],
+  "QUERY requires OpenAPI 3.2. Switch versions or omit the request.": [
+    "QUERY exige OpenAPI 3.2. Mude a versão ou omita a requisição.",
+    "QUERY には OpenAPI 3.2 が必要です。バージョンを変更するか、リクエストを除外してください。",
+  ],
+  "A path parameter will be generated as a string. Define its type and description.":
+    [
+      "Um parâmetro de caminho será gerado como texto. Defina o tipo e a descrição.",
+      "パスパラメーターは文字列として生成されます。型と説明を設定してください。",
+    ],
+  "An ancestor excludes this request. Enable publication there or exclude the request.":
+    [
+      "Um item superior exclui esta requisição. Ative a publicação nele ou exclua a requisição da publicação.",
+      "上位項目で除外されています。上位項目の公開を有効にするか、このリクエストを公開対象から外してください。",
+    ],
+  "Schema rendering may fail. Correct the indicated schema keyword or type.": [
+    "O esquema pode não ser exibido. Corrija a palavra-chave ou o tipo indicado.",
+    "スキーマを表示できない可能性があります。該当するキーワードまたは型を修正してください。",
+  ],
+  "A schema reference cannot be resolved. Define the model or change the reference.":
+    [
+      "Uma referência de esquema não foi resolvida. Defina o modelo ou altere a referência.",
+      "スキーマ参照を解決できません。モデルを定義するか参照を変更してください。",
+    ],
+  "External references are blocked. Use a local component schema.": [
+    "Referências externas bloqueadas. Use um esquema de componente local.",
+    "外部参照はブロックされています。ローカルのコンポーネントスキーマを使用してください。",
+  ],
+  "Authorization may fail. Check the security scheme type and required properties.":
+    [
+      "A autorização pode falhar. Verifique o tipo e as propriedades obrigatórias do esquema.",
+      "認証に失敗する可能性があります。セキュリティスキームの種類と必須項目を確認してください。",
+    ],
+  "An authorization scheme is missing. Define the scheme or change the requirement.":
+    [
+      "Falta um esquema de autorização. Defina o esquema ou altere o requisito.",
+      "認証スキームがありません。スキームを定義するか要件を変更してください。",
+    ],
+  "Security requirements may be ignored. Use a list of schemes and valid scope arrays.":
+    [
+      "Os requisitos de segurança podem ser ignorados. Use uma lista de esquemas e vetores de escopos válidos.",
+      "セキュリティ要件が無視される可能性があります。スキームの一覧と有効なスコープ配列を指定してください。",
+    ],
+  "The request body may not render. Define content with a media type.": [
+    "O corpo da requisição pode não aparecer. Defina o conteúdo com um tipo de mídia.",
+    "リクエスト本文が表示されない可能性があります。メディアタイプを指定してください。",
+  ],
+  "The response may not render. Check its description and content.": [
+    "A resposta pode não aparecer. Verifique a descrição e o conteúdo.",
+    "レスポンスが表示されない可能性があります。説明と内容を確認してください。",
+  ],
+  "The response key may be ignored. Use an HTTP status, a range such as 2XX or default.":
+    [
+      "A chave de resposta pode ser ignorada. Use um status HTTP, uma faixa como 2XX ou default.",
+      "レスポンスキーが無視される可能性があります。HTTP ステータス、2XX などの範囲、または default を使用してください。",
+    ],
+  "Media content may be ignored. Check the media type and definition.": [
+    "O conteúdo pode ser ignorado. Verifique o tipo de mídia e a definição.",
+    "内容が無視される可能性があります。メディアタイプと定義を確認してください。",
+  ],
+  "The parameter may be ignored or serialized incorrectly. Check its location, name and schema.":
+    [
+      "O parâmetro pode ser ignorado ou serializado incorretamente. Verifique local, nome e esquema.",
+      "パラメーターが無視されるか誤って送信される可能性があります。場所、名前、スキーマを確認してください。",
+    ],
+  "Try it out may use the wrong server. Check URLs and server variable defaults.":
+    [
+      "A execução pode usar o servidor errado. Verifique as URLs e os valores padrão das variáveis.",
+      "実行先が正しくない可能性があります。URL とサーバー変数の既定値を確認してください。",
+    ],
+  "This feature requires OpenAPI 3.2. Switch versions or adjust the definition.":
+    [
+      "Este recurso exige OpenAPI 3.2. Mude a versão ou ajuste a definição.",
+      "この機能には OpenAPI 3.2 が必要です。バージョンまたは定義を変更してください。",
+    ],
+  "A generic response will be generated. Document the expected response.": [
+    "Será gerada uma resposta genérica. Documente a resposta esperada.",
+    "汎用レスポンスが生成されます。想定するレスポンスを記述してください。",
+  ],
+  "Public and request paths differ. Review both paths before synchronizing.": [
+    "Os caminhos público e da requisição diferem. Revise ambos antes de sincronizar.",
+    "公開パスとリクエストパスが異なります。同期前に両方を確認してください。",
+  ],
+  "Query parameters differ. Review the parameter names before synchronizing.": [
+    "Os parâmetros de consulta diferem. Revise os nomes antes de sincronizar.",
+    "クエリパラメーターが異なります。同期前に名前を確認してください。",
+  ],
+  "The request has an undocumented body. Review the request body definition.": [
+    "O corpo da requisição não está documentado. Revise sua definição.",
+    "リクエスト本文が未記載です。本文の定義を確認してください。",
+  ],
+  "The request uses authentication without documented security. Review the security requirements.":
+    [
+      "A requisição usa autenticação sem segurança documentada. Revise os requisitos de segurança.",
+      "認証の記載がありません。セキュリティ要件を確認してください。",
+    ],
+  "The example status has no matching response. Review the documented statuses.":
+    [
+      "O status do exemplo não tem resposta correspondente. Revise os status documentados.",
+      "例のステータスに対応するレスポンスがありません。記載したステータスを確認してください。",
+    ],
+  "Definitions share a component name. Rename one to prevent overwriting it.": [
+    "Definições usam o mesmo nome. Renomeie uma para evitar a substituição.",
+    "コンポーネント名が重複しています。上書きを防ぐため名前を変更してください。",
+  ],
+  "No operations can be published. Include a request and its ancestors.": [
+    "Nenhuma operação pode ser publicada. Inclua uma requisição e seus itens superiores.",
+    "公開できる操作がありません。リクエストと上位項目を含めてください。",
+  ],
+  "This operation has no description. Add a summary or description.": [
+    "Esta operação não tem descrição. Adicione um resumo ou descrição.",
+    "操作の説明がありません。概要または説明を追加してください。",
+  ],
+  "There are no published examples. Consider adding an example.": [
+    "Não há exemplos publicados. Considere adicionar um exemplo.",
+    "公開された例がありません。必要に応じて例を追加してください。",
+  ],
+  "Check API publication without exporting. Use saved or draft, OpenAPI 3.1.0 or 3.2.0, severity error, warning or suggestion and includeDismissed to review hidden findings.":
+    [
+      "Verifique a publicação sem exportar. Use saved ou draft, OpenAPI 3.1.0 ou 3.2.0, severity error, warning ou suggestion e includeDismissed para revisar problemas ocultos.",
+      "エクスポートせずに公開設定を検証します。saved または draft、OpenAPI 3.1.0 または 3.2.0、severity に error、warning、suggestion を指定できます。非表示の項目は includeDismissed で確認できます。",
+    ],
+  "Only on explicit user request, dismiss or restore one saved Swagger warning or suggestion for this account. Pass id, version and key from validate_swagger, dismiss and requestedByUser=true.":
+    [
+      "Somente a pedido explícito do usuário, dispense ou restaure um aviso ou sugestão do Swagger salvo para esta conta. Informe id, version e key de validate_swagger, dismiss e requestedByUser=true.",
+      "ユーザーが明示的に依頼した場合のみ、このアカウントで保存済みの警告または提案を非表示にするか復元します。validate_swagger の id、version、key と dismiss、requestedByUser=true を指定してください。",
+    ],
+  "Documentation review": ["Revisão da documentação", "ドキュメントの確認"],
+  "Show dismissed issues": [
+    "Mostrar problemas dispensados",
+    "非表示の項目を表示",
+  ],
+  "Consistency review": ["Revisão de consistência", "整合性の確認"],
+  Errors: ["Erros", "エラー"],
+  "Filter by request": ["Filtrar por requisição", "リクエストで絞り込む"],
+  "All requests": ["Todas as requisições", "すべてのリクエスト"],
+  "Clear filter": ["Limpar filtro", "絞り込みを解除"],
+  "No active warnings for this request.": [
+    "Não há avisos ativos para esta requisição.",
+    "このリクエストに有効な警告はありません。",
+  ],
+  "Affected requests": ["Requisições afetadas", "影響を受けるリクエスト"],
+  "Review request": ["Revisar requisição", "リクエストを確認"],
+  "Use request path": ["Usar caminho da requisição", "リクエストのパスを使用"],
+  "Use documented path": [
+    "Usar caminho documentado",
+    "ドキュメントのパスを使用",
+  ],
+  "Add missing query parameters to documentation": [
+    "Adicionar parâmetros de consulta ausentes à documentação",
+    "不足しているクエリパラメーターをドキュメントに追加",
+  ],
+  "Add missing query parameters to request": [
+    "Adicionar parâmetros de consulta ausentes à requisição",
+    "不足しているクエリパラメーターをリクエストに追加",
+  ],
+  "Update request draft": [
+    "Atualizar rascunho da requisição",
+    "リクエストの下書きを更新",
+  ],
+  "Only the draft will change. Verify the endpoint before sending.": [
+    "Somente o rascunho será alterado. Confira o destino antes de enviar.",
+    "下書きのみ変更します。送信前にエンドポイントを確認してください。",
+  ],
+  "Review again after changes": [
+    "Revise novamente após alterações",
+    "変更後に再確認してください",
+  ],
+  "Omit from this export": [
+    "Omitir desta exportação",
+    "今回のエクスポートから除外",
+  ],
+  "Exclude from publication": ["Excluir da publicação", "公開対象から外す"],
+  "Edit documentation": ["Editar documentação", "ドキュメントを編集"],
+  "Save to documentation": ["Salvar na documentação", "ドキュメントに保存"],
+  "This export only": ["Somente esta exportação", "今回のエクスポートのみ"],
+  "Documentation changes": ["Alterações na documentação", "ドキュメントの変更"],
+  "Review draft changes before saving.": [
+    "Revise as alterações do rascunho antes de salvar.",
+    "保存する前に下書きの変更を確認してください。",
+  ],
+  "Generate parameter": ["Gerar parâmetro", "パラメーターを生成"],
+  "Undo changes": ["Desfazer alterações", "変更を元に戻す"],
+  "Omitted requests": ["Requisições omitidas", "除外されたリクエスト"],
+  "Delete request": ["Excluir requisição", "リクエストを削除"],
+  "Use OpenAPI 3.2": ["Usar OpenAPI 3.2", "OpenAPI 3.2 を使用"],
+  "Check the selected definition before applying changes.": [
+    "Verifique a definição selecionada antes de aplicar as alterações.",
+    "変更を適用する前に選択した定義を確認してください。",
+  ],
+  "Could not load documentation review.": [
+    "Não foi possível carregar a revisão da documentação.",
+    "ドキュメントの確認を読み込めませんでした。",
+  ],
+  "Dismiss in draft": ["Dispensar no rascunho", "下書きで非表示にする"],
+  "Show all": ["Mostrar tudo", "すべて表示"],
+  "An example cannot be published exactly. Review its JSON, name and media type or exclude it.":
+    [
+      "Não é possível publicar o exemplo sem alterações. Revise o JSON, o nome e o tipo de mídia ou retire o exemplo da publicação.",
+      "例をそのまま公開できません。JSON、名前、メディアタイプを確認するか、公開から外してください。",
+    ],
+  "The executable payload is excluded from this example. Document its schema instead.":
+    [
+      "O conteúdo executável foi omitido do exemplo. Documente o esquema correspondente.",
+      "この例には実行用データを含められません。代わりにスキーマを記述してください。",
+    ],
+  "Try it out is unavailable for this payload. Review encoding, part order and header compatibility.":
+    [
+      "A execução não está disponível para este conteúdo. Revise a codificação, a ordem das partes e os cabeçalhos.",
+      "このデータでは実行できません。エンコード、パートの順序、ヘッダーの互換性を確認してください。",
+    ],
+  "Schema limits conflict. Check the minimum and maximum values.": [
+    "Os limites do esquema são incompatíveis. Confira os valores mínimo e máximo.",
+    "スキーマの範囲に矛盾があります。最小値と最大値を確認してください。",
+  ],
+  "Tags may not render. Give each tag a unique name.": [
+    "As tags podem não aparecer. Dê um nome exclusivo a cada tag.",
+    "タグが表示されない可能性があります。各タグに一意の名前を付けてください。",
+  ],
+  "Operation identifiers conflict. Give each operation a unique ID.": [
+    "Há identificadores de operação em conflito. Defina um ID único para cada operação.",
+    "操作の識別子が重複しています。各操作に一意の ID を指定してください。",
+  ],
+  "Exclude example": ["Excluir exemplo da publicação", "例を公開対象から外す"],
 } satisfies Record<string, readonly [string, string]>;

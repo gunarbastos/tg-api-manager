@@ -273,9 +273,16 @@ const list = [
   [
     "Swagger UI",
     "validate_swagger",
-    "Check the owning API using TGAM export rules without writing a file. Supply API, folder or request id. source: saved (default) or draft. format: OpenAPI 3.2.0 (default) or OpenAPI 3.1.0. Reports blockers, warnings and skipped operations.",
-    swaggerTarget + " format",
+    "Check API publication without exporting. Use saved or draft, OpenAPI 3.1.0 or 3.2.0, severity error, warning or suggestion and includeDismissed to review hidden findings.",
+    swaggerTarget + " format severity includeDismissed",
     false,
+  ],
+  [
+    "Swagger UI",
+    "dismiss_swagger_finding",
+    "Only on explicit user request, dismiss or restore one saved Swagger warning or suggestion for this account. Pass id, version and key from validate_swagger, dismiss and requestedByUser=true.",
+    "id! version! key! dismiss! requestedByUser! format",
+    true,
   ],
   [
     "Interchange",
@@ -340,7 +347,15 @@ export const tools = list.map(([group, name, description, fields, write]) => {
       "revision",
     ].includes(k)
       ? { type: "integer", minimum: 0 }
-      : ["yaml", "activate", "skipScripts", "background"].includes(k)
+      : [
+            "dismiss",
+            "requestedByUser",
+            "includeDismissed",
+            "yaml",
+            "activate",
+            "skipScripts",
+            "background",
+          ].includes(k)
         ? { type: "boolean" }
         : ["patch", "choices", "options"].includes(k)
           ? { type: "object" }
@@ -410,6 +425,8 @@ export function object(v: unknown): Args {
 export function validateArgs(a: Access, name: string, args: Args) {
   const schema = tools.find((t) => t.name === name)?.inputSchema;
   if (!schema || !permitted(a, name)) throw Error("Method not authorized.");
+  if (name === "dismiss_swagger_finding" && args.requestedByUser !== true)
+    throw Error("Explicit user request required.");
   if (!validTree(args)) throw Error("Invalid input.");
   if (name === "set_language_preferences" && !Object.keys(args).length)
     throw Error("Choose at least one language preference.");

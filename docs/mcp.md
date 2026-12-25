@@ -167,3 +167,22 @@ Use `patch.swagger` in `preview_changes` entries or `update_draft`. For example,
 Supply JSON directly. `body` takes a request body object. `servers`, `security` and `tagDefinitions` take arrays. `schemes` and `schemas` take definitions keyed by name. These maps and `responses` replace only the named entries. A null schema or scheme removes that local entry. A null response status suppresses the inherited response. Clear a local publication field with null to restore inheritance. Use `parameters` entries keyed by `in` and `name` with optional `type`, `schema`, `description`, `required`, `enabled` or `remove: true`. Example choices are `None`, `Request Only`, `Response Only` and `Full` where the corresponding samples exist.
 
 Swagger-only update batches return a compact preview. Other patches retain their existing representation. Keep internal Markdown in `settings.book.docs`. Use separate patches for `swagger` and raw `settings.book`.
+
+### Review findings and dismissals
+
+Use `validate_swagger` with `"severity":"warning"` to focus on lost features, or use `"severity":"suggestion"` for optional improvements and consistency checks. The counts and `valid` still cover the whole API. The `id` identifies the owner, `affected` lists dependent operations and `field` locates the issue. Check `skipped` separately. A missing path parameter becomes a required string in the output. A missing local model can leave a reference unresolved. Neither automatically changes the saved request.
+
+Only when the user explicitly requests it, call `dismiss_swagger_finding` with the saved validation result's version and finding key. For example, replace the sample identifiers below. Observer cannot change dismissals. Assisted asks for approval. Both validation and dismissal permissions are required.
+
+```json
+{
+  "workspace": "<workspace>",
+  "id": "<api>",
+  "version": 12,
+  "key": "<finding-key>",
+  "dismiss": true,
+  "requestedByUser": true
+}
+```
+
+Use `"includeDismissed":true` to see hidden findings and `"dismiss":false` to restore one. Errors always remain visible. A dismissal is personal and expires when the saved problem is fixed. A later recurrence appears again. Preview fixes with `preview_changes` or update a draft and revalidate. Check the proposed changes with the user before changing executable requests.

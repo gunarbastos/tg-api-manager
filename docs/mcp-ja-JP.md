@@ -167,3 +167,22 @@ Codex CLIおよびCodexアプリは、同じプロファイルを使用する場
 値は JSON で直接指定します。`body` にはリクエスト本文のオブジェクト、`servers`、`security`、`tagDefinitions` には配列を指定します。`schemes` と `schemas` では名前をキーとして定義を指定します。これらのマップと `responses` は指定した項目だけを置き換えます。スキーマやセキュリティ方式の値に null を指定すると、そのローカル定義が削除されます。レスポンスのステータスコードに対応する値に null を指定すると、継承したレスポンスが除外されます。公開フィールドのローカル設定を null にすると継承に戻ります。`parameters` の各要素は `in` と `name` で識別します。必要に応じて `type`、`schema`、`description`、`required`、`enabled`、`remove: true` を指定できます。例の公開方法は、用意されているサンプルに応じて `None`、`Request Only`、`Response Only`、`Full` から選べます。
 
 Swagger UI だけを更新するバッチでは簡潔なプレビューが返ります。他の変更は従来の形式で表示されます。内部用 Markdown は `settings.book.docs` に保管してください。`swagger` と生の `settings.book` は別々のパッチで変更します。
+
+### 検出項目の確認と非表示
+
+`validate_swagger` に `"severity":"warning"` を指定して機能の制限を確認します。改善案と整合性の確認には `"severity":"suggestion"` を指定します。件数と `valid` は引き続き API 全体を対象とします。`id` は設定元、`affected` は影響を受ける操作、`field` は問題の箇所を示します。`skipped` も別途確認してください。未定義のパスパラメーターは出力時に必須の文字列として生成されます。ローカルモデルがない場合、参照が未解決のまま残ることがあります。保存済みのリクエストは変更されません。
+
+ユーザーが明示的に依頼した場合のみ、保存済みデータの検証結果からバージョンと検出項目のキーを取得し、`dismiss_swagger_finding` を呼び出します。下の例の識別子は置き換えてください。オブザーバーモードでは変更できません。アシストモードでは承認を求めます。検証と非表示の両方の権限が必要です。
+
+```json
+{
+  "workspace": "<workspace>",
+  "id": "<api>",
+  "version": 12,
+  "key": "<finding-key>",
+  "dismiss": true,
+  "requestedByUser": true
+}
+```
+
+非表示の項目は `"includeDismissed":true` で確認し、`"dismiss":false` で再表示します。エラーは常に表示されます。非表示の設定はユーザーごとに保存され、保存済みの問題が解決すると解除されます。再発時は再び表示されます。`preview_changes` で修正を確認するか、下書きを更新して再検証してください。実行可能なリクエストを変更する前に、ユーザーと変更内容を確認します。
