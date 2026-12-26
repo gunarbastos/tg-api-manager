@@ -118,6 +118,9 @@ fn callback(request: &str, expected: &Url, state: &str, issuer: &str) -> Option<
         return None;
     }
     let url = expected.join(path).ok()?;
+    callback_fields(&url, state, issuer, false)
+}
+fn callback_fields(url: &Url, state: &str, issuer: &str, implicit: bool) -> Option<Result<String>> {
     let mut fields = HashMap::new();
     for (k, v) in url.query_pairs() {
         if fields.insert(k.to_string(), v.to_string()).is_some() {
@@ -129,7 +132,9 @@ fn callback(request: &str, expected: &Url, state: &str, issuer: &str) -> Option<
     }
     if fields.contains_key("iss") != !issuer.is_empty()
         || fields.get("iss").is_some_and(|v| v != issuer)
-        || fields.contains_key("error") == fields.contains_key("code")
+        || fields.contains_key("error")
+            == fields.contains_key(if implicit { "access_token" } else { "code" })
+        || fields.contains_key(if implicit { "code" } else { "access_token" })
     {
         return Some(Err(
             "OAuth callback issuer or parameters did not match.".into()
@@ -138,12 +143,43 @@ fn callback(request: &str, expected: &Url, state: &str, issuer: &str) -> Option<
     if let Some(error) = fields.get("error") {
         return Some(Err(provider_error(error)));
     }
+    if implicit {
+        fields.remove("refresh_token");
+        return Some(Ok(json!(fields).to_string()));
+    }
     Some(
         fields
             .remove("code")
             .filter(|v| !v.is_empty())
             .ok_or_else(|| "Missing authorization code.".into()),
     )
+}
+fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+    let mut values = request
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim());
+    let first = values.next()?;
+    values.next().is_none().then_some(first)
+}
+fn fragment_request<'a>(request: &'a str, url: &Url) -> Option<(&'a str, &'a str)> {
+    let (head, body) = request.split_once("\r\n\r\n")?;
+    let mut line = head.lines().next()?.split_ascii_whitespace();
+    let method = line.next()?;
+    if line.next()? != url.path() || header(head, "host")? != url.authority() {
+        return None;
+    }
+    match method {
+        "GET" if body.is_empty() => Some((method, body)),
+        "POST"
+            if header(head, "origin")? == url.origin().ascii_serialization()
+                && header(head, "content-length")?.parse::<usize>().ok()? == body.len() =>
+        {
+            Some((method, body))
+        }
+        _ => None,
+    }
 }
 struct Listener {
     stop: Cancel,
@@ -160,6 +196,7 @@ fn listen(
     state: String,
     issuer: String,
     language: &str,
+    implicit: bool,
 ) -> Result<Listener> {
     let message = match language {
         "pt-BR" => "Volte ao TGAM para verificar a autorização. Você pode fechar esta janela.",
@@ -186,7 +223,9 @@ fn listen(
             let start = Instant::now();
             let mut data = Vec::new();
             let mut chunk = [0; 2048];
-            while data.len() < 16384 && start.elapsed() < Duration::from_secs(2) {
+            while data.len() < if implicit { 131072 } else { 16384 }
+                && start.elapsed() < Duration::from_secs(2)
+            {
                 let Ok(n) = stream.read(&mut chunk) else {
                     break;
                 };
@@ -194,14 +233,41 @@ fn listen(
                     break;
                 }
                 data.extend_from_slice(&chunk[..n]);
-                if data.ends_with(b"\r\n\r\n") {
+                if let Ok(request) = std::str::from_utf8(&data)
+                    && let Some((head, body)) = request.split_once("\r\n\r\n")
+                    && (!implicit
+                        || body.len()
+                            >= header(head, "content-length")
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(0))
+                {
                     break;
                 }
             }
-            let result = std::str::from_utf8(&data)
-                .ok()
-                .filter(|s| s.ends_with("\r\n\r\n"))
-                .and_then(|s| callback(s, &url, &state, &issuer));
+            let request = std::str::from_utf8(&data).unwrap_or_default();
+            let result = if implicit {
+                match fragment_request(request, &url) {
+                    Some(("GET", _)) => {
+                        let nonce = id();
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n<!doctype html><body><script nonce=\"{nonce}\">const body=location.hash.slice(1);history.replaceState(null,'',location.pathname);fetch(location.pathname,{{method:'POST',body,redirect:'error'}}).then(r=>r.text()).then(t=>document.body.textContent=t).catch(()=>document.body.textContent='Return to TGAM.')</script>"
+                        );
+                        continue;
+                    }
+                    Some(("POST", body)) => {
+                        let mut fields = url.clone();
+                        fields.set_query(Some(body));
+                        callback_fields(&fields, &state, &issuer, true)
+                    }
+                    _ => None,
+                }
+            } else {
+                request
+                    .ends_with("\r\n\r\n")
+                    .then(|| callback(request, &url, &state, &issuer))
+                    .flatten()
+            };
             let status = if result.is_some() {
                 "200 OK"
             } else {
@@ -243,10 +309,40 @@ struct Plan {
     refresh_params: Pairs,
     token_params: Pairs,
     token_headers: Pairs,
+    #[serde(default)]
+    exchange_headers: Pairs,
+    #[serde(default)]
+    refresh_headers: Pairs,
+    refresh_url: Option<String>,
+    header_prefix: Option<String>,
+    token_selection: Option<String>,
+    #[serde(default)]
+    credentials: HashMap<String, String>,
+    challenge_method: Option<String>,
+    state: Option<String>,
+    placement: Option<String>,
+}
+impl Plan {
+    fn credential<'a>(&'a self, key: &str, personal: &'a str) -> &'a str {
+        if !personal.is_empty() {
+            personal
+        } else {
+            self.credentials
+                .get(key)
+                .map(String::as_str)
+                .unwrap_or_default()
+        }
+    }
+}
+fn valid_verifier(v: &str) -> bool {
+    (43..=128).contains(&v.len())
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
 }
 #[derive(Serialize, Deserialize)]
 struct Grant {
     access: String,
+    id_token: Option<String>,
     refresh: String,
     scope: String,
     acquired: u64,
@@ -257,6 +353,12 @@ struct Grant {
 struct Private {
     stamp: String,
     secret: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    verifier: String,
     auto: bool,
     verify: bool,
     allow_http: bool,
@@ -267,6 +369,9 @@ impl Default for Private {
         Self {
             stamp: String::new(),
             secret: String::new(),
+            username: String::new(),
+            password: String::new(),
+            verifier: String::new(),
             auto: false,
             verify: true,
             allow_http: false,
@@ -315,6 +420,22 @@ fn encode(pairs: &[(String, String)]) -> String {
     u.query_pairs_mut().extend_pairs(pairs);
     u.query().unwrap_or("").to_string()
 }
+fn token_address(address: &str, encoded: &str) -> String {
+    let (base, query) = address.split_once('?').unwrap_or((address, ""));
+    let mut parser = Url::parse("https://localhost/").unwrap();
+    let mut parts = Vec::new();
+    if !query.is_empty() {
+        for pair in query.split('&') {
+            parser.set_query(Some(pair));
+            if !parser.query_pairs().any(|(k, _)| k == "access_token") {
+                parts.push(pair);
+            }
+        }
+    }
+    let field = format!("access_token={encoded}");
+    parts.push(&field);
+    format!("{base}?{}", parts.join("&"))
+}
 fn basic(client: &str, secret: &str) -> String {
     let enc = |s: &str| encode(&[(String::new(), s.to_owned())])[1..].to_owned();
     format!(
@@ -322,18 +443,21 @@ fn basic(client: &str, secret: &str) -> String {
         STANDARD.encode(format!("{}:{}", enc(client), enc(secret)))
     )
 }
+fn valid_token(value: &str) -> bool {
+    let raw = value.trim_end_matches('=');
+    !raw.is_empty()
+        && value.len() <= 32768
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+}
 fn issue(data: &Value, scope: &str, at: u64, old: &str) -> Result<Grant> {
     let access = text(data, "access_token");
     let refresh = data
         .get("refresh_token")
         .map_or(Some(old), Value::as_str)
         .ok_or("Invalid refresh token.")?;
-    if access.trim_end_matches('=').is_empty()
-        || access.len() > 32768
-        || !access
-            .trim_end_matches('=')
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+    if !valid_token(access)
         || !text(data, "token_type").eq_ignore_ascii_case("bearer")
         || refresh.len() > 65536
         || data.get("refresh_token").is_some() && refresh.is_empty()
@@ -352,6 +476,7 @@ fn issue(data: &Value, scope: &str, at: u64, old: &str) -> Result<Grant> {
         .transpose()?;
     Ok(Grant {
         access: access.into(),
+        id_token: None,
         refresh: refresh.into(),
         scope: data["scope"].as_str().unwrap_or(scope).into(),
         acquired: at,
@@ -425,11 +550,23 @@ impl Context<'_> {
             Ok(())
         })
     }
+    fn issued(&self, data: &Value, scope: &str, at: u64, old: &str) -> Result<Grant> {
+        let mut grant = issue(data, scope, at, old)?;
+        if self.plan.token_selection.as_deref() == Some("id") {
+            let id = text(data, "id_token");
+            if !valid_token(id) {
+                return Err("Missing or invalid OAuth ID token.".into());
+            }
+            grant.id_token = Some(id.into());
+        }
+        Ok(grant)
+    }
     fn exchange(&self, p: &Private, action: &str, params: &[(&str, &str)]) -> Result<Value> {
         let c = &self.plan;
         let address = match action {
             "device" => &c.device,
             "revoke" => &c.revoke,
+            "refresh" => c.refresh_url.as_ref().unwrap_or(&c.token),
             _ => &c.token,
         };
         endpoint(address, p)?;
@@ -444,17 +581,23 @@ impl Context<'_> {
             ),
             ("Accept".into(), "application/json".into()),
         ];
-        if c.auth != "none" && p.secret.is_empty() {
+        if c.auth != "none" && c.credential("clientSecret", &p.secret).is_empty() {
             return Err("Set your private client secret first.".into());
         }
         match c.auth.as_str() {
-            "client_secret_basic" => {
-                headers.push(("Authorization".into(), basic(&c.client, &p.secret)))
-            }
+            "client_secret_basic" => headers.push((
+                "Authorization".into(),
+                basic(&c.client, c.credential("clientSecret", &p.secret)),
+            )),
             "none" | "client_secret_post" => {
-                body.push(("client_id".into(), c.client.clone()));
+                if !c.client.is_empty() {
+                    body.push(("client_id".into(), c.client.clone()));
+                }
                 if c.auth != "none" {
-                    body.push(("client_secret".into(), p.secret.clone()))
+                    body.push((
+                        "client_secret".into(),
+                        c.credential("clientSecret", &p.secret).into(),
+                    ))
                 }
             }
             _ => return Err("Unsupported client authentication.".into()),
@@ -462,7 +605,8 @@ impl Context<'_> {
         if action != "revoke" {
             if !c.scope.is_empty()
                 && (action == "device"
-                    || params.first() == Some(&("grant_type", "client_credentials")))
+                    || params.first() == Some(&("grant_type", "client_credentials"))
+                    || params.first() == Some(&("grant_type", "password")))
             {
                 body.push(("scope".into(), c.scope.clone()))
             }
@@ -475,7 +619,12 @@ impl Context<'_> {
                 _ => &c.token_params,
             });
             if action != "device" {
-                headers.extend_from_slice(&c.token_headers)
+                headers.extend_from_slice(&c.token_headers);
+                headers.extend_from_slice(if action == "refresh" {
+                    &c.refresh_headers
+                } else {
+                    &c.exchange_headers
+                })
             }
         }
         let res = transport::oauth(
@@ -542,7 +691,7 @@ impl Context<'_> {
         } else {
             return Err("Get a new OAuth token to continue.".into());
         };
-        p.grant = Some(issue(&data, &scope, at, &refresh)?);
+        p.grant = Some(self.issued(&data, &scope, at, &refresh)?);
         self.save(p)
     }
     fn status(&self, p: &Private) -> Value {
@@ -561,7 +710,7 @@ impl Context<'_> {
                 c.callback
             )
         };
-        let mut v = json!({"stamp":self.stamp,"hasSecret":!changed&&!p.secret.is_empty(),"auto":!changed && p.auto,"verify":changed || p.verify,"allowHttp":!changed && p.allow_http,"changed":changed,"token":c.token,"authorization":c.authorization,"device":c.device,"revoke":c.revoke,"client":c.client,"callback":callback});
+        let mut v = json!({"stamp":self.stamp,"grant":c.grant,"hasVariableToken":c.credentials.contains_key("manualToken"),"hasPassword":!changed&&!p.password.is_empty(),"hasVerifier":!changed&&!p.verifier.is_empty(),"hasSecret":!changed&&!p.secret.is_empty(),"auto":!changed && p.auto,"verify":changed || p.verify,"allowHttp":!changed && p.allow_http,"changed":changed,"token":c.token,"refreshUrl":c.refresh_url,"authorization":c.authorization,"device":c.device,"revoke":c.revoke,"client":c.client,"callback":callback});
         if !changed && let Some(g) = &p.grant {
             v["uncertain"] = json!(g.uncertain);
             v["acquired"] = json!(g.acquired);
@@ -574,14 +723,34 @@ impl Context<'_> {
     }
     fn start(&self, p: &mut Private, slot: &mut Slot) -> Result<Value> {
         let c = &self.plan;
-        if c.auth != "none" && p.secret.is_empty() {
+        if c.auth != "none" && c.credential("clientSecret", &p.secret).is_empty() {
             return Err("Set your private client secret first.".into());
         }
-        endpoint(&c.token, p)?;
+        let implicit = c.grant == "Implicit";
+        if !implicit {
+            endpoint(&c.token, p)?;
+        }
         let at = now();
-        if c.grant == "Client Credentials" {
-            let data = self.exchange(p, "token", &[("grant_type", "client_credentials")])?;
-            p.grant = Some(issue(&data, &c.scope, at, "")?);
+        if c.grant == "Client Credentials" || c.grant == "Password Credentials" {
+            let data = if c.grant == "Password Credentials" {
+                let username = c.credential("username", &p.username);
+                let password = c.credential("password", &p.password);
+                if username.is_empty() || password.is_empty() {
+                    return Err("Enter both username and password.".into());
+                }
+                self.exchange(
+                    p,
+                    "token",
+                    &[
+                        ("grant_type", "password"),
+                        ("username", username),
+                        ("password", password),
+                    ],
+                )?
+            } else {
+                self.exchange(p, "token", &[("grant_type", "client_credentials")])?
+            };
+            p.grant = Some(self.issued(&data, &c.scope, at, "")?);
             self.save(p)?;
             return Ok(self.status(p));
         }
@@ -591,7 +760,10 @@ impl Context<'_> {
         let mut result = self.status(p);
         let attempt = id();
         result["attempt"] = json!(attempt);
-        let flow = if c.grant == "Authorization Code (PKCE)" {
+        let flow = if matches!(
+            c.grant.as_str(),
+            "Authorization Code (PKCE)" | "Authorization Code" | "Implicit"
+        ) {
             let socket = TcpListener::bind(("127.0.0.1", c.port))
                 .map_err(|_| "OAuth callback port is unavailable.")?;
             if !c.callback.starts_with("/oauth/callback/")
@@ -604,17 +776,37 @@ impl Context<'_> {
                 socket.local_addr().map_err(|_| "Port unavailable.")?,
                 c.callback
             );
-            let state = id();
-            let verifier = id();
+            let state = c.state.clone().filter(|v| !v.is_empty()).unwrap_or_else(id);
+            let verifier = if c.grant != "Authorization Code (PKCE)" {
+                String::new()
+            } else {
+                let v = c.credential("codeVerifier", &p.verifier);
+                if v.is_empty() && !c.credentials.contains_key("codeVerifier") {
+                    id()
+                } else if valid_verifier(v) {
+                    v.to_owned()
+                } else {
+                    return Err("Invalid PKCE verifier.".into());
+                }
+            };
             let mut url = endpoint(&c.authorization, p)?;
             url.query_pairs_mut()
                 .extend_pairs(&c.authorization_params)
-                .append_pair("response_type", "code")
+                .append_pair("response_type", if implicit { "token" } else { "code" })
                 .append_pair("state", &state)
                 .append_pair("client_id", &c.client)
-                .append_pair("redirect_uri", &callback)
-                .append_pair("code_challenge", &hash(&verifier))
-                .append_pair("code_challenge_method", "S256");
+                .append_pair("redirect_uri", &callback);
+            if !verifier.is_empty() {
+                let method = c.challenge_method.as_deref().unwrap_or("S256");
+                let challenge = if method == "plain" {
+                    verifier.clone()
+                } else {
+                    hash(&verifier)
+                };
+                url.query_pairs_mut()
+                    .append_pair("code_challenge", &challenge)
+                    .append_pair("code_challenge_method", method);
+            }
             if !c.scope.is_empty() {
                 url.query_pairs_mut().append_pair("scope", &c.scope);
             }
@@ -627,6 +819,7 @@ impl Context<'_> {
                 state,
                 c.issuer.clone(),
                 text(self.input, "language"),
+                implicit,
             )?;
             result["callback"] = json!(callback);
             launch(&url)?;
@@ -702,16 +895,19 @@ impl Context<'_> {
                     Err(mpsc::TryRecvError::Empty) => return Ok(result),
                     _ => return Err(EXPIRED_FLOW.into()),
                 };
-                self.exchange(
-                    p,
-                    "token",
-                    &[
+                if self.plan.grant == "Implicit" {
+                    serde_json::from_str(&code).map_err(|_| "Invalid OAuth fragment.")?
+                } else {
+                    let mut params = vec![
                         ("grant_type", "authorization_code"),
-                        ("code", &code),
-                        ("redirect_uri", callback),
-                        ("code_verifier", verifier),
-                    ],
-                )?
+                        ("code", code.as_str()),
+                        ("redirect_uri", callback.as_str()),
+                    ];
+                    if !verifier.is_empty() {
+                        params.push(("code_verifier", verifier.as_str()));
+                    }
+                    self.exchange(p, "token", &params)?
+                }
             }
             Kind::Device {
                 code,
@@ -740,7 +936,7 @@ impl Context<'_> {
             }
         };
         slot.flow = None;
-        p.grant = Some(issue(&data, &self.plan.scope, at, "")?);
+        p.grant = Some(self.issued(&data, &self.plan.scope, at, "")?);
         self.save(p)?;
         Ok(self.status(p))
     }
@@ -773,6 +969,29 @@ impl Context<'_> {
             if changed {
                 *p = Private::default();
             }
+            if input.get("username").is_some() || input.get("password").is_some() {
+                let username = input["username"].as_str().ok_or("Missing username.")?;
+                let password = input["password"].as_str().ok_or("Missing password.")?;
+                if self.plan.grant != "Password Credentials"
+                    || username.is_empty() != password.is_empty()
+                    || username.len() > 65536
+                    || password.len() > 65536
+                {
+                    return Err("Enter both username and password.".into());
+                }
+                p.username = username.into();
+                p.password = password.into();
+                p.grant = None;
+            }
+            if let Some(v) = input["verifier"].as_str() {
+                if self.plan.grant != "Authorization Code (PKCE)"
+                    || !v.is_empty() && !valid_verifier(v)
+                {
+                    return Err("Invalid PKCE verifier.".into());
+                }
+                p.verifier = v.into();
+                p.grant = None;
+            }
             if let Some(secret) = input["secret"].as_str() {
                 if secret.len() > 65536 {
                     return Err("Client secret too long.".into());
@@ -793,17 +1012,29 @@ impl Context<'_> {
             self.save(p)?;
             return Ok(self.status(p));
         }
-        if changed {
+        if changed && self.plan.grant == "Manual token" && op == "get" {
+            *p = Private::default();
+        } else if changed {
             return Err(CHANGED.into());
         }
         p.stamp = self.stamp.clone();
         match op {
+            "get" if self.plan.grant == "Manual token" => {
+                p.grant = Some(issue(
+                    &json!({"access_token":input["manualToken"].as_str().unwrap_or_else(||self.plan.credential("manualToken","")),"token_type":"Bearer"}),
+                    "",
+                    now(),
+                    "",
+                )?);
+                self.save(p)?;
+            }
             "get" => return self.start(p, slot),
             "poll" => return self.poll(p, slot, input),
             "refresh" => self.renew(p)?,
             "reveal" => {
                 let mut status = self.status(p);
-                status["access"] = json!(p.grant.as_ref().ok_or("No token.")?.access);
+                let g = p.grant.as_ref().ok_or("No token.")?;
+                status["access"] = json!(g.id_token.as_ref().unwrap_or(&g.access));
                 return Ok(status);
             }
             "revoke" => {
@@ -861,15 +1092,16 @@ impl Context<'_> {
         }
         let g = p.grant.as_ref().ok_or("No token.")?;
         Ok(Authorization::Send([
+            g.id_token.as_ref().unwrap_or(&g.access).clone(),
             g.access.clone(),
             g.refresh.clone(),
-            p.secret.clone(),
+            self.plan.credential("clientSecret", &p.secret).into(),
         ]))
     }
 }
 enum Authorization {
     Confirm(Value),
-    Send([String; 3]),
+    Send([String; 4]),
 }
 pub fn run(
     d: &State,
@@ -957,8 +1189,22 @@ pub fn run(
             let mut req = request.ok_or(EXPIRED)?;
             req.headers
                 .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
-            req.headers
-                .push(("Authorization".into(), format!("Bearer {}", secrets[0])));
+            let mut secrets = secrets.to_vec();
+            if ctx.plan.placement.as_deref() == Some("query") {
+                let encoded = encode(&[(String::new(), secrets[0].clone())])[1..].to_owned();
+                req.address = token_address(&req.address, &encoded);
+                secrets.push(encoded);
+            } else {
+                let prefix = ctx.plan.header_prefix.as_deref().unwrap_or("Bearer");
+                req.headers.push((
+                    "Authorization".into(),
+                    if prefix.is_empty() {
+                        secrets[0].clone()
+                    } else {
+                        format!("{prefix} {}", secrets[0])
+                    },
+                ));
+            }
             crate::scripts::transfer(
                 req,
                 input,
@@ -989,6 +1235,37 @@ mod tests {
         assert!(endpoint("http://127.0.0.1/token", &Private::default()).is_err());
     }
     #[test]
+    fn query_preserves_raw_parameters_and_replaces_encoded_token_keys() {
+        assert_eq!(
+            token_address(
+                "https://example.org/p?a=%20&bare&%61ccess_token=old&a=1&access_token=x",
+                "new%2B%3D"
+            ),
+            "https://example.org/p?a=%20&bare&a=1&access_token=new%2B%3D"
+        );
+    }
+    #[test]
+    fn fragment_requires_origin_complete_body_and_matching_state() {
+        let mut url = Url::parse("http://127.0.0.1:5511/oauth/callback/abc").unwrap();
+        let body = "state=one&access_token=abc%2B&token_type=Bearer&refresh_token=ignored";
+        let request = format!(
+            "POST {} HTTP/1.1\r\nOrigin: http://127.0.0.1:5511\r\nHost: 127.0.0.1:5511\r\nContent-Length: {}\r\n\r\n{body}",
+            url.path(),
+            body.len()
+        );
+        assert!(fragment_request(&request.replace("http:", "https:"), &url).is_none());
+        assert!(fragment_request(&request[..request.len() - 1], &url).is_none());
+        let (_, values) = fragment_request(&request, &url).unwrap();
+        url.set_query(Some(values));
+        assert!(callback_fields(&url, "wrong", "", true).is_none());
+        let result = callback_fields(&url, "one", "", true).unwrap().unwrap();
+        let data: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(data["access_token"], "abc+");
+        assert!(data.get("refresh_token").is_none());
+        url.query_pairs_mut().append_pair("access_token", "other");
+        assert!(callback_fields(&url, "one", "", true).is_none());
+    }
+    #[test]
     fn callback_rejects_wrong_host_path_state_duplicates_and_issuer() {
         let expected = Url::parse("http://127.0.0.1:5511/oauth/callback/abc").unwrap();
         let valid = "GET /oauth/callback/abc?code=token%2B1&state=one&iss=https%3A%2F%2Fissuer HTTP/1.1\r\nHost: 127.0.0.1:5511\r\n\r\n";
@@ -1016,7 +1293,7 @@ mod tests {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = socket.local_addr().unwrap();
         let url = Url::parse(&format!("http://{addr}/oauth/callback/key")).unwrap();
-        let listener = listen(socket, url, "right".into(), String::new(), "en-US").unwrap();
+        let listener = listen(socket, url, "right".into(), String::new(), "en-US", false).unwrap();
         for (state, status) in [("other", "400"), ("right", "200")] {
             let mut conn = TcpStream::connect(addr).unwrap();
             conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();

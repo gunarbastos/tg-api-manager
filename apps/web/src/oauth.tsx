@@ -4,9 +4,14 @@ import { copyText, invalid, decide, problem, toast } from "./feedback";
 import { useEffect, useState } from "react";
 import {
   blankOAuth,
+  browserGrant,
+  credentialKeysFor,
+  credentialReference,
+  oauthDefaults,
   validParameterName,
   grants,
   clientMethods,
+  pkceMethods,
   extras,
   type OAuth,
   type OAuthCommand,
@@ -75,7 +80,7 @@ function Configuration({
   close: () => void;
   choose: (id: string) => void;
 }) {
-  const [draft, set] = useState(initial);
+  const [draft, set] = useState(() => oauthDefaults(initial));
   const [busy, wait] = useState(false);
   function patch(update: Partial<OAuth>) {
     set({ ...draft, ...update });
@@ -83,9 +88,12 @@ function Configuration({
   function input(
     key:
       | "name"
+      | "headerPrefix"
+      | "refreshUrl"
       | "authorization"
       | "desktopAuthorization"
       | "token"
+      | "state"
       | "scope"
       | "resources"
       | "revoke"
@@ -109,6 +117,16 @@ function Configuration({
     );
   }
   async function save(remove = false) {
+    if (
+      !remove &&
+      Object.values(draft.credentialRefs).some((v) => !credentialReference(v))
+    ) {
+      problem(
+        tr("Use a variable reference such as {{name}} for OAuth credentials."),
+        tr("Couldn’t save OAuth configuration"),
+      );
+      return;
+    }
     if (!remove)
       for (const group of extras) {
         const index = draft[group].findIndex(
@@ -160,6 +178,9 @@ function Configuration({
               const grant = e.target.value as OAuth["grant"];
               patch({
                 grant,
+                ...(grant === grants[3]
+                  ? { tokenSelection: "access" as const }
+                  : {}),
                 ...(grant === grants[1]
                   ? {
                       web: { ...draft.web, auth: "client_secret_basic" },
@@ -179,102 +200,258 @@ function Configuration({
             ))}
           </select>
         </label>
-        {draft.grant === grants[0] &&
-          input("authorization", "Authorization URL")}
-        {draft.grant === grants[2] &&
-          input("device", "Device authorization URL")}
-        {input("token", "Token URL")}
-        {(["web", "desktop"] as const).map((key) => {
-          const r = draft[key];
-          const title = key === "web" ? "Web" : "Desktop";
-          return (
-            <div className="oauth-registration" key={key}>
-              <label>
-                {labelText(title)}
-                {" " + tr("client ID")}
-                <input
-                  value={r.client}
-                  onChange={(e) => {
-                    patch({ [key]: { ...r, client: e.target.value } });
-                  }}
-                />
-              </label>
-              <label>
-                {labelText(title)}
-                {" " + tr("authentication")}
-                <select
-                  value={r.auth}
-                  onChange={(e) => {
-                    patch({ [key]: { ...r, auth: e.target.value } });
-                  }}
-                >
-                  {clientMethods
-                    .filter((m) => m !== "none" || draft.grant !== grants[1])
-                    .map((m) => (
-                      <option key={m} value={m}>
-                        {labelText(m)}
+        {draft.grant === grants[4] && (
+          <p className="warning">
+            {tr(
+              "An intercepted code can be exchanged without a PKCE verifier.",
+            )}
+          </p>
+        )}
+        {draft.grant === grants[5] && (
+          <p className="warning">
+            {tr("The browser receives the token in the redirect URL.")}
+          </p>
+        )}
+        {draft.grant === grants[6] && (
+          <p className="warning">
+            {tr("TGAM sends your password directly to the token endpoint.")}
+          </p>
+        )}
+        <label>
+          {tr("Token placement")}
+          <select
+            value={draft.placement}
+            onChange={(e) => {
+              patch({
+                placement: e.target.value === "query" ? "query" : "header",
+              });
+            }}
+          >
+            <option value="header">{tr("Authorization header")}</option>
+            <option value="query">
+              {tr("Query parameter") + " · access_token"}
+            </option>
+          </select>
+        </label>
+        {draft.placement === "query" ? (
+          <p className="warning">
+            {tr("The server or a proxy may log the token in the URL.")}
+          </p>
+        ) : (
+          input(
+            "headerPrefix",
+            "Authorization prefix",
+            "Leave empty for a raw token",
+          )
+        )}
+        {draft.grant !== grants[3] && (
+          <>
+            <label>
+              {tr("Send token")}
+              <select
+                value={draft.tokenSelection}
+                onChange={(e) => {
+                  patch({
+                    tokenSelection: e.target.value === "id" ? "id" : "access",
+                  });
+                }}
+              >
+                <option value="access">{tr("Access token")}</option>
+                <option value="id">{tr("ID token")}</option>
+              </select>
+            </label>
+            {draft.tokenSelection === "id" && (
+              <p className="warning">
+                {tr("Use an ID token only with an API that expects it.")}
+              </p>
+            )}
+            {browserGrant(draft.grant) &&
+              input("authorization", "Authorization URL")}
+            {draft.grant === grants[2] &&
+              input("device", "Device authorization URL")}
+            {draft.grant === grants[0] && (
+              <>
+                <label>
+                  {tr("PKCE challenge method")}
+                  <select
+                    value={draft.challengeMethod}
+                    onChange={(e) => {
+                      patch({
+                        challengeMethod:
+                          e.target.value === "plain" ? "plain" : "S256",
+                      });
+                    }}
+                  >
+                    {pkceMethods.map((method) => (
+                      <option key={method} value={method}>
+                        {method}
                       </option>
                     ))}
-                </select>
-              </label>
-            </div>
-          );
-        })}
-        {input("scope", "Scopes", "Space separated")}
-        <details>
-          <summary>{tr("Advanced settings")}</summary>
-          {draft.grant === grants[0] && (
-            <>
-              {input(
-                "issuer",
-                "Expected issuer",
-                "Require an exact iss match when configured",
+                  </select>
+                </label>
+                {draft.challengeMethod === "plain" && (
+                  <p className="warning">
+                    {tr(
+                      "The authorization URL includes the verifier in plain text.",
+                    )}
+                  </p>
+                )}
+              </>
+            )}
+            {draft.grant !== grants[5] && input("token", "Token URL")}
+            {(["web", "desktop"] as const).map((key) => {
+              const r = draft[key];
+              const title = key === "web" ? "Web" : "Desktop";
+              return (
+                <div className="oauth-registration" key={key}>
+                  <label>
+                    {labelText(title)}
+                    {" " + tr("client ID")}
+                    <input
+                      value={r.client}
+                      onChange={(e) => {
+                        patch({ [key]: { ...r, client: e.target.value } });
+                      }}
+                    />
+                  </label>
+                  {draft.grant !== grants[5] && (
+                    <label>
+                      {labelText(title)}
+                      {" " + tr("authentication")}
+                      <select
+                        value={r.auth}
+                        onChange={(e) => {
+                          patch({ [key]: { ...r, auth: e.target.value } });
+                        }}
+                      >
+                        {clientMethods
+                          .filter(
+                            (m) => m !== "none" || draft.grant !== grants[1],
+                          )
+                          .map((m) => (
+                            <option key={m} value={m}>
+                              {labelText(m)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+            {input("scope", "Scopes", "Space separated")}
+            <details>
+              <summary>{tr("Advanced settings")}</summary>
+              {browserGrant(draft.grant) && (
+                <>
+                  {input(
+                    "state",
+                    "State (shared)",
+                    "Generated per authorization if empty",
+                  )}
+                  {draft.state && (
+                    <p className="warning">
+                      {tr(
+                        "Reusing state makes callbacks harder to distinguish.",
+                      )}
+                    </p>
+                  )}
+                  {input(
+                    "issuer",
+                    "Expected issuer",
+                    "Require an exact iss match when configured",
+                  )}
+                  {input(
+                    "desktopAuthorization",
+                    "Desktop authorization URL override",
+                    "Use Authorization URL",
+                  )}
+                  <label>
+                    {tr("Desktop callback port (0 for automatic)")}
+                    <input
+                      type="number"
+                      min="0"
+                      max="65535"
+                      value={draft.port}
+                      onChange={(e) => {
+                        patch({ port: Number(e.target.value) });
+                      }}
+                    />
+                  </label>
+                </>
               )}
-              {input(
-                "desktopAuthorization",
-                "Desktop authorization URL override",
-                "Use Authorization URL",
+              {draft.grant !== grants[5] &&
+                input("refreshUrl", "Refresh URL", "Use token URL")}
+              {input("revoke", "Revocation URL")}
+              {input("resources", "Resource URIs", "Space separated")}
+              {extras
+                .filter(
+                  (k) =>
+                    draft.grant !== grants[5] || k === "authorizationParams",
+                )
+                .map((k) => (
+                  <details id={"oauth-" + k} key={k}>
+                    <summary>
+                      {
+                        {
+                          authorizationParams:
+                            "Authorization parameters (including audience)",
+                          tokenParams: "Token parameters",
+                          refreshParams: "Refresh parameters",
+                          deviceParams: "Device parameters",
+                          tokenHeaders: "Token and refresh headers",
+                          exchangeHeaders: tr("Token request headers"),
+                          refreshHeaders: tr("Refresh request headers"),
+                          tokenQuery: tr("Token URL parameters"),
+                          refreshQuery: tr("Refresh URL parameters"),
+                        }[k]
+                      }
+                    </summary>
+                    <Rows
+                      rows={draft[k]}
+                      change={(rows) => {
+                        patch({ [k]: rows });
+                      }}
+                    />
+                  </details>
+                ))}
+            </details>
+          </>
+        )}
+
+        {draft.grant !== grants[5] && (
+          <details>
+            <summary>{tr("Credential variables")}</summary>
+            <p>
+              {tr(
+                "Use shared variable references only. Personal credentials take precedence.",
               )}
-              <label>
-                {tr("Desktop callback port (0 for automatic)")}
+            </p>
+            {credentialKeysFor(draft.grant).map((k) => (
+              <label key={k}>
+                {labelText(
+                  {
+                    clientSecret: "Client secret",
+                    manualToken: "Access token",
+                    username: "Username",
+                    password: "Password",
+                    codeVerifier: "PKCE verifier",
+                  }[k],
+                )}
                 <input
-                  type="number"
-                  min="0"
-                  max="65535"
-                  value={draft.port}
+                  placeholder={"{{" + k + "}}"}
+                  value={draft.credentialRefs[k] ?? ""}
                   onChange={(e) => {
-                    patch({ port: Number(e.target.value) });
+                    const credentialRefs = { ...draft.credentialRefs };
+                    if (e.target.value) credentialRefs[k] = e.target.value;
+                    else Reflect.deleteProperty(credentialRefs, k);
+                    patch({ credentialRefs });
                   }}
                 />
               </label>
-            </>
-          )}
-          {input("revoke", "Revocation URL")}
-          {input("resources", "Resource URIs", "Space separated")}
-          {extras.map((k) => (
-            <details id={"oauth-" + k} key={k}>
-              <summary>
-                {
-                  {
-                    authorizationParams:
-                      "Authorization parameters (including audience)",
-                    tokenParams: "Token parameters",
-                    refreshParams: "Refresh parameters",
-                    deviceParams: "Device parameters",
-                    tokenHeaders: "Token and refresh headers",
-                  }[k]
-                }
-              </summary>
-              <Rows
-                rows={draft[k]}
-                change={(rows) => {
-                  patch({ [k]: rows });
-                }}
-              />
-            </details>
-          ))}
-        </details>
-
+            ))}
+          </details>
+        )}
         <footer>
           {initial.id && (
             <button
@@ -329,12 +506,22 @@ export function PrivateSettings({
 }) {
   const [secret, set] = useState("");
   const [clear, erase] = useState(false);
+  const [username, setUsername] = useState(""),
+    [password, setPassword] = useState(""),
+    [verifier, setVerifier] = useState("");
+  const [removeLogin, clearLogin] = useState(false),
+    [removeVerifier, clearVerifier] = useState(false);
   const [verify, check] = useState(status.verify);
   const [allowHttp, allow] = useState(status.allowHttp);
   async function commit() {
     const clearsGrant =
       status.acquired !== undefined &&
-      (clear ||
+      (removeLogin ||
+        removeVerifier ||
+        username ||
+        password ||
+        verifier ||
+        clear ||
         secret ||
         verify !== status.verify ||
         allowHttp !== status.allowHttp ||
@@ -355,6 +542,15 @@ export function PrivateSettings({
       op: "settings",
       verify,
       allowHttp,
+      ...(removeLogin || username || password
+        ? {
+            username: removeLogin ? "" : username,
+            password: removeLogin ? "" : password,
+          }
+        : {}),
+      ...(removeVerifier || verifier
+        ? { verifier: removeVerifier ? "" : verifier }
+        : {}),
       ...(clear || secret ? { secret: clear ? "" : secret } : {}),
     });
   }
@@ -369,10 +565,17 @@ export function PrivateSettings({
           {tr("Client ID ·") + " "}
           {status.client}
         </p>
-        <p>
-          {tr("Token endpoint ·") + " "}
-          {status.token}
-        </p>
+        {status.token && (
+          <p>
+            {tr("Token endpoint ·") + " "}
+            {status.token}
+          </p>
+        )}
+        {status.refreshUrl && (
+          <p>
+            {tr("Refresh URL")} · {status.refreshUrl}
+          </p>
+        )}
         {status.authorization && (
           <p>
             {tr("Authorization ·") + " "}
@@ -391,23 +594,100 @@ export function PrivateSettings({
             {status.revoke}
           </p>
         )}
-        <label>
-          {tr("Client secret")}
-          <input
-            autoComplete="new-password"
-            type="password"
-            disabled={clear}
-            value={secret}
-            placeholder={
-              status.hasSecret
-                ? tr("Leave blank to keep current secret")
-                : tr("Optional for public clients")
-            }
-            onChange={(e) => {
-              set(e.target.value);
-            }}
-          />
-        </label>
+        {status.grant === grants[6] && (
+          <>
+            <label>
+              {tr("Username")}
+              <input
+                aria-label={tr("Username")}
+                autoComplete="off"
+                disabled={removeLogin}
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                }}
+              />
+            </label>
+            <label>
+              {tr("Password")}
+              <input
+                aria-label={tr("Password")}
+                type="password"
+                autoComplete="new-password"
+                disabled={removeLogin}
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                }}
+              />
+            </label>
+            {status.hasPassword && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={removeLogin}
+                  onChange={(e) => {
+                    clearLogin(e.target.checked);
+                  }}
+                />
+                {tr("Remove saved login")}
+              </label>
+            )}
+          </>
+        )}
+        {status.grant === grants[0] && (
+          <>
+            <label>
+              {tr("PKCE verifier")}
+              <input
+                aria-label={tr("PKCE verifier")}
+                type="password"
+                autoComplete="new-password"
+                disabled={removeVerifier}
+                placeholder={
+                  status.hasVerifier
+                    ? tr("Leave blank to keep current secret")
+                    : tr("Generated per authorization if empty")
+                }
+                value={verifier}
+                onChange={(e) => {
+                  setVerifier(e.target.value);
+                }}
+              />
+            </label>
+            {status.hasVerifier && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={removeVerifier}
+                  onChange={(e) => {
+                    clearVerifier(e.target.checked);
+                  }}
+                />
+                {tr("Remove saved verifier")}
+              </label>
+            )}
+          </>
+        )}
+        {status.grant !== grants[5] && (
+          <label>
+            {tr("Client secret")}
+            <input
+              autoComplete="new-password"
+              type="password"
+              disabled={clear}
+              value={secret}
+              placeholder={
+                status.hasSecret
+                  ? tr("Leave blank to keep current secret")
+                  : tr("Optional for public clients")
+              }
+              onChange={(e) => {
+                set(e.target.value);
+              }}
+            />
+          </label>
+        )}
         {status.hasSecret && (
           <label className="check">
             <input
@@ -456,11 +736,16 @@ export function PrivateSettings({
   );
 }
 function Details({
+  identity,
   status,
   close,
   c,
   t,
-}: { status: OAuthStatus; close: () => void } & EditorProps) {
+}: {
+  identity: boolean;
+  status: OAuthStatus;
+  close: () => void;
+} & EditorProps) {
   const [value, reveal] = useState("");
   useEffect(() => {
     if (value) {
@@ -493,7 +778,7 @@ function Details({
   return (
     <Modal close={close}>
       <div className="oauth">
-        <h2>{tr("Bearer token")}</h2>
+        <h2>{identity ? tr("ID token") : tr("Access token")}</h2>
         <p>
           {tr("Client ·") + " "}
           {status.client}
@@ -519,7 +804,7 @@ function Details({
         <textarea
           readOnly
           rows={3}
-          aria-label={tr("Access token")}
+          aria-label={identity ? tr("ID token") : tr("Access token")}
           value={value || "••••••••"}
         />
 
@@ -621,7 +906,10 @@ function Panel({
       signal = controller.signal;
     const context = { item: t.item, environment: c.environmentFor(t.item) };
     const popup =
-      !desktop && input.op === "get" && config?.grant !== grants[1]
+      !desktop &&
+      input.op === "get" &&
+      config &&
+      (browserGrant(config.grant) || config.grant === grants[2])
         ? window.open("about:blank", "_blank")
         : null;
     if (popup) popup.opener = null;
@@ -742,8 +1030,8 @@ function Panel({
           <p className="note">
             {labelText(config.grant)} · {desktop ? tr("Desktop") : tr("Server")}{" "}
             ·{" "}
-            {c.library.entries.find((e) => e.id === c.environment)?.name ??
-              tr("No environment")}
+            {c.library.entries.find((e) => e.id === c.environmentFor(t.item))
+              ?.name ?? tr("No environment")}
           </p>
           {callback && (
             <div className="oauth-line">
@@ -842,13 +1130,31 @@ function Panel({
                   <>
                     <button
                       className="primary"
-                      disabled={status.changed}
+                      disabled={status.changed && config.grant !== grants[3]}
                       onClick={() => {
-                        void run({ op: "get" });
+                        if (
+                          config.grant === grants[3] &&
+                          !status.hasVariableToken
+                        )
+                          open("paste");
+                        else void run({ op: "get" });
                       }}
                     >
-                      {active ? tr("Replace token") : tr("Get token")}
+                      {active
+                        ? tr("Replace token")
+                        : config.grant === grants[3] && !status.hasVariableToken
+                          ? tr("Paste token")
+                          : tr("Get token")}
                     </button>
+                    {config.grant === grants[3] && status.hasVariableToken && (
+                      <button
+                        onClick={() => {
+                          open("paste");
+                        }}
+                      >
+                        {tr("Paste token")}
+                      </button>
+                    )}
                     <button
                       disabled={!status.refreshable}
                       onClick={() => {
@@ -886,35 +1192,52 @@ function Panel({
                   </>
                 )}
               </div>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  disabled={busy || status.changed}
-                  checked={status.auto}
-                  onChange={(e) => {
-                    void run({ op: "settings", auto: e.target.checked });
+              {panel === "paste" && config.grant === grants[3] && (
+                <ManualToken
+                  key={status.stamp}
+                  close={close}
+                  use={(manualToken) => {
+                    close();
+                    void run({ op: "get", manualToken });
                   }}
                 />
-                {tr("Automatically refresh before sending")}
-              </label>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  open("personal");
-                }}
-              >
-                {tr("Personal credentials")}
-              </button>
-              {panel === "personal" && (
-                <PrivateSettings
-                  key={status.stamp}
-                  status={status}
-                  close={close}
-                  save={run}
-                />
+              )}
+              {config.grant !== grants[3] && (
+                <>
+                  {config.grant !== grants[5] && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        disabled={busy || status.changed}
+                        checked={status.auto}
+                        onChange={(e) => {
+                          void run({ op: "settings", auto: e.target.checked });
+                        }}
+                      />
+                      {tr("Automatically refresh before sending")}
+                    </label>
+                  )}
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      open("personal");
+                    }}
+                  >
+                    {tr("Personal credentials")}
+                  </button>
+                  {panel === "personal" && (
+                    <PrivateSettings
+                      key={status.stamp}
+                      status={status}
+                      close={close}
+                      save={run}
+                    />
+                  )}
+                </>
               )}
               {panel === "details" && active && (
                 <Details
+                  identity={config.tokenSelection === "id"}
                   key={status.stamp + String(status.acquired)}
                   status={status}
                   close={close}
@@ -952,5 +1275,45 @@ function Panel({
         </>
       )}
     </div>
+  );
+}
+
+function ManualToken({
+  close,
+  use,
+}: {
+  close: () => void;
+  use: (value: string) => void;
+}) {
+  const [value, set] = useState("");
+  return (
+    <Modal close={close}>
+      <div className="oauth">
+        <h2>{tr("Paste token")}</h2>
+        <label>
+          {tr("Access token")}
+          <input
+            type="password"
+            autoComplete="off"
+            value={value}
+            onChange={(e) => {
+              set(e.target.value);
+            }}
+          />
+        </label>
+        <footer>
+          <button onClick={close}>{tr("Cancel")}</button>
+          <button
+            className="primary"
+            disabled={!value.trim()}
+            onClick={() => {
+              use(value.trim());
+            }}
+          >
+            {tr("Save privately")}
+          </button>
+        </footer>
+      </div>
+    </Modal>
   );
 }

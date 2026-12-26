@@ -1,3 +1,5 @@
+import { problem } from "../feedback";
+import { publicOAuth } from "./oauth";
 import { tr, labelText } from "../i18n";
 import {
   ExampleChoice,
@@ -669,6 +671,34 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
   const names = [
     ...new Set([...inheritedModels.keys(), ...models.map((m) => m.name)]),
   ];
+  const auth = [...ancestors, item]
+    .reverse()
+    .find((x) => x.settings.auth.mode !== "Inherit")?.settings.auth;
+  const config =
+    auth?.mode === "OAuth 2.0"
+      ? c.library.oauth?.find((x) => x.id === auth.key)
+      : undefined;
+  const draft = config && publicOAuth(config);
+  function addScheme() {
+    if (!config || !draft) return;
+    const local = obj(fragment(p.schemes));
+    const used = [...ancestors, item].flatMap((e) =>
+      Object.keys(obj(fragment(e.settings.book?.publish?.schemes))),
+    );
+    const base = config.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const key =
+      used.includes(base) || Object.hasOwn(Object.prototype, base)
+        ? unusedName("OAuth", used)
+        : base;
+    set({
+      schemes: json({ ...local, [key]: draft.scheme }),
+      ...(![...ancestors, item].some(
+        (e) => e.settings.book?.publish?.security !== undefined,
+      )
+        ? { security: json([{ [key]: draft.scopes }]) }
+        : {}),
+    });
+  }
   const source = (
     k: "servers" | "schemes" | "security" | "responses" | "body",
   ) => (
@@ -998,7 +1028,37 @@ export function Documentation({ c, t, parents }: Props & { parents: Entry[] }) {
             ),
           },
           { name: "Servers", icon: "server", content: source("servers") },
-          { name: "Security schemes", icon: "key", content: source("schemes") },
+          {
+            name: "Security schemes",
+            icon: "key",
+            content: (
+              <>
+                {draft && (
+                  <details>
+                    <summary>{tr("Use request OAuth settings")}</summary>
+                    <pre>{json(draft.scheme)}</pre>
+                    <p>
+                      {tr(
+                        "Check public URLs and scopes. Existing security requirements are preserved.",
+                      )}
+                    </p>
+                    <button
+                      onClick={() => {
+                        try {
+                          addScheme();
+                        } catch {
+                          problem(tr("Check security scheme JSON."));
+                        }
+                      }}
+                    >
+                      {tr("Add OAuth scheme")}
+                    </button>
+                  </details>
+                )}
+                {source("schemes")}
+              </>
+            ),
+          },
           { name: "Security", icon: "shield", content: source("security") },
           ...(request
             ? [

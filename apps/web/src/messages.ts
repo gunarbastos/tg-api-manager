@@ -1,5 +1,117 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "Credential variables": ["Variáveis de credenciais", "認証情報の変数"],
+  "Use shared variable references only. Personal credentials take precedence.":
+    [
+      "Use apenas referências a variáveis compartilhadas. Credenciais pessoais têm prioridade.",
+      "共有変数の参照のみを指定してください。個人の認証情報が優先されます。",
+    ],
+  "Use a variable reference such as {{name}} for OAuth credentials.": [
+    "Para credenciais OAuth, use uma referência como {{name}}.",
+    "OAuth 認証情報には {{name}} のような変数参照を使用してください。",
+  ],
+  "Authorization Code": ["Código de autorização", "認可コード"],
+  "Password Credentials": ["Credenciais de senha", "パスワード認証"],
+  Implicit: ["Implícito", "インプリシット"],
+  "Token placement": ["Local do token", "トークンの送信先"],
+  "Authorization header": ["Cabeçalho Authorization", "Authorization ヘッダー"],
+  "PKCE challenge method": ["Método de desafio PKCE", "PKCE チャレンジ方式"],
+  "PKCE verifier": ["Verificador PKCE", "PKCE ベリファイア"],
+  "Invalid PKCE verifier.": [
+    "Verificador PKCE inválido.",
+    "PKCE ベリファイアが無効です。",
+  ],
+  "State (shared)": ["State (compartilhado)", "state（共有）"],
+  "Generated per authorization if empty": [
+    "Se vazio, gerar a cada autorização",
+    "空欄の場合は認可ごとに生成",
+  ],
+  "Remove saved login": ["Remover login salvo", "保存したログイン情報を削除"],
+  "Remove saved verifier": [
+    "Remover verificador salvo",
+    "保存したベリファイアを削除",
+  ],
+  "Enter both username and password.": [
+    "Informe o usuário e a senha.",
+    "ユーザー名とパスワードを両方入力してください。",
+  ],
+  "An intercepted code can be exchanged without a PKCE verifier.": [
+    "Um código interceptado pode ser trocado sem o verificador PKCE.",
+    "傍受されたコードが PKCE ベリファイアなしで交換される可能性があります。",
+  ],
+  "The browser receives the token in the redirect URL.": [
+    "O navegador recebe o token na URL de redirecionamento.",
+    "ブラウザーはリダイレクト URL でトークンを受け取ります。",
+  ],
+  "TGAM sends your password directly to the token endpoint.": [
+    "O TGAM envia a senha diretamente ao endpoint de token.",
+    "TGAM はパスワードをトークンエンドポイントに直接送信します。",
+  ],
+  "The server or a proxy may log the token in the URL.": [
+    "O servidor ou um proxy pode registrar o token na URL.",
+    "サーバーまたはプロキシが URL 内のトークンをログに記録する場合があります。",
+  ],
+  "The authorization URL includes the verifier in plain text.": [
+    "A URL de autorização inclui o verificador em texto simples.",
+    "認可 URL にベリファイアが平文で含まれます。",
+  ],
+  "Reusing state makes callbacks harder to distinguish.": [
+    "Reutilizar state dificulta distinguir callbacks.",
+    "state を再利用するとコールバックの区別が難しくなります。",
+  ],
+  "Use request OAuth settings": [
+    "Usar configurações OAuth da solicitação",
+    "リクエストの OAuth 設定を使用",
+  ],
+  "Check public URLs and scopes. Existing security requirements are preserved.":
+    [
+      "Confira as URLs públicas e os escopos. Os requisitos de segurança existentes serão preservados.",
+      "公開 URL とスコープを確認してください。既存のセキュリティ要件は保持されます。",
+    ],
+  "Check security scheme JSON.": [
+    "Confira o JSON dos esquemas de segurança.",
+    "セキュリティスキームの JSON を確認してください。",
+  ],
+  "Add OAuth scheme": ["Adicionar esquema OAuth", "OAuth スキームを追加"],
+  "Missing or invalid OAuth ID token.": [
+    "Token de ID OAuth ausente ou inválido.",
+    "OAuth ID トークンがないか無効です。",
+  ],
+  "Invalid OAuth header prefix.": [
+    "Prefixo de autorização OAuth inválido.",
+    "OAuth 認証プレフィックスが無効です。",
+  ],
+  "Refresh URL parameters": [
+    "Parâmetros da URL de renovação",
+    "更新 URL パラメーター",
+  ],
+  "Token URL parameters": [
+    "Parâmetros da URL do token",
+    "トークン URL パラメーター",
+  ],
+  "Refresh request headers": [
+    "Cabeçalhos da solicitação de renovação",
+    "更新リクエストヘッダー",
+  ],
+  "Token request headers": [
+    "Cabeçalhos da solicitação de token",
+    "トークンリクエストヘッダー",
+  ],
+  "Use token URL": ["Usar URL do token", "トークン URL を使用"],
+  "Refresh URL": ["URL de renovação", "更新 URL"],
+  "Use an ID token only with an API that expects it.": [
+    "Use um token de ID somente com uma API que o exija.",
+    "ID トークンは、それを必要とする API でのみ使用してください。",
+  ],
+  "ID token": ["Token de ID", "ID トークン"],
+  "Send token": ["Token a enviar", "送信するトークン"],
+  "Leave empty for a raw token": [
+    "Deixe em branco para usar só o token",
+    "空欄の場合はトークンのみ",
+  ],
+  "Authorization prefix": ["Prefixo de autorização", "認証プレフィックス"],
+  "Manual token": ["Token manual", "手動トークン"],
+  "Paste token": ["Colar token", "トークンを貼り付け"],
   "(copy)": ["(cópia)", "（コピー）"],
   "(generated on Send)": ["(gerado ao enviar)", "（送信時に生成）"],
   "(packaged)": ["(Empacotado)", "(パッケージ化済み)"],

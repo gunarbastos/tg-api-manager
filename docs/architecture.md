@@ -189,14 +189,18 @@ drafts contain references only. Deleted configurations and environments
 cascade in PostgreSQL. Native records are pruned on a full library read.
 Access to the workspace and preparation remain online requirements.
 
-Authorization code uses random state, S256 PKCE, an exact callback path
+Authorization code defaults to random state and S256 PKCE. It uses an exact callback path
 bound to the provider and optional required issuer validation. A short-lived
 HttpOnly SameSite=Lax cookie binds the web callback to the initiating browser.
 The regular session stays Strict. Only the authenticated initiating session can
 complete the exchange. Native code binds 127.0.0.1 before opening the browser,
 checks Host, path and state and consumes the reply once. No arbitrary browser
 launcher is exposed over IPC. Each attempt belongs to its initiating context.
-Code attempts expire after five minutes. Device attempts obey provider expiry
+Code and implicit attempts expire after five minutes. The implicit callback
+page removes the fragment from browser history and posts its contents to the
+same callback path. TGAM checks the attempt and state before accepting the
+token and discards any refresh token from this response. The desktop
+listener also checks the origin of this POST. Device attempts obey provider expiry
 up to one hour, the polling interval and slow_down. Closing a tab cancels
 pending work where possible. After a crash, wait for an abandoned attempt
 to expire. Restarting the API drops unfinished browser attempts.
@@ -224,22 +228,26 @@ A 401 or 403 is a target response. TGAM never retries on that basis.
 Run one API process per installation and one desktop process per profile.
 Multiple replicas would require shared attempt state and distributed locking.
 
-The OAuth grant store returns access token text to React only on explicit reveal or copy. Exact
+The OAuth grant store returns the selected access or ID token to React only on explicit reveal or copy. Exact
 reflections of known credentials in response headers and body are masked
-before display and history. Transformed or unrelated secrets can still
+before script capture, display and history. Transformed or unrelated secrets can still
 appear. Protect clipboard, logs, browser history, profiles and backups.
 A compromised installation can read server credentials and influence
 prepared requests. Local storage alone cannot make a hostile installation
 safe. Scripts, future exports and documentation should carry public references
 only. Automated runs need an explicit principal and renewal policy.
 
-The implementation follows [OAuth security BCP](https://www.rfc-editor.org/rfc/rfc9700),
+The defaults draw on [OAuth security BCP](https://www.rfc-editor.org/rfc/rfc9700),
 [PKCE](https://www.rfc-editor.org/rfc/rfc7636), [native apps](https://www.rfc-editor.org/rfc/rfc8252),
 [device authorization](https://www.rfc-editor.org/rfc/rfc8628) and
-[revocation](https://www.rfc-editor.org/rfc/rfc7009). The development
-transport exceptions require explicit opt-in. Implicit, password and
-unprotected code flows are excluded. Discovery, dynamic registration,
-JWT assertions, mTLS, DPoP and TGAM OIDC sign-in remain outside 2.4.
+[revocation](https://www.rfc-editor.org/rfc/rfc7009). Explicit configurations can use password, implicit,
+authorization code without PKCE, plain PKCE, supplied state or verifier,
+and query-string tokens. The shared credential settings store variable
+references. Values already in the selected environment follow its existing
+visibility rules. Personal credentials take precedence and stay on the
+execution host. See the [compatibility matrix](oauth-qa.md#migrating-collections-and-environments)
+for format-specific details. Discovery, dynamic registration, JWT assertions,
+mTLS and DPoP are outside this target OAuth implementation.
 
 ## Packaged installation
 

@@ -1,3 +1,4 @@
+import { scrubLegacyOAuth } from "./oauth";
 import { validate } from "./convert";
 import { parseDocument } from "yaml";
 import { validTree, type Unit } from "../../../../common/api/interchange";
@@ -86,6 +87,7 @@ export function read(
             ["constructor", "__proto__", "prototype"].includes(u.id)
           )
             throw Error("Invalid native definition.");
+          scrubLegacyOAuth(u);
           b.items.push(u);
           for (const phase of ["pre", "post"] as const) {
             const hook = u.settings.scripts?.[phase];

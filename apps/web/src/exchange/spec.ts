@@ -1,3 +1,4 @@
+import { attachOAuth, openApiOAuth } from "./oauth";
 import { schemaFor } from "./payload";
 import { validTree } from "../../../../common/api/interchange";
 import { mime, example, upload } from "../../../../common/api/publication";
@@ -314,8 +315,28 @@ export function openapi(
       const keys = Object.keys(obj(requirements[0])),
         scheme = obj(schemes[keys[0] ?? ""]);
       const a = r.settings.auth;
+      const schemeName = keys[0] ?? "";
+      const oauth =
+        keys.length === 1 && requirements.length === 1
+          ? openApiOAuth(
+              scheme,
+              obj(requirements[0])[schemeName],
+              schemeName,
+              v2 ? "2.0" : str(doc.openapi),
+            )
+          : undefined;
       if (requirements.length) {
-        if (
+        if (oauth) {
+          const identity = json(["oauth", schemeName, oauth.scope]);
+          oauth.id = o.apiKey ? c.id + "#" + identity : uid(identity);
+          const first = !b.items.some((x) => x.id === oauth.id);
+          attachOAuth(r, b, oauth);
+          if (first)
+            b.issues.push(
+              oauth.name +
+                " · Configure client registrations and review the flow and required scopes before sending.",
+            );
+        } else if (
           keys.length === 1 &&
           requirements.length === 1 &&
           (scheme.scheme === "bearer" ||
@@ -551,6 +572,16 @@ export function publish(
           throw Error("Invalid model name.");
         schemas[model.name] = fragment(model.source);
       }
+    if (
+      version.startsWith("3.1") &&
+      Object.values(securitySchemes).some(
+        (s) => obj(obj(s).flows).deviceAuthorization,
+      )
+    )
+      throw new OperationError(
+        "Device authorization requires OpenAPI 3.2.0.",
+        i.id,
+      );
     Object.assign(schemes, securitySchemes);
     operations.push({ id: i.id, method, path });
     owners.set(op, i.id);

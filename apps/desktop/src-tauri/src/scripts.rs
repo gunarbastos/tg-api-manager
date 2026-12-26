@@ -221,7 +221,7 @@ pub fn transfer(
             Err(e) => return Err(e),
         };
     let mut trace = std::mem::take(&mut res.trace);
-    if let Some(slot) = capture {
+    if let Some(slot) = capture.as_ref().filter(|_| oauth.is_empty()) {
         slot.set(json!(res))
             .map_err(|_| "Response already recorded.")?;
     }
@@ -275,6 +275,10 @@ pub fn transfer(
             *k = k.replace(secret, replacement);
             *v = v.replace(secret, replacement)
         }
+    }
+    if let Some(slot) = capture.filter(|_| !oauth.is_empty()) {
+        slot.set(json!(res))
+            .map_err(|_| "Response already recorded.")?;
     }
     if body["script"]["hooks"] != true {
         res.url.clear();

@@ -151,6 +151,7 @@ try {
           expected: "server",
           resume,
           oauth: config.TGAM_OAUTH_PASSWORD,
+          consentPort: config.TGAM_CONSENT_PORT,
         }) +
         ")",
       awaitPromise: true,

@@ -1,7 +1,7 @@
 import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
 import { methods, field } from "../../../../common/api/rest";
-import { blankOAuth } from "../../../../common/api/oauth";
+import { readOAuth } from "./oauth";
 import type { Unit, Example } from "../../../../common/api/interchange";
 import {
   append,
@@ -40,13 +40,7 @@ function variables(v: unknown) {
         };
       });
 }
-function auth(
-  u: Unit,
-  input: unknown,
-  b: Batch,
-  opts: Options,
-  uid: () => string,
-) {
+function auth(u: Unit, input: unknown, b: Batch, opts: Options) {
   const raw = obj(input);
   const mode = str(raw.type, str(raw.currentAuthType))
     .toLowerCase()
@@ -72,51 +66,14 @@ function auth(
     a.query = str(r.in ?? r.addTo).toLowerCase() === "query";
   } else {
     if (mode.includes("oauth2")) {
-      const g = str(r.grant_type ?? r.grantType).toLowerCase();
-      const grant =
-        g.includes("pkce") &&
-        str(r.challengeAlgorithm).toLowerCase() !== "plain"
-          ? "Authorization Code (PKCE)"
-          : g.includes("client_credentials")
-            ? "Client Credentials"
-            : g.includes("device")
-              ? "Device Authorization"
-              : null;
-      if (grant) {
-        const name = str(r.tokenName, u.name + " OAuth");
-        const c: ReturnType<typeof blankOAuth> = {
-          ...blankOAuth(),
-          id: uid(),
-          name,
-          grant,
-          authorization: str(r.authUrl ?? r.authorizationUrl),
-          token: str(r.accessTokenUrl ?? r.tokenUrl),
-          device: str(r.deviceAuthorizationUrl),
-          scope: str(r.scope),
-        };
-        for (const k of ["web", "desktop"] as const) {
-          if (
-            ["Both", k === "web" ? "Web" : "Desktop"].includes(
-              opts.registration,
-            )
-          )
-            c[k].client = str(r.clientId);
-          if (
-            grant === "Client Credentials" ||
-            r.client_authentication === "header"
-          )
-            c[k].auth =
-              r.client_authentication === "body"
-                ? "client_secret_post"
-                : "client_secret_basic";
-        }
-        const cfg = append(b, unit("oauth", name, null, c.id));
-        cfg.oauth = c;
-        a.mode = "OAuth 2.0";
-        a.key = c.id;
-        b.issues.push(name + " · OAuth grant and secret excluded.");
-        return;
-      }
+      readOAuth(
+        u,
+        b,
+        v === undefined ? raw : r,
+        opts.registration,
+        "oauth:" + u.id,
+      );
+      return;
     }
     a.mode = "No Auth";
     (u.settings.book ??= {}).unsupportedAuth = json({
@@ -559,7 +516,7 @@ export function collection(
           continue;
         requests.set(u.id, u);
       }
-      auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o, uid);
+      auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o);
       scripts(u, data.scripts, true, b);
       append(b, u);
     }
@@ -623,7 +580,7 @@ export function collection(
     );
     u.settings.variables = variables(r.variable);
     if (u.kind === "request" && !request(u, r.request, false, o, b)) return;
-    auth(u, r.auth ?? obj(r.request).auth, b, o, uid);
+    auth(u, r.auth ?? obj(r.request).auth, b, o);
     scripts(u, r.event, false, b);
     for (const v of list(r.response).map(obj)) {
       const e: Example = {

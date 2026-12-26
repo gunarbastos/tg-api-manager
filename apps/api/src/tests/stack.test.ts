@@ -1,3 +1,4 @@
+import { blankOAuth } from "../../../../common/api/oauth.js";
 import { provider } from "../oauth-fixture.js";
 import type {
   OAuthStatus,
@@ -1327,7 +1328,35 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
   );
   assert.equal((await op("remove", { stamp: clientStamp })).statusCode, 200);
   item = await itemFor("QUERY · Device code");
+  const deviceConfig = tree.oauth?.find((c) => c.name === "Device code");
+  assert.ok(deviceConfig);
+  const custom = {
+    ...deviceConfig,
+    id: "",
+    revision: 0,
+    name: "Device custom",
+    headerPrefix: "Token",
+    tokenSelection: "id",
+    scope: "products.read openid",
+    tokenQuery: [field("phase", "exchange")],
+    exchangeHeaders: [field("X-Exchange", "yes")],
+    tokenParams: [field("audience", "initial")],
+    refreshUrl: "{{provider}}/refresh",
+    refreshQuery: [field("phase", "rotation")],
+    refreshHeaders: [field("X-Refresh", "yes")],
+    refreshParams: [field("audience", "renew")],
+  };
+  const created = await post(path + "/oauth-config", custom, alice);
+  assert.equal(created.statusCode, 200, created.body);
+  item.settings.auth = {
+    mode: "OAuth 2.0",
+    key: created.json<{ id: string }>().id,
+    value: "",
+    query: false,
+  };
+  item.request.base = "{{provider}}/protected/custom";
   const device = await settings();
+  assert.equal((await status()).refreshUrl, base + "/refresh?phase=rotation");
   const d = (await op("get", { stamp: device })).json<OAuthStatus>();
   assert.ok(d.code);
   const poll = () => op("poll", { stamp: device, attempt: d.attempt });
@@ -1343,6 +1372,113 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
   });
   await new Promise((resolve) => setTimeout(resolve, 1100));
   assert.ok((await poll()).json<OAuthStatus>().acquired);
+  const idToken = (await op("reveal", { stamp: device })).json<OAuthStatus>()
+    .access;
+  assert.ok(idToken);
+  for (const generation of [1, 2]) {
+    if (generation === 2)
+      assert.equal((await op("refresh", { stamp: device })).statusCode, 200);
+    const confirmed = (await send()).json<Confirmation>();
+    const result = (await send(confirmed.stamp)).json<Result>();
+    assert.equal(result.status, 200);
+    assert.match(result.body, /id-daniel/);
+    assert.match(result.body, /Token \[redacted\]/);
+    assert.ok(result.body.includes('"generation":' + String(generation)));
+  }
+  const manual = await post(
+    path + "/oauth-config",
+    {
+      ...blankOAuth(),
+      grant: "Manual token",
+      name: "Private paste",
+      headerPrefix: "",
+    },
+    alice,
+  );
+  assert.equal(manual.statusCode, 200, manual.body);
+  item.settings.auth.key = manual.json<{ id: string }>().id;
+  item.request.base = "{{provider}}/protected/raw";
+  const m = await settings();
+  assert.equal(
+    (await op("get", { stamp: m, manualToken: idToken })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await op("get", { stamp: m, manualToken: "bad\r\nheader" })).statusCode,
+    422,
+  );
+  assert.equal(
+    (await op("reveal", { stamp: m })).json<OAuthStatus>().access,
+    idToken,
+  );
+  assert.ok(!JSON.stringify(await library()).includes(idToken));
+  assert.ok(!(await op("status", {}, bob)).json<OAuthStatus>().acquired);
+  const confirmRaw = (await send()).json<Confirmation>();
+  const raw = (await send(confirmRaw.stamp)).json<Result>();
+  assert.equal(raw.status, 200);
+  assert.ok(!raw.body.includes(idToken));
+  assert.equal((await op("remove", { stamp: m })).statusCode, 200);
+  const variableConfig = {
+    ...blankOAuth(),
+    name: "Variable credential",
+    grant: "Manual token",
+    placement: "query",
+    credentialRefs: { manualToken: "{{sample}}" },
+  };
+  assert.equal(
+    (
+      await post(
+        path + "/oauth-config",
+        { ...variableConfig, credentialRefs: { manualToken: idToken } },
+        alice,
+      )
+    ).statusCode,
+    400,
+  );
+  const ref = await post(path + "/oauth-config", variableConfig, alice);
+  assert.equal(ref.statusCode, 200, ref.body);
+  item.settings.auth.key = ref.json<{ id: string }>().id;
+  item.request.base = "{{provider}}/protected/query";
+  const personal = local.json<Item>();
+  personal.settings.variables = [field("sample", idToken)];
+  const updated = await post(path + "/personal-environments", personal, alice);
+  assert.equal(updated.statusCode, 200, updated.body);
+  const variableStatus = async () =>
+    (await op("status", own)).json<OAuthStatus>();
+  const viaVariable = await variableStatus();
+  assert.ok(viaVariable.hasVariableToken);
+  assert.ok(!JSON.stringify(viaVariable).includes(idToken));
+  assert.equal(
+    (await op("get", { ...own, stamp: viaVariable.stamp })).statusCode,
+    200,
+  );
+  const querySend = async (confirmed?: string) =>
+    post(path + "/execute", { item, ...own, confirmed, timeout: 3 }, alice);
+  const queryConfirm = (await querySend()).json<Confirmation>();
+  const resultByQuery = (await querySend(queryConfirm.stamp)).json<Result>();
+  assert.equal(resultByQuery.status, 200);
+  assert.ok(!JSON.stringify(resultByQuery).includes(idToken));
+  const reset = updated.json<Item>();
+  reset.settings.variables = [];
+  assert.equal(
+    (await post(path + "/personal-environments", reset, alice)).statusCode,
+    200,
+  );
+  const changedVariable = await variableStatus();
+  assert.ok(changedVariable.changed);
+  assert.equal(
+    (
+      await op("get", {
+        ...own,
+        stamp: changedVariable.stamp,
+        manualToken: idToken,
+      })
+    ).statusCode,
+    200,
+  );
+  assert.ok(!JSON.stringify(await library()).includes(idToken));
+  item = await itemFor("QUERY · Device code");
+  await settings();
   const cfg = tree.oauth?.find((c) => c.name === "Device code");
   assert.ok(cfg);
   assert.equal(

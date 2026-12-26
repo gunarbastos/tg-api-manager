@@ -1,3 +1,4 @@
+import { writeOAuth, scrubLegacyOAuth } from "./oauth";
 import {
   diagnose,
   type Diagnostic,
@@ -93,6 +94,7 @@ export function selectItems(
   for (const u of data) {
     const settings = u.settings,
       b = settings.book;
+    scrubLegacyOAuth(u);
     if (
       opts.strategy === "Flatten" &&
       ["collection", "folder"].includes(u.kind)
@@ -338,28 +340,8 @@ function foreign(
     if (type === "oauth2") {
       const c = items.find((i) => i.id === a.key)?.oauth;
       if (!c) throw Error("Select OAuth configuration for " + u.name);
-      if (
-        !opts.registration &&
-        JSON.stringify(c.web) !== JSON.stringify(c.desktop)
-      )
-        throw Error("Choose Web or Desktop registration.");
-      const reg = opts.registration === "Desktop" ? c.desktop : c.web;
-      config = {
-        grant_type:
-          c.grant === "Client Credentials"
-            ? "client_credentials"
-            : c.grant === "Device Authorization"
-              ? "device_code"
-              : "authorization_code_with_pkce",
-        clientId: reg.client,
-        authUrl: c.authorization,
-        accessTokenUrl: c.token,
-        deviceAuthorizationUrl: c.device,
-        scope: c.scope,
-      };
-      issues.push(
-        u.name +
-          " · check registration, callbacks, flow and extra OAuth settings.",
+      config = writeOAuth(c, opts.registration, rq, (msg) =>
+        issues.push(u.name + " · " + msg),
       );
     }
     const rt = (
@@ -381,7 +363,7 @@ function foreign(
             [type]: Object.entries(config).map(([key, value]) => ({
               key,
               value,
-              type: "string",
+              type: Array.isArray(value) ? "array" : "string",
             })),
           };
     const events: Obj[] = [],

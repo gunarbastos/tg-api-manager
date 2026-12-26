@@ -12,6 +12,7 @@ export async function smoke({
   port,
   resume,
   oauth,
+  consentPort,
 }) {
   const wait = async (find, description) => {
     for (let i = 0; i < 140; i++) {
@@ -1966,6 +1967,230 @@ export async function smoke({
       () => !el('.tree-link[title="' + request + '"]'),
       "undo imported requests",
     );
+    // Exercise the imported reference, selected environment and the actual
+    // OAuth transport together on the two isolated execution hosts.
+    if (oauth)
+      for (const vendor of [
+        "Postman",
+        "Requestly",
+        "Variable",
+        "Password",
+        "Plain",
+        "Code",
+        "Implicit",
+      ]) {
+        const service = ["Postman", "Requestly"].includes(vendor);
+        const query = vendor === "Password";
+        const name = vendor + " " + expected + " service";
+        const base = "http://" + data.headers.host;
+        const title = name + " list";
+        const client = (service ? "service-" : "store-") + expected;
+        const endpoint = query
+          ? "{{issuer}}/protected/query?access_token=replace"
+          : "{{issuer}}/protected/custom";
+        const settings = {
+          clientId: client,
+          scope: "products.read openid",
+          headerPrefix: "Token",
+        };
+        const collection =
+          vendor === "Requestly"
+            ? {
+                meta: { version: "1.1.0" },
+                environments: [
+                  {
+                    id: name + "-env",
+                    name: name + " QA",
+                    variables: { issuer: { syncValue: base } },
+                  },
+                ],
+                records: [
+                  {
+                    id: name,
+                    name,
+                    type: "collection",
+                    data: {
+                      auth: {
+                        type: "oauth_2",
+                        config: {
+                          grantType: "client_credentials",
+                          clientId: client,
+                          clientSecret: "",
+                          tokenUrl: "{{issuer}}/token",
+                          scope: settings.scope,
+                        },
+                        tokenSelection: "id",
+                        headerPrefix: "Token",
+                      },
+                    },
+                  },
+                  {
+                    id: title,
+                    name: title,
+                    parentId: name,
+                    type: "api",
+                    data: {
+                      type: "http",
+                      request: {
+                        method: "GET",
+                        url: endpoint,
+                        body: { contentType: "none" },
+                      },
+                      auth: { type: "inherit" },
+                    },
+                  },
+                ],
+              }
+            : {
+                info: {
+                  name,
+                  _postman_id: name,
+                  schema:
+                    "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+                },
+                variable: [
+                  { key: "issuer", value: base },
+                  ...(vendor === "Variable"
+                    ? [{ key: "proof", value: "v".repeat(48) }]
+                    : []),
+                ],
+                auth: {
+                  type: "oauth2",
+                  oauth2: Object.entries({
+                    ...settings,
+                    ...(service
+                      ? {
+                          grant_type: "client_credentials",
+                          client_authentication: "body",
+                          useTokenType: "idToken",
+                        }
+                      : query
+                        ? { grant_type: "password", addTokenTo: "queryParams" }
+                        : {
+                            grant_type:
+                              vendor === "Implicit"
+                                ? "implicit"
+                                : vendor === "Code"
+                                  ? "authorization_code"
+                                  : "authorization_code_with_pkce",
+                            authUrl:
+                              "http://localhost:" +
+                              (consentPort || port) +
+                              "/authorize",
+                            state: "test-state-" + vendor,
+                            ...(vendor === "Variable"
+                              ? {
+                                  codeVerifier: "{{proof}}",
+                                  challengeAlgorithm: "plain",
+                                }
+                              : {}),
+                            ...(vendor === "Plain"
+                              ? { challengeAlgorithm: "plain" }
+                              : {}),
+                          }),
+                    ...(vendor === "Implicit"
+                      ? {}
+                      : { accessTokenUrl: "{{issuer}}/token" }),
+                  }).map(([key, value]) => ({ key, value, type: "string" })),
+                },
+                item: [
+                  {
+                    id: title,
+                    name: title,
+                    request: { method: "GET", url: endpoint },
+                  },
+                ],
+              };
+        if (!el('.tree-link[title="' + title + '"]')) {
+          (await wait(() => button("Import"), "OAuth import")).click();
+          await pasteSource();
+          replaceCode(
+            await wait(
+              () => el('.exchange [aria-label="Paste JSON or YAML"]'),
+              "OAuth source",
+            ),
+            JSON.stringify(collection),
+          );
+          (
+            await wait(
+              () => !button("Analyze")?.disabled && button("Analyze"),
+              "OAuth analysis",
+            )
+          ).click();
+          await wait(
+            () => el(".exchange .item-list button") && button("Apply import"),
+            "OAuth preview",
+          );
+          await confirmExchange("Apply import");
+        }
+        await openLab(title);
+        if (vendor === "Requestly") {
+          const environment = await wait(
+            () =>
+              [...activeEnv().options].find((o) =>
+                o.textContent.includes(name + " QA"),
+              ),
+            "OAuth environment",
+          );
+          await setEnv(environment.value);
+        }
+        (await wait(() => button("Authorization"), "inherited OAuth")).click();
+        await wait(
+          () => button("Get token") || button("Replace token"),
+          "service credentials",
+        );
+        if (button("Replace token")) {
+          button("Remove").click();
+          (await wait(() => button("Confirm"), "earlier test removal")).click();
+          await wait(() => button("Get token"), "earlier token removed");
+        }
+        (
+          await wait(
+            () => button("Personal credentials"),
+            vendor + " registration",
+          )
+        ).click();
+        const http = await wait(
+          () => el("dialog .oauth .check:last-of-type input"),
+          "allow fixture",
+        );
+        if (!http.checked) http.click();
+        if (service) input("dialog input[type=password]", oauth);
+        else if (query) {
+          input('dialog [aria-label="Username"]', "olivia");
+          input('dialog [aria-label="Password"]', oauth);
+        } else if (vendor === "Plain")
+          input('dialog [aria-label="PKCE verifier"]', "e".repeat(48));
+        button("Save privately").click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        (
+          await wait(
+            () => button("Get token") || button("Replace token"),
+            "service login",
+          )
+        ).click();
+        await wait(
+          () => el(".oauth-state")?.textContent.includes("Authorized"),
+          vendor + " service token",
+        );
+        button("Send").click();
+        await click("dialog[open] .primary");
+        const result = JSON.parse(
+          (await wait(() => response(), vendor + " OAuth response"))
+            .textContent,
+        );
+        if (
+          result.executionHost !== expected ||
+          result.identity !== (service ? "id-inventory" : "olivia") ||
+          result.headers?.authorization !==
+            (query ? undefined : "Token [redacted]")
+        )
+          throw Error(vendor + " imported OAuth request failed");
+        button("Remove").click();
+        (await wait(() => button("Confirm"), "service removal")).click();
+        await wait(() => button("Get token"), "service removed");
+        if (vendor === "Requestly") await setEnv("");
+      }
     const created = await runLab("1 · Create a product");
     if (created.id !== 42 || !created.headers["x-trace"]?.startsWith("lab-"))
       throw Error("Create failed");

@@ -956,7 +956,11 @@ export function restRoutes(
             transfer,
           );
           const { trace, ...originalResponse } = original;
-          capture?.(originalResponse);
+          if (capture) {
+            const captured = mask({ ...originalResponse }, values);
+            if (captured.body !== original.body) delete captured.raw;
+            capture(captured);
+          }
           // mask replaces headers and strings on the presentation copy.
           const secrets = [...values, ...sensitive];
           const response = mask(

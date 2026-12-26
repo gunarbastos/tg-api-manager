@@ -44,9 +44,23 @@ if (url.pathname === "/activate") {
     !cb.port ||
     !/^\/oauth\/callback\/[a-f0-9]{32}$/.test(cb.pathname) ||
     cb.origin + cb.pathname !== url.searchParams.get("redirect_uri") ||
-    cb.searchParams.get("state") !== url.searchParams.get("state")
+    (cb.hash ? new URLSearchParams(cb.hash.slice(1)) : cb.searchParams).get(
+      "state",
+    ) !== url.searchParams.get("state")
   )
     throw Error("Invalid callback");
-  const result = await fetch(cb, { redirect: "error" });
+  const body = cb.hash.slice(1);
+  cb.hash = "";
+  let result = await fetch(cb, { redirect: "error" });
+  if (body) {
+    if (!result.ok || !(await result.text()).includes("location.hash"))
+      throw Error("Missing fragment callback");
+    result = await fetch(cb, {
+      method: "POST",
+      body,
+      headers: { Origin: cb.origin },
+      redirect: "error",
+    });
+  }
   await writeFile(process.env.HOME + "/callback", String(result.status));
 } else throw Error("Unexpected endpoint");

@@ -3,9 +3,16 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
   blankOAuth,
+  browserGrant,
+  credentialKeys,
+  credentialKeysFor,
+  credentialReference,
+  oauthDefaults,
+  validPrefix,
   validParameterName,
   managed,
   clientMethods,
+  pkceMethods,
   extras,
   grants,
   type OAuth,
@@ -69,10 +76,29 @@ export async function configure(
     return;
   }
   const defaults = blankOAuth();
+  c = oauthDefaults(c);
+  if (
+    typeof c.credentialRefs !== "object" ||
+    Object.is(c.credentialRefs, null) ||
+    Array.isArray(c.credentialRefs) ||
+    Object.entries(c.credentialRefs).some(
+      ([k, v]) =>
+        !credentialKeys.some((key) => key === k) ||
+        !isText(v) ||
+        !credentialReference(v),
+    )
+  )
+    throw new Problem(
+      "Use a variable reference such as {{name}} for OAuth credentials.",
+    );
   if (
     !isText(c.name, 150) ||
     !c.name.trim() ||
     !grants.includes(c.grant) ||
+    !["query", "header"].includes(c.placement) ||
+    !pkceMethods.includes(c.challengeMethod) ||
+    !["access", "id"].includes(c.tokenSelection) ||
+    (c.grant === grants[3] && c.tokenSelection !== "access") ||
     !Number.isInteger(c.port) ||
     c.port < 0 ||
     c.port > 65535 ||
@@ -100,6 +126,9 @@ export async function configure(
       rows.some(
         (r) =>
           !validParameterName(k, r.key) ||
+          (c.grant === grants[6] &&
+            k === "tokenParams" &&
+            /^(username|password)$/i.test(r.key)) ||
           Object.keys(r).some(
             (x) => !["key", "value", "description", "enabled"].includes(x),
           ),
@@ -176,13 +205,21 @@ export async function resolveOAuth(
   const auth = effective(chain).auth?.config;
   if (auth?.mode !== "OAuth 2.0" || !auth.key)
     throw new Problem("Select an OAuth configuration.");
-  const c = (
+  const stored = (
     await db.query<{ definition: OAuth }>(
       "SELECT definition FROM oauth_configurations WHERE workspace_id=$1 AND id=$2",
       [w, auth.key],
     )
   ).rows[0]?.definition;
-  if (!c) unavailable();
+  if (!stored) unavailable();
+  const c = oauthDefaults(stored);
+  if (c.grant === grants[3])
+    Object.assign(c, blankOAuth(), {
+      credentialRefs: c.credentialRefs,
+      placement: c.placement,
+      grant: c.grant,
+      headerPrefix: c.headerPrefix,
+    });
   // Never expand a private request override into browser URLs or provider metadata.
   const values = new Map<string, string>();
   for (const source of [
@@ -211,23 +248,41 @@ export async function resolveOAuth(
     rows
       .filter((r) => r.enabled)
       .map((r): [string, string] => [r.key, sub(r.value)]);
+  const manual = c.grant === grants[3];
+  function withQuery(raw: string, rows: Field[]) {
+    const address = sub(raw);
+    const extra = pairs(rows);
+    if (!extra.length) return address;
+    const url = endpoint(address);
+    for (const [name, value] of extra) url.searchParams.append(name, value);
+    return url.href;
+  }
+  const implicit = c.grant === grants[5];
+  const prefix = c.placement === "query" ? "Bearer" : sub(c.headerPrefix);
+  if (!validPrefix(prefix)) throw new Problem("Invalid OAuth header prefix.");
   const plan: Plan = {
     id: auth.key,
     environment,
     grant: c.grant,
-    auth: method,
-    client: sub(client),
+    auth: manual || implicit ? "none" : method,
+    client: manual ? "" : sub(client),
     port: native ? c.port : 0,
-    authorization:
-      c.grant === grants[0]
-        ? sub(
-            native && c.desktopAuthorization
-              ? c.desktopAuthorization
-              : c.authorization,
-          )
-        : "",
+    authorization: browserGrant(c.grant)
+      ? sub(
+          native && c.desktopAuthorization
+            ? c.desktopAuthorization
+            : c.authorization,
+        )
+      : "",
     device: c.grant === grants[2] ? sub(c.device) : "",
-    token: sub(c.token),
+    token: manual || implicit ? "" : withQuery(c.token, c.tokenQuery),
+    ...(c.placement === "query" ? { placement: c.placement } : {}),
+    ...(c.grant === grants[0] && c.challengeMethod === "plain"
+      ? { challengeMethod: c.challengeMethod }
+      : {}),
+    ...(browserGrant(c.grant) && c.state ? { state: sub(c.state) } : {}),
+    ...(prefix !== "Bearer" ? { headerPrefix: prefix } : {}),
+    ...(c.tokenSelection === "id" ? { tokenSelection: "id" } : {}),
     revoke: sub(c.revoke),
     scope: sub(c.scope),
     issuer: sub(c.issuer),
@@ -239,24 +294,54 @@ export async function resolveOAuth(
     tokenHeaders: pairs(c.tokenHeaders),
     callback: "",
   };
-  if (!plan.client.trim())
-    throw new Problem("Enter the OAuth client ID for this execution location.");
-  endpoint(plan.token);
-  if (c.grant === grants[0]) {
-    endpoint(plan.authorization);
-    const path =
-      "/oauth/callback/" +
-      fingerprint([plan.issuer, plan.authorization, plan.token]).slice(0, 32);
-    plan.callback = native
-      ? path
-      : base.origin + base.pathname.replace(/\/$/, "") + "/api" + path;
+  // Keep private overrides on their execution host. These references can
+  // only use values already present in the shared or selected environment.
+  for (const key of credentialKeysFor(c.grant)) {
+    const ref = c.credentialRefs[key];
+    if (!ref) continue;
+    const value = values.get(ref.slice(2, -2).trim());
+    if (value) {
+      budget -= value.length;
+      if (budget < 0) throw new Problem("OAuth configuration too large.");
+      (plan.credentials ??= {})[key] = value;
+    } else if (key === "codeVerifier") {
+      // A missing explicit verifier must not silently switch to a generated one.
+      (plan.credentials ??= {})[key] = "";
+    }
   }
-  if (c.grant === grants[2]) endpoint(plan.device);
-  if (plan.issuer && endpoint(plan.issuer).search)
-    throw new Problem("Invalid issuer URL.");
-  if (plan.revoke) endpoint(plan.revoke);
-  if (plan.resourcesList.some((s) => !URL.canParse(s) || s.includes("#")))
-    throw new Problem("Enter absolute resource URIs without fragments.");
+  if (!manual) {
+    if (!implicit) {
+      const refresh = withQuery(c.refreshUrl || c.token, c.refreshQuery);
+      if (refresh !== plan.token) {
+        endpoint(refresh);
+        plan.refreshUrl = refresh;
+      }
+      const exchangeHeaders = pairs(c.exchangeHeaders),
+        refreshHeaders = pairs(c.refreshHeaders);
+      if (exchangeHeaders.length) plan.exchangeHeaders = exchangeHeaders;
+      if (refreshHeaders.length) plan.refreshHeaders = refreshHeaders;
+      endpoint(plan.token);
+    }
+    if (!plan.client.trim() && !(c.grant === grants[6] && plan.auth === "none"))
+      throw new Problem(
+        "Enter the OAuth client ID for this execution location.",
+      );
+    if (browserGrant(c.grant)) {
+      endpoint(plan.authorization);
+      const path =
+        "/oauth/callback/" +
+        fingerprint([plan.issuer, plan.authorization, plan.token]).slice(0, 32);
+      plan.callback = native
+        ? path
+        : base.origin + base.pathname.replace(/\/$/, "") + "/api" + path;
+    }
+    if (c.grant === grants[2]) endpoint(plan.device);
+    if (plan.issuer && endpoint(plan.issuer).search)
+      throw new Problem("Invalid issuer URL.");
+    if (plan.revoke) endpoint(plan.revoke);
+    if (plan.resourcesList.some((s) => !URL.canParse(s) || s.includes("#")))
+      throw new Problem("Enter absolute resource URIs without fragments.");
+  }
   const familiar =
     parents.findLast((p) => p.settings.familiar !== undefined)?.settings
       .familiar ?? [];

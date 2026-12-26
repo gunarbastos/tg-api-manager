@@ -85,10 +85,16 @@ export function provider(host: string, web: string, port: number) {
               cb.pathname.startsWith("/oauth/callback/")) ||
           !/[a-f0-9]{32}$/.test(cb.pathname) ||
           q.get("client_id") !== "store-" + host ||
-          q.get("response_type") !== "code" ||
+          !["code", "token"].includes(q.get("response_type") ?? "") ||
           !q.get("state") ||
-          q.get("code_challenge_method") !== "S256" ||
-          !q.get("code_challenge")
+          (q.get("state") === "test-state-Variable" &&
+            q.get("code_challenge") !== "v".repeat(48)) ||
+          ((q.has("code_challenge_method") || q.has("code_challenge")) &&
+            (q.get("response_type") !== "code" ||
+              !["plain", "S256"].includes(
+                q.get("code_challenge_method") ?? "",
+              ) ||
+              !q.get("code_challenge")))
         )
           return error("invalid_request");
         const ticket = random();
@@ -106,7 +112,28 @@ export function provider(host: string, web: string, port: number) {
       const original = entry.url.searchParams;
       const callback = new URL(original.get("redirect_uri") ?? "");
       callback.searchParams.set("state", original.get("state") ?? "");
-      if (decision === "deny")
+      if (original.get("response_type") === "token") {
+        const fragment = new URLSearchParams(callback.search);
+        callback.search = "";
+        if (decision === "deny") fragment.set("error", "access_denied");
+        else {
+          const token = random(),
+            scope = original.get("scope") ?? "";
+          access.set(token, {
+            client: "store-" + host,
+            identity,
+            scope,
+            generation: 1,
+            family: random(),
+            expires: Date.now() + 3600000,
+          });
+          fragment.set("access_token", token);
+          fragment.set("token_type", "Bearer");
+          fragment.set("scope", scope);
+          fragment.set("expires_in", "3600");
+        }
+        callback.hash = fragment.toString();
+      } else if (decision === "deny")
         callback.searchParams.set("error", "access_denied");
       else {
         const code = random();
@@ -137,7 +164,21 @@ export function provider(host: string, web: string, port: number) {
     }
     if (publicOnly) return json({}, 404);
     if (path.startsWith("/protected/")) {
-      const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+      const header = req.headers.authorization ?? "";
+      const prefix =
+        path === "/protected/custom"
+          ? "Token "
+          : path === "/protected/raw"
+            ? ""
+            : "Bearer ";
+      const token =
+        path === "/protected/query"
+          ? header || q.getAll("access_token").length !== 1
+            ? ""
+            : (q.get("access_token") ?? "")
+          : header.startsWith(prefix)
+            ? header.slice(prefix.length)
+            : "";
       const g = access.get(token);
       const count = (counters.get(path) ?? 0) + 1;
       counters.set(path, count);
@@ -216,7 +257,25 @@ export function provider(host: string, web: string, port: number) {
           for (const [id, v] of m) if (v.family === grant.family) m.delete(id);
       return json({});
     }
-    if (path !== "/token") return error("invalid_request");
+    if (path === "/refresh") {
+      if (
+        form.get("grant_type") !== "refresh_token" ||
+        q.get("phase") !== "rotation" ||
+        req.headers["x-refresh"] !== "yes" ||
+        req.headers["x-exchange"] ||
+        form.get("audience") !== "renew"
+      )
+        return error("invalid_request");
+    } else if (path !== "/token") return error("invalid_request");
+    if (
+      q.has("phase") &&
+      path === "/token" &&
+      (q.get("phase") !== "exchange" ||
+        req.headers["x-exchange"] !== "yes" ||
+        req.headers["x-refresh"] ||
+        form.get("audience") !== "initial")
+    )
+      return error("invalid_request");
     let generation = 1,
       who = "",
       family = random();
@@ -231,15 +290,18 @@ export function provider(host: string, web: string, port: number) {
         !original ||
         original.get("redirect_uri") !== form.get("redirect_uri") ||
         original.get("client_id") !== client ||
-        createHash("sha256")
-          .update(form.get("code_verifier") ?? "")
-          .digest("base64url") !== original.get("code_challenge")
+        (original.get("code_challenge_method") === "S256"
+          ? createHash("sha256")
+              .update(form.get("code_verifier") ?? "")
+              .digest("base64url")
+          : form.get("code_verifier")) !== original.get("code_challenge")
       )
         return error("invalid_grant");
       who = entry.identity;
       scope = original.get("scope") ?? "";
     } else if (type === "client_credentials" && client === "service-" + host)
       who = "inventory";
+    else if (type === "password" && login) who = identity;
     else if (type === "refresh_token") {
       const id = form.get("refresh_token") ?? "",
         g = refresh.get(id);
@@ -274,10 +336,13 @@ export function provider(host: string, web: string, port: number) {
     const token = random(),
       rotation = random();
     access.set(token, grant);
+    const id = scope.split(" ").includes("openid") ? random() : "";
+    if (id) access.set(id, { ...grant, identity: "id-" + who });
     if (type !== "client_credentials")
       refresh.set(rotation, { ...grant, expires: Date.now() + 86400000 });
     return json({
       access_token: token,
+      ...(id ? { id_token: id } : {}),
       token_type: "Bearer",
       scope,
       ...(type === "client_credentials" ? {} : { refresh_token: rotation }),

@@ -2069,3 +2069,404 @@ test("Swagger filtering keeps global counts and honors dismissal only for nonblo
     true,
   );
 });
+
+const oauthFile = (data, name = "oauth.json") => ({
+  name,
+  content: JSON.stringify(data),
+});
+const pmFile = (values) =>
+  oauthFile({
+    info: {
+      name: "OAuth",
+      _postman_id: "auth",
+      schema:
+        "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    },
+    auth: {
+      type: "oauth2",
+      oauth2: Object.entries(values).map(([key, value]) => ({
+        key,
+        value,
+        type: Array.isArray(value) ? "array" : "string",
+      })),
+    },
+    item: [
+      {
+        id: "get",
+        name: "List",
+        request: { method: "GET", url: "{{host}}/items" },
+      },
+    ],
+  });
+const asSnapshot = (batch) => {
+  const result = plan(blank, batch, {}, new Map());
+  assert.deepEqual(
+    result.rows.filter((r) => r.blocked).map((r) => r.blocked),
+    [],
+  );
+  return {
+    items: [...blank.items, ...result.output.changes],
+    links: result.output.links,
+    version: 1,
+  };
+};
+const roundTrip = (batch, format, options = {}) => {
+  const s = asSnapshot(batch);
+  const out = generate(s, new Set(s.items.map((x) => x.id)), {
+    ...initial,
+    format,
+    ...options,
+  });
+  return read([{ name: "result.json", content: out.source }], defaults);
+};
+test("Requestly typed OAuth settings, scoped environment, inherited auth and private fields", () => {
+  const auth = {
+    type: "oauth_2",
+    config: {
+      grantType: "authorization_code_pkce",
+      clientId: "{{client}}",
+      clientSecret: "private-marker",
+      authUrl: "{{issuer}}/authorize",
+      tokenUrl: "{{issuer}}/token",
+      callbackUrl: "https://vendor.example/callback",
+      scope: "read",
+      state: "{{state}}",
+      challengeMethod: "S256",
+    },
+    headerPrefix: "",
+    tokenSelection: "id",
+    customAuthParams: [{ key: "prompt", value: "login", isEnabled: false }],
+    customTokenParams: [
+      { key: "audience", value: "{{resource}}", isEnabled: true },
+    ],
+    customRefreshParams: [{ key: "audience", value: "renew", isEnabled: true }],
+  };
+  const req = (id, type) => ({
+    id,
+    type: "api",
+    name: id,
+    parentId: "c",
+    data: {
+      type: "http",
+      auth: { type },
+      request: {
+        method: "GET",
+        url: "{{host}}/items",
+        body: { contentType: "none" },
+      },
+    },
+  });
+  const b = read(
+    [
+      oauthFile({
+        meta: { version: "1.1.0" },
+        records: [
+          { type: "collection", name: "Store", id: "c", data: { auth } },
+          req("list", "inherit"),
+          req("public", "no_auth"),
+        ],
+        environments: [
+          {
+            id: "env",
+            name: "QA",
+            variables: {
+              client: { syncValue: "qa-client", localValue: "private-marker" },
+            },
+          },
+        ],
+      }),
+    ],
+    defaults,
+  );
+  const c = b.items.find((x) => x.oauth).oauth;
+  assert.equal(c.web.client, "{{client}}");
+  assert.equal(c.desktop.auth, "client_secret_basic");
+  assert.equal(c.headerPrefix, "");
+  assert.equal(c.tokenSelection, "id");
+  assert.equal(c.authorizationParams[0].enabled, false);
+  assert.equal(c.refreshParams[0].value, "renew");
+  assert.equal(
+    b.items.find((x) => x.name === "list").settings.auth.mode,
+    "Inherit",
+  );
+  assert.equal(
+    b.items.find((x) => x.name === "public").settings.auth.mode,
+    "No Auth",
+  );
+  assert.equal(b.items.find((x) => x.kind === "environment").parent, "rq:c");
+  assert.doesNotMatch(JSON.stringify(b), /private-marker|vendor.example/);
+  for (const format of [
+    initial.format,
+    "Requestly Collection 1.0.0",
+    "Postman Collection 2.1",
+  ]) {
+    const back = roundTrip(b, format).items.find((x) => x.oauth).oauth;
+    for (const key of [
+      "grant",
+      "token",
+      "scope",
+      "headerPrefix",
+      "tokenSelection",
+      "state",
+      "authorizationParams",
+      "tokenParams",
+      "refreshParams",
+    ])
+      assert.deepEqual(back[key], c[key], key);
+  }
+});
+test("Postman uses the selected registration, preserves distinct parameter locations and omits secrets", () => {
+  const b = read(
+    [
+      pmFile({
+        grant_type: "authorization_code_with_pkce",
+        client_authentication: "body",
+        clientId: "app",
+        clientSecret: "private-marker",
+        accessToken: "private-marker",
+        codeVerifier: "private-marker",
+        authUrl: "https://web.example/auth",
+        accessTokenUrl: "https://server.example/token",
+        refreshTokenUrl: "https://server.example/refresh",
+        headerPrefix: "Token",
+        tokenRequestParams: [
+          { key: "X-Exchange", value: "hello", addTo: "header" },
+          { key: "resourceHint", value: "1", addTo: "queryParams" },
+          { key: "resourceHint", value: "2", addTo: "queryParams" },
+          { key: "client_secret", value: "private-marker", addTo: "body" },
+        ],
+        refreshRequestParams: [
+          { key: "X-Refresh", value: "hello", addTo: "header" },
+        ],
+      }),
+    ],
+    defaults,
+  );
+  assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+  const c = b.items.find((x) => x.oauth).oauth;
+  assert.equal(c.web.auth, "client_secret_post");
+  c.desktopAuthorization = "https://desktop.example/auth";
+  c.desktop.client = "native";
+  const d = roundTrip(b, "Postman Collection 2.1", {
+    registration: "Desktop",
+  }).items.find((x) => x.oauth).oauth;
+  assert.equal(d.authorization, c.desktopAuthorization);
+  assert.equal(d.web.client, "native");
+  assert.equal(d.desktop.auth, "client_secret_post");
+  assert.equal(d.refreshUrl, c.refreshUrl);
+  assert.deepEqual(
+    d.tokenQuery.map((x) => x.value),
+    ["1", "2"],
+  );
+  assert.equal(d.exchangeHeaders[0].key, "X-Exchange");
+  assert.equal(d.refreshHeaders[0].key, "X-Refresh");
+});
+test("unsupported OAuth review never retains nested credentials, including legacy Native exports", () => {
+  const b = read(
+    [
+      pmFile({
+        grant_type: "unknown",
+        username: "private-marker",
+        state: "private-marker",
+        tokenRequestParams: [{ key: "client_secret", value: "private-marker" }],
+      }),
+    ],
+    defaults,
+  );
+  assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+  const container = b.items.find((x) => x.kind === "collection");
+  assert.ok(container.settings.book.unsupportedAuth);
+  container.settings.book.unsupportedAuth = JSON.stringify({
+    type: "oauth2",
+    options: { tokenRequestParams: "private-marker" },
+  });
+  for (const omit of [[], ["OAuth"]])
+    assert.doesNotMatch(
+      JSON.stringify(roundTrip(b, initial.format, { omit })),
+      /private-marker/,
+    );
+});
+test("OpenAPI OAuth uses required scopes, shares identical configurations and preserves alternatives", async () => {
+  const { publicOAuth } = await load("oauth");
+  const get = (security) => ({
+    get: { security, responses: { 200: { description: "OK" } } },
+  });
+  const flow = {
+    deviceAuthorizationUrl: "https://example.org/device",
+    tokenUrl: "https://example.org/token",
+    refreshUrl: "https://example.org/refresh",
+    scopes: { read: "Read", write: "Write" },
+  };
+  const b = read(
+    [
+      oauthFile({
+        openapi: "3.2.0",
+        info: { title: "Store", version: "1" },
+        components: {
+          securitySchemes: {
+            Login: { type: "oauth2", flows: { deviceAuthorization: flow } },
+          },
+        },
+        security: [{ Login: ["read"] }],
+        paths: {
+          "/a": get(),
+          "/b": get(),
+          "/c": get([{ Login: ["write"] }]),
+          "/d": get([]),
+          "/e": get([{}, { Login: ["read"] }]),
+        },
+      }),
+    ],
+    defaults,
+  );
+  assert.deepEqual(
+    b.items.filter((x) => x.oauth).map((x) => x.oauth.scope),
+    ["read", "write"],
+  );
+  const requests = b.items.filter((x) => x.kind === "request");
+  assert.equal(requests[0].settings.auth.key, requests[1].settings.auth.key);
+  assert.equal(requests[3].settings.auth.mode, "No Auth");
+  assert.ok(requests[4].settings.book.unsupportedAuth);
+  const c = b.items.find((x) => x.oauth).oauth;
+  assert.equal(c.grant, "Device Authorization");
+  c.desktop.client = "private-marker";
+  assert.deepEqual(publicOAuth(c), {
+    scheme: {
+      type: "oauth2",
+      flows: { deviceAuthorization: { ...flow, scopes: { read: "" } } },
+    },
+    scopes: ["read"],
+  });
+  asSnapshot(b);
+});
+
+test("Legacy grants retain behavior in Native and vendor round trips", () => {
+  for (const [grant_type, expected] of [
+    ["authorization_code", "Authorization Code"],
+    ["authorization_code_with_pkce", "Authorization Code (PKCE)"],
+    ["implicit", "Implicit"],
+    ["password", "Password Credentials"],
+  ]) {
+    const b = read(
+      [
+        pmFile({
+          grant_type,
+          clientId: "{{app}}",
+          authUrl: "{{issuer}}/login",
+          ...(grant_type === "implicit"
+            ? {}
+            : { accessTokenUrl: "{{issuer}}/token" }),
+          challengeAlgorithm: "plain",
+          codeVerifier: "private-marker",
+          username: "private-marker",
+          password: "private-marker",
+          state: "{{custom_state}}",
+          scope: "read",
+          addTokenTo: "queryParams",
+        }),
+      ],
+      defaults,
+    );
+    const c = b.items.find((x) => x.oauth).oauth;
+    assert.equal(c.grant, expected);
+    assert.equal(c.placement, "query");
+    assert.equal(
+      c.challengeMethod,
+      grant_type.endsWith("pkce") ? "plain" : "S256",
+    );
+    assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+    for (const format of [
+      initial.format,
+      "Postman Collection 2.1",
+      "Requestly Collection 1.0.0",
+    ]) {
+      if (format.startsWith("Requestly")) c.placement = "header";
+      const back = roundTrip(b, format).items.find((x) => x.oauth).oauth;
+      for (const k of [
+        "grant",
+        "placement",
+        "challengeMethod",
+        "state",
+        "scope",
+        "token",
+        "web",
+        "desktop",
+      ])
+        assert.deepEqual(back[k], c[k], format + " " + k);
+    }
+  }
+});
+test("OpenAPI and Swagger OAuth password and implicit require their own endpoints", async () => {
+  const { openApiOAuth, publicOAuth } = await load("oauth");
+  for (const key of ["implicit", "password"]) {
+    const f =
+      key === "implicit"
+        ? { authorizationUrl: "https://issuer/login" }
+        : { tokenUrl: "https://issuer/token" };
+    const scheme = {
+      type: "oauth2",
+      flows: { [key]: { ...f, scopes: { read: "" } } },
+    };
+    for (const version of ["2.0", "3.0.4", "3.1.1", "3.2.0"]) {
+      const config = openApiOAuth(
+        version === "2.0" ? { type: "oauth2", flow: key, ...f } : scheme,
+        ["read"],
+        "Login",
+        version,
+      );
+      assert.equal(
+        config.grant,
+        key === "implicit" ? "Implicit" : "Password Credentials",
+      );
+      assert.deepEqual(publicOAuth(config), { scheme, scopes: ["read"] });
+    }
+    assert.equal(
+      openApiOAuth(
+        { type: "oauth2", flows: { [key]: {} } },
+        [],
+        "Login",
+        "3.2.0",
+      ),
+      undefined,
+    );
+  }
+});
+
+test("Credential references retain authored names without copying literal values", () => {
+  for (const [properties, expected] of [
+    [{ accessToken: "{{access}}" }, { manualToken: "{{access}}" }],
+    [
+      {
+        grant_type: "password",
+        username: "{{who}}",
+        password: "{{login}}",
+        clientSecret: "{{service}}",
+      },
+      {
+        username: "{{who}}",
+        password: "{{login}}",
+        clientSecret: "{{service}}",
+      },
+    ],
+    [
+      {
+        grant_type: "authorization_code_with_pkce",
+        codeVerifier: "{{proof}}",
+        clientSecret: "private-marker",
+      },
+      { codeVerifier: "{{proof}}" },
+    ],
+  ]) {
+    const b = read([pmFile(properties)], defaults);
+    assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+    for (const format of [
+      initial.format,
+      "Postman Collection 2.1",
+      "Requestly Collection 1.0.0",
+    ]) {
+      if (expected.codeVerifier && format.startsWith("Requestly")) continue;
+      const back = roundTrip(b, format).items.find((x) => x.oauth).oauth;
+      assert.deepEqual(back.credentialRefs, expected);
+    }
+  }
+});

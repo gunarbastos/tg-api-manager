@@ -38,9 +38,14 @@ export function echoService(
         oauth &&
         (publicOnly ||
           path?.startsWith("/protected/") ||
-          ["/token", "/revoke", "/device", "/authorize", "/activate"].includes(
-            path ?? "",
-          ))
+          [
+            "/token",
+            "/refresh",
+            "/revoke",
+            "/device",
+            "/authorize",
+            "/activate",
+          ].includes(path ?? ""))
       ) {
         oauth(req, res, Buffer.concat(parts).toString("utf8"), publicOnly);
         return;
