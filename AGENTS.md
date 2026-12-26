@@ -10,6 +10,43 @@ These instructions apply to the entire repository.
 - Keep direct dependency versions exact and review updates deliberately.
 - Prefer existing platform capabilities and repository code over new packages.
 
+## UI copy and feedback
+
+Assume the user works with APIs every day. Review every new string in context,
+including prototypes, empty states, settings and dialogs. What decision,
+action or outcome would be unclear without it? If none, omit it.
+
+- **Make the control clear first.** Fix the label, units, grouping or placement
+  before adding prose. Preserve accessible names. Skip explanatory subtitles,
+  routine helper text, disclaimers, reassurances and API tutorials. A field
+  labeled “Timeout (ms)” needs no caption explaining what a timeout is.
+  State a non-obvious TGAM consequence briefly where it affects a choice.
+- **Default to silence.** Let visible results speak for themselves. Routine
+  saves, copies and deliberate cancellations need no acknowledgement. A toast
+  can help when a slow background action finishes out of sight.
+- **Keep state in context.** Show progress and connection state where they
+  belong. An HTTP 4xx or 5xx is a test result. Keep the response inspectable.
+  Reserve a persistent banner for an ongoing condition with a useful local
+  action, such as loading blocked images.
+- **Use a toast for recoverable failures** that need no immediate decision.
+  Let it expire without moving focus. Place it bottom right in the workspace
+  or top right in dialogs. Mark the affected field or item for validation
+  errors. For script failures, mark the run failed and retain available
+  diagnostics and any response.
+- **Interrupt only when necessary.** Use an error dialog when TGAM cannot
+  complete the operation and the user must know now. Never bury a blocking
+  failure in a status bar or a disappearing toast. Put essential warnings
+  in the decision dialog when the user is about to discard unsaved edits,
+  send to a changed destination or make a similarly consequential choice.
+  Name the impact, group affected items in one review and offer specific
+  actions, including a way to cancel.
+- Respect prior choices and configured permissions. For repeatable optional
+  warnings, pair a narrowly scoped “Don’t ask again” with a way to restore
+  that warning in Settings. Never ask twice for the same decision.
+- Reuse the localized feedback helpers in `apps/web/src/feedback.ts`. Give
+  the concrete cause and next action when known. Avoid repeating the same
+  message across a label, toast, banner and dialog.
+
 ## Task workflow
 
 - The approved discussion defines the implementation scope. Start work as
