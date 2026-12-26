@@ -36,7 +36,7 @@ pub fn write(v: &Vault<'_>, url: &str, password: &str, mut out: impl Write) -> R
     out.write_all(MAGIC)
         .and_then(|_| out.write_all(&salt))
         .map_err(|_| fail)?;
-    let mut stmt=v.db.prepare("SELECT workspace,kind,record,created FROM records WHERE server=? AND account=? AND NOT(kind='state' AND record='mcp') ORDER BY created").map_err(|_|fail)?;
+    let mut stmt=v.db.prepare("SELECT workspace,kind,record,created FROM records WHERE server=? AND account=? AND kind NOT IN ('device','npm') AND NOT(kind='state' AND record='mcp') ORDER BY created").map_err(|_|fail)?;
     let mut rows = stmt.query(params![v.server, v.user]).map_err(|_| fail)?;
     for n in 0.. {
         let row: Option<Row> = if let Some(r) = rows.next().map_err(|_| fail)? {

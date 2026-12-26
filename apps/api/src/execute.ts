@@ -1,6 +1,15 @@
+import {
+  TargetJar,
+  type CookieUpdate,
+} from "../../../common/api/target-cookies.js";
+import { digest, ntlmHeader } from "./signing.js";
 import { once } from "node:events";
 import { responseLimit, type Job } from "./transfers.js";
-import type { Trace, Execution } from "../../../common/api/rest.js";
+import type {
+  TransferSizes,
+  Trace,
+  Execution,
+} from "../../../common/api/rest.js";
 type Run = { job: Job; plan: ReturnType<Job["plan"]>; trace: Trace[] };
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
@@ -61,16 +70,16 @@ export function allowed(ip: string, host: string, config: Policy) {
   return config.public;
 }
 const reserved =
-  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length|accept-encoding)$/i;
+  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length)$/i;
 function outgoing(input: Prepared, url: URL, run?: Run) {
   const headers: string[] = [
     "Host",
     url.host,
     "Connection",
-    "close",
-    "Accept-Encoding",
-    "identity",
+    input.negotiate?.mode === "NTLM" ? "keep-alive" : "close",
   ];
+  if (!input.headers.some(([key]) => key.toLowerCase() === "accept-encoding"))
+    headers.push("Accept-Encoding", "identity");
   for (const [key, value] of input.headers) {
     if (reserved.test(key))
       throw new Problem("Remove transport-managed headers before sending.");
@@ -106,6 +115,8 @@ function sendOnce(
   signal: AbortSignal,
   verify: boolean,
   run?: Run,
+  agent?: http.Agent,
+  reuse = false,
 ) {
   const headers = outgoing(input, url, run);
   // Connect to the checked address, keeping the original Host and TLS name.
@@ -116,7 +127,7 @@ function sendOnce(
     method: input.method,
     path: url.pathname + url.search,
     headers,
-    agent: false,
+    agent: agent ?? false,
     signal,
     rejectUnauthorized: verify,
   };
@@ -144,6 +155,7 @@ function sendOnce(
           if (run) {
             run.job.progress.bytes = bytes;
             run.job.updated = Date.now();
+            await run.job.stream?.("download", chunk, signal);
             await run.job.response.write(chunk);
           } else if (bytes > 2097152)
             throw new Problem("Response exceeds 2 MiB.", 502);
@@ -156,6 +168,22 @@ function sendOnce(
         for (let i = 0; i < res.rawHeaders.length; i += 2)
           rows.push([res.rawHeaders[i] ?? "", res.rawHeaders[i + 1] ?? ""]);
         const buf = Buffer.concat(chunks);
+        // Node exposes parsed header pairs, losing original whitespace. Use
+        // canonical HTTP/1 framing and label the reconstruction as estimated.
+        const declared = Number(res.headers["content-length"] ?? NaN);
+        const receivedHeaders =
+          (
+            "HTTP/" +
+            res.httpVersion +
+            " " +
+            String(res.statusCode) +
+            " " +
+            (res.statusMessage ?? "") +
+            "\r\n\r\n"
+          ).length + rows.reduce((n, [k, v]) => n + k.length + v.length + 4, 0);
+        const sentHeaders =
+          (input.method + " " + url.pathname + url.search + " HTTP/1.1\r\n\r\n")
+            .length + headers.reduce((n, field) => n + field.length + 2, 0);
         if (run)
           run.trace.push({
             method: input.method,
@@ -170,6 +198,22 @@ function sendOnce(
             warnings: input.payload?.warnings ?? [],
           });
         resolve({
+          transfers: [
+            {
+              status: res.statusCode ?? 0,
+              sentHeaders,
+              sentBody: run?.plan.size ?? Buffer.byteLength(input.body),
+              estimatedUpload: !req.writableFinished,
+              receivedHeaders,
+              estimatedHeaders: true,
+              receivedBody: bytes,
+              declared: Number.isSafeInteger(declared) ? declared : null,
+              encoded: !/^identity$/i.test(
+                res.headers["content-encoding"] ?? "identity",
+              ),
+              incomplete,
+            },
+          ],
           status: res.statusCode ?? 0,
           statusText: res.statusMessage ?? "",
           url: url.href,
@@ -188,6 +232,13 @@ function sendOnce(
       })().catch(reject);
     });
     req.on("error", reject);
+    if (reuse)
+      req.on("socket", () => {
+        if (!req.reusedSocket)
+          req.destroy(
+            new Problem("NTLM connection was lost before authentication."),
+          );
+      });
     if (run && input.payload) {
       const progress = (run.job.progress = {
         phase: "Sending",
@@ -195,9 +246,10 @@ function sendOnce(
         total: run.plan.size,
       });
       void (async () => {
-        for await (const chunk of run.plan.read()) {
+        for (const chunk of run.plan.read()) {
           signal.throwIfAborted();
           if (req.destroyed) return;
+          await run.job.stream?.("upload", chunk, signal);
           if (!req.write(chunk)) await once(req, "drain", { signal });
           progress.bytes += chunk.length;
           run.job.updated = Date.now();
@@ -213,7 +265,18 @@ function sendOnce(
           bytes: run.plan.size,
           total: run.plan.size,
         };
-      req.end(input.body);
+      if (run?.job.stream && input.body) {
+        void run.job
+          .stream("upload", Buffer.from(input.body), signal)
+          .then(() => {
+            req.end(input.body);
+          })
+          .catch((err: unknown) => {
+            req.destroy(
+              err instanceof Error ? err : Error("Upload interrupted"),
+            );
+          });
+      } else req.end(input.body);
     }
   });
 }
@@ -226,6 +289,7 @@ export async function execute(
   redirectsAllowed = true,
   job?: Job,
   transfer?: Execution["transfer"],
+  jar?: TargetJar,
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
@@ -248,6 +312,8 @@ export async function execute(
   if (input.payload && !run)
     throw new Problem("Payload transfer context required.");
   try {
+    const transfers: TransferSizes[] = [];
+    const updates: CookieUpdate[] = [];
     for (let redirects = 0; redirects <= 5; redirects++) {
       signal.throwIfAborted();
       if (target.port === "0" || target.href.length > 32768)
@@ -277,14 +343,79 @@ export async function execute(
           "Destination blocked by the installation's outbound policy.",
           403,
         );
-      const response = await sendOnce(
-        input,
-        target,
-        addresses[0].address,
-        signal,
-        verify,
-        run,
-      );
+      const challenge = input.negotiate;
+      const ip = addresses[0].address;
+      const authRequest = {
+        ...input,
+        address: target.href,
+        headers: [...input.headers],
+      };
+      function replay() {
+        if (!jar || input.headers.some(([k]) => k.toLowerCase() === "cookie"))
+          return;
+        authRequest.headers = authRequest.headers.filter(
+          ([k]) => k.toLowerCase() !== "cookie",
+        );
+        const value = jar.header(target.href);
+        if (value) authRequest.headers.push(["Cookie", value]);
+      }
+      replay();
+      const agent =
+        challenge?.mode === "NTLM"
+          ? new (target.protocol === "https:" ? https.Agent : http.Agent)({
+              keepAlive: true,
+              maxSockets: 1,
+            })
+          : undefined;
+      let response: Result;
+      try {
+        if (agent)
+          authRequest.headers.push(["Authorization", ntlmHeader(authRequest)]);
+        response = await sendOnce(
+          authRequest,
+          target,
+          ip,
+          signal,
+          verify,
+          run,
+          agent,
+        );
+        transfers.push(...(response.transfers ?? []));
+        jar?.capture(target.href, response.headers, updates);
+        if (challenge && response.status === 401 && !response.incomplete) {
+          const offered = response.headers
+            .filter(([k]) => k.toLowerCase() === "www-authenticate")
+            .map(([, v]) => v);
+          const header = offered.find((h) =>
+            agent ? /\bNTLM\s+/i.test(h) : /\bDigest\s+/i.test(h),
+          );
+          if (header) {
+            if (agent)
+              authRequest.headers = [
+                ...input.headers,
+                ["Authorization", ntlmHeader(authRequest, header)],
+              ];
+            else if (challenge.mode === "Digest")
+              digest(authRequest, challenge.options, header);
+            else throw new Problem("Unsupported authentication negotiation.");
+            replay();
+            response = await sendOnce(
+              authRequest,
+              target,
+              ip,
+              signal,
+              verify,
+              run,
+              agent,
+              !!agent,
+            );
+            transfers.push(...(response.transfers ?? []));
+            jar?.capture(target.href, response.headers, updates);
+          }
+        }
+      } finally {
+        agent?.destroy();
+      }
       const location = response.headers.find(
         ([k]) => k.toLowerCase() === "location",
       )?.[1];
@@ -308,6 +439,11 @@ export async function execute(
       )
         return {
           ...response,
+          transfers,
+          ...(updates.length ? { cookieUpdates: updates } : {}),
+          ...(challenge && transfers.length > 1
+            ? { authentication: challenge.mode }
+            : {}),
           elapsed: Math.round(performance.now() - start),
           ...(run ? { trace: run.trace } : {}),
         };

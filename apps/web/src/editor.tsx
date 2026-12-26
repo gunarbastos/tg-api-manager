@@ -1,3 +1,5 @@
+import { CookieManager } from "./CookieManager";
+import { Routing } from "./Connections";
 import { notice, tr, labelText } from "./i18n";
 import { muteWarning } from "./feedback";
 import { Compare } from "./edit/Compare";
@@ -639,6 +641,26 @@ export function Editor({
               {t.pane === "Body" && !s.book?.unsupportedBody && (
                 <Body key={t.key} d={d} change={change} context={{ c, t }} />
               )}
+              {t.pane === "Headers" && item.kind === "request" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={s.decompress === true}
+                    onChange={(e) => {
+                      settings({ decompress: e.target.checked });
+                    }}
+                  />
+                  {tr("Decode compressed response preview")}
+                </label>
+              )}
+              {t.pane === "Headers" && request && (
+                <CookieManager
+                  key={t.key + (c.environmentFor(item) ?? "")}
+                  c={c}
+                  item={item}
+                  change={settings}
+                />
+              )}
               {t.pane === "Headers" && (
                 <Headers
                   parents={parents}
@@ -651,6 +673,7 @@ export function Editor({
               )}
               {t.pane === "Authorization" && (
                 <Auth
+                  context={{ c, item }}
                   collection={item.kind === "collection"}
                   parents={parents}
                   settings={s}
@@ -665,6 +688,9 @@ export function Editor({
                   parents={parents}
                   change={settings}
                 />
+              )}
+              {t.pane === "Authorization" && item.kind === "request" && (
+                <Routing settings={s} change={settings} />
               )}
               {t.pane === "Settings" && (
                 <CategoryPane

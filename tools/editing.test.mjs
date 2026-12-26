@@ -10,7 +10,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true },
 });
 after(() => server.close());
-globalThis.window = { setInterval };
+globalThis.window = { setInterval, addEventListener() {} };
 const load = (n) => server.ssrLoadModule("/apps/web/src/edit/" + n + ".ts");
 const { projection, tableAction, clipboard, safeUrl, imageURL } =
   await load("projection");
@@ -533,4 +533,100 @@ test("Japanese UI with English scripting assistance, then follow app", async () 
   } finally {
     i18n.applyLanguages(original);
   }
+});
+
+test("a skipped Send commits once or rolls back without target traffic or post scripts", async () => {
+  const { send } = await server.ssrLoadModule("/apps/web/src/send.ts");
+  const { newItem } = await import("../dist/api/common/api/rest.js");
+  const { run } = await import("./lib/guest.mjs");
+  for (const rollback of [false, true]) {
+    const item = newItem("request", null, "Skip");
+    item.settings.scripts = {
+      pre: {
+        enabled: true,
+        inheritance: {},
+        code: `
+    tgam.session.set("from","pre");
+    tgam.workspace.set("saved","yes");
+    tgam.request.skip("no change",{rollback:${rollback}});`,
+      },
+    };
+    const tab = {
+      item,
+      files: new Map(),
+      next: new Map(),
+      timeout: 30,
+      verify: true,
+    };
+    const root = newItem("workspace", null, "Root");
+    root.id = "root";
+    const writes = [];
+    const client = {
+      workspace: "w",
+      environmentFor: () => null,
+      sessions: new Map(),
+      tls: { overrides: {}, verify: true },
+      refresh: async () => {},
+      commit: async (fn) => fn(),
+      patch: (t, patch) => Object.assign(t, patch),
+      call: async (path, body, method) => {
+        if (method === "DELETE") return;
+        if (path === "?settings=1")
+          return { entries: [root], version: 1, tls: {}, personal: [] };
+        if (path === "/scripts" && body.start)
+          return run(body.start.item.settings.scripts.pre.code, "", (p) =>
+            Object.assign(p, body.start),
+          )[0];
+        if (path === "/variables") {
+          writes.push(body);
+          return;
+        }
+        assert.fail("Unexpected call " + path);
+      },
+    };
+    await send(client, tab, new AbortController(), false);
+    assert.equal(tab.report.phase, "Skipped");
+    assert.equal(tab.report.skipped.reason, "no change");
+    assert.equal(writes.length, rollback ? 0 : 1);
+    assert.equal(
+      client.sessions.get(null)?.[0][1],
+      rollback ? undefined : "pre",
+    );
+    assert.equal(tab.report.http, undefined);
+    assert.equal(tab.report.post, undefined);
+  }
+});
+
+test("the editor only diagnoses unresolved literal library calls and accepts await", async () => {
+  const { libraryReferences } = await load("language");
+  const { parse } = await import("acorn");
+  const vars = Object.assign([], {
+    libraries: [
+      { name: "client", kind: "collection", id: "near", owner: "Test" },
+      { name: "client", kind: "workspace", id: "root", owner: "Home" },
+    ],
+  });
+  const code =
+    '/*tgam.library("missing")*/ tgam.library("client"); tgam.library("client","root"); tgam.library("other"); tgam.library(someName);';
+  const imports = libraryReferences(
+    parse(code, { ecmaVersion: "latest" }),
+    vars,
+  );
+  assert.equal(imports.length, 3);
+  assert.deepEqual(imports.map((x) => x.library?.id).sort(), [
+    "near",
+    "root",
+    undefined,
+  ]);
+  assert.equal(
+    diagnostics(
+      "await tgam.sleep(1);setTimeout(()=>{},1)",
+      "JavaScript",
+      "pre",
+      vars,
+      false,
+    ).length,
+    0,
+  );
+  assert.equal(diagnostics(code, "JavaScript", "pre", vars, false).length, 1);
 });

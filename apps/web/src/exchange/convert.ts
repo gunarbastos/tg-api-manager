@@ -35,6 +35,8 @@ const matchers = new Set([
   "toBe",
   "toEqual",
   "toDeepEqual",
+  "toMatchObject",
+  "toHaveMembers",
   "notToDeepEqual",
   "toBeOneOf",
   "toHaveProperty",
@@ -89,7 +91,9 @@ export function validate(code: string, phase: Phase) {
         phase === "post" &&
         name.startsWith("tgam.request.") &&
         ((parent?.type === "AssignmentExpression" && parent.left === n) ||
-          /\.(?:set\w*|append|delete|clear|enable|disable)$/.test(name))
+          /\.(?:set\w*|append|delete(?:At)?|clear|enable(?:At)?|disable(?:At)?|insert|renameAt|move|skip)$/.test(
+            name,
+          ))
       )
         warnings.add(name, "Request changes must run before Send.");
       if (
@@ -110,7 +114,7 @@ export function validate(code: string, phase: Phase) {
       )
     ) {
       if (
-        /^(require|fetch|setTimeout|setInterval|process|window|document|XMLHttpRequest|crypto|Buffer)$/.test(
+        /^(require|fetch|process|window|document|XMLHttpRequest|crypto|Buffer)$/.test(
           name,
         ) ||
         (/^(pm|rq|postman)$/.test(name) &&
@@ -118,21 +122,16 @@ export function validate(code: string, phase: Phase) {
       )
         warnings.add(
           parent?.type === "CallExpression" ? name + "(…)" : name,
-          ["setTimeout", "setInterval"].includes(name)
-            ? "TGAM runs scripts synchronously and has no timers. Delayed callbacks cannot run."
-            : "This API is unavailable in TGAM’s isolated script runtime.",
+          "This API is unavailable in TGAM’s isolated script runtime.",
         );
     }
-    if (n.type === "AwaitExpression" || ("async" in n && n.async))
-      warnings.add(
-        n.type === "AwaitExpression" ? "await" : "async",
-        "TGAM runs synchronous scripts only.",
-      );
     for (const child of children(n)) visit(child, n);
   }
   try {
     visit(
-      tree('function script(tgam,console){\n"use strict";\n' + code + "\n}"),
+      tree(
+        'async function script(tgam,console){\n"use strict";\n' + code + "\n}",
+      ),
     );
   } catch {
     warnings.add("Syntax error", "Cannot parse script in the TGAM runtime.");

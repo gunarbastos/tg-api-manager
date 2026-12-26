@@ -93,7 +93,13 @@ const checked: oidc.CustomFetch = async (input, options) => {
     deny();
   const ip = addresses[0].address;
   const data = options.body
-    ? Buffer.from(await new Response(options.body).arrayBuffer())
+    ? Buffer.from(
+        await new Response(
+          options.body instanceof Uint8Array
+            ? new Uint8Array(options.body)
+            : options.body,
+        ).arrayBuffer(),
+      )
     : undefined;
   return new Promise((resolve, reject) => {
     const r = request(

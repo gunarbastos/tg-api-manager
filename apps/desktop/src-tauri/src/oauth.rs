@@ -514,6 +514,9 @@ impl Context<'_> {
                 return Err(EXPIRED.into());
             }
             Request {
+                cookies: None,
+                connection: None,
+                negotiate: None,
                 job: None,
                 method: "POST".into(),
                 address: format!(
@@ -629,6 +632,9 @@ impl Context<'_> {
         }
         let res = transport::oauth(
             Request {
+                cookies: None,
+                connection: None,
+                negotiate: None,
                 job: None,
                 method: "POST".into(),
                 address: address.clone(),
@@ -1190,12 +1196,19 @@ pub fn run(
             req.headers
                 .retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
             let mut secrets = secrets.to_vec();
-            if ctx.plan.placement.as_deref() == Some("query") {
+            if prepared["oauthOverride"]["placement"]
+                .as_str()
+                .or(ctx.plan.placement.as_deref())
+                == Some("query")
+            {
                 let encoded = encode(&[(String::new(), secrets[0].clone())])[1..].to_owned();
                 req.address = token_address(&req.address, &encoded);
                 secrets.push(encoded);
             } else {
-                let prefix = ctx.plan.header_prefix.as_deref().unwrap_or("Bearer");
+                let prefix = prepared["oauthOverride"]["prefix"]
+                    .as_str()
+                    .or(ctx.plan.header_prefix.as_deref())
+                    .unwrap_or("Bearer");
                 req.headers.push((
                     "Authorization".into(),
                     if prefix.is_empty() {

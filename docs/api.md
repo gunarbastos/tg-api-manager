@@ -25,7 +25,7 @@ The web development server proxies `/api/health` to this endpoint.
 
 The web client uses the same origin for all calls. Vite removes the `/api`
 prefix before forwarding requests. POST, PATCH and DELETE requests must carry the configured
-web Origin. Use JSON except for binary uploads. The browser manages the session cookie. Responses
+web Origin. Use JSON for request bodies. The browser manages the session cookie. Responses
 are marked `no-store`. The shared TypeScript types live in `common/api/`.
 
 | Method | Path              | Input                                                                   | Success                                             |
@@ -159,9 +159,9 @@ from proxy logs.
   The old digest is valid for one minute to accommodate in-flight requests.
   Logout invalidates both immediately. Expiry never slides.
 - `POST /settings/skin` accepts `{ skin }` with `tgam` (default) or a bundled daisyUI theme ID. It updates only the signed-in user's app skin and returns 204.
-- `GET /settings` returns `{ verify, scriptTimeout, editor, skin }`. `POST /settings` accepts
-  `verify`, optional `scriptTimeout` and optional `editor` and returns 204. TLS defaults to true. Add `settings=1` to a
-  library read to include `tls: { verify, overrides, scriptTimeout }` even at an unchanged
+- `GET /settings` returns `{ verify, scriptTimeout, scriptMemory, scriptConcurrency, editor, skin }`. `POST /settings` accepts
+  `verify`, optional script limits and optional `editor` and returns 204. TLS defaults to true. Add `settings=1` to a
+  library read to include `tls: { verify, overrides, scriptTimeout, scriptMemory, scriptConcurrency }` even at an unchanged
   workspace revision. `POST /workspaces/:workspace/rest/tls/:id` accepts
   `{ verify: boolean | null }` for a folder or collection. Null clears a
   personal override. Neither operation changes the shared definition.
@@ -207,8 +207,8 @@ collections and folders only.
 
 `GET /settings` and `?settings=1` on the REST library include the personal
 `scriptTimeout` alongside the TLS settings. `POST /settings` accepts it as an
-optional integer from 1 to 60 seconds. Migration 007 defaults existing users
-to 5 seconds. The library also returns `workspaceName`.
+optional integer from 1 to 3600 seconds, default 5. Set `scriptMemory` in
+MiB (8–54, default 54) and `scriptConcurrency` (1–5, default 3). The library also returns `workspaceName`.
 
 The shared types are in `common/api/rest.ts` and `common/api/scripts.ts`.
 Revisioned item settings can include `scripts.pre` and `scripts.post`. Each
@@ -224,8 +224,11 @@ checks apply. A Send uses the following operations.
 2. `POST /scripts` accepts `{ id, seconds, start }` for the browser. The
    program carries the draft, parent entries, selected environment, personal
    keys, named OAuth choices, session rows and initial execution settings.
-   The server sets the execution location and owns the worker. Desktop
-   intercepts this operation in Rust. The backend rejects desktop calls to it.
+   The server sets the execution location and owns the worker. Desktop and the paired Local Connector
+   intercept this operation in Rust. The backend rejects desktop calls to it.
+   A suspended phase returns `{ token, call }`. Resume it once using
+   `{ id, seconds, resume: { token, result } }`, with either `{ value }` or
+   `{ error }` as the result. The deadline remains unchanged.
 3. `POST /execute` or desktop `POST /prepare` accepts an optional `script`
    overlay. It contains the worker `id`, `hooks`, `version`, `shared`, `temporary` and `literal`.
    With hooks, the request includes the effective headers and authentication.
@@ -249,7 +252,17 @@ checks apply. A Send uses the following operations.
    workspace transaction checks the current fields and validates all affected
    owners. Identical writes are idempotent. A conflict rejects the batch
    with 409. Success returns 204 and advances the library version.
+   Interactive Sends with personal changes use `{ shared, personal, environment }`.
+   Each personal row has a key, environment UUID or null, revision and value
+   (null deletes the row). The server supplies the user and workspace, checks
+   revisions and encrypts values in the same transaction as shared edits.
    Session-only changes stay outside this API.
+
+The workspace also exposes `POST /snippets` for personal and shared source,
+`POST /packages` for dependency management and pinned bundle retrieval,
+and `GET /connections` and `POST /connections` for shared local profiles.
+The server stores definitions. It never executes user database queries.
+See [the host boundary](scripting-capabilities.md#client-execution-for-web-and-desktop).
 
 ## Workspace interchange
 
@@ -277,7 +290,6 @@ Definitions optionally carry path values with unset and literal flags.
 Shared settings can carry a book containing internal Markdown, schemas,
 examples, publication controls and source retained during conversion. The
 tree exposes example summaries. Normal item saves retain revision checks.
-The shared execution contract and guest scripting API remain unchanged.
 
 ## Payload protocol
 
@@ -285,19 +297,17 @@ Under the workspace REST prefix, use the shared definitions in
 `common/api/payload.ts`. Multipart and Binary require a payload. Slot IDs
 are unique within a multipart definition. The Binary file slot is
 `binary`. Each Send uses a fresh UUID and a transient `transfer` with
-`id`, `files` keyed by slot and an optional approved `origin`. Web file
-metadata carries basename and size. Desktop retains its opaque tokens
-locally and receives a segment plan from `/prepare`.
+`id`, `files` keyed by slot and an optional approved `origin`. Desktop and the
+Local Connector retain selected files locally and receive a segment plan from
+`/prepare`. Server execution accepts inline and generated data only.
 
 | Method | Path                      | Purpose                                                             |
 | ------ | ------------------------- | ------------------------------------------------------------------- |
-| POST   | `/payload/:id?slot=…`     | Stream application/octet-stream, including zero bytes. Expect 204.  |
 | GET    | `/payload/:id`            | Current phase, bytes and total when known.                          |
 | GET    | `/payload/:id?download=1` | Original complete response as an attachment.                        |
 | DELETE | `/payload/:id`            | Release uploads with `{"uploads":true}` or the whole job with `{}`. |
 
-When execution returns `{destination}`, review the origin, stage required
-web files and repeat preparation with approval. Enforce OAuth confirmation
+When native execution returns `{destination}`, review the origin and repeat preparation with approval. Enforce OAuth confirmation
 separately. A transfer result can include `raw` (base64 preview), `trace`,
 `truncated`, `incomplete` and a `download` handle. A truncated preview can
 still have a complete download. A size-limited incomplete response cannot.

@@ -1,10 +1,18 @@
+mod connections;
+mod connector;
+mod database;
+use tauri_plugin_deep_link::DeepLinkExt;
 mod agents;
 #[cfg(target_os = "macos")]
 mod apple;
 mod backup;
 mod bridge;
+mod file_auth;
+mod negotiate;
 mod oauth;
 mod payload;
+mod script_codec;
+mod script_crypto;
 mod scripts;
 mod storage;
 mod transport;
@@ -113,9 +121,16 @@ fn window(app: &AppHandle, label: String) -> Result<()> {
         )
         .incognito(true)
         .on_navigation(move |url| {
-            origin
-                .as_ref()
-                .is_some_and(|expected| url.origin() == *expected)
+            url.as_str() == "about:srcdoc"
+                || origin
+                    .as_ref()
+                    .is_some_and(|expected| url.origin() == *expected)
+                || (url.port().is_none()
+                    && if cfg!(windows) {
+                        url.scheme() == "http" && url.host_str() == Some("tgvisualizer.localhost")
+                    } else {
+                        url.scheme() == "tgvisualizer" && url.host_str() == Some("localhost")
+                    })
                 || (url.port().is_none()
                     && if cfg!(windows) {
                         url.scheme() == "http" && url.host_str() == Some("tauri.localhost")
@@ -335,11 +350,12 @@ fn route(method: &str, path: &str) -> bool {
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
         (_, ["", "workspaces", w, "rest", tail @ ..]) if uuid(w) => match (method, tail) {
-            ("GET", [] | ["exchange" | "imports" | "changes"])
+            ("GET", [] | ["connections" | "exchange" | "imports" | "changes"])
             | (
                 "POST",
                 [
-                    "validate"
+                    "connections"
+                    | "validate"
                     | "items"
                     | "personal"
                     | "personal-environments"
@@ -347,6 +363,9 @@ fn route(method: &str, path: &str) -> bool {
                     | "environment"
                     | "scripts"
                     | "variables"
+                    | "packages"
+                    | "snippets"
+                    | "script-key"
                     | "script-variables"
                     | "secure-variable"
                     | "execute"
@@ -440,6 +459,9 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         headers.push(("X-TGAM-User".into(), user.clone()));
     }
     let req = Request {
+        cookies: None,
+        connection: None,
+        negotiate: None,
         job: None,
         method: method.into(),
         address: format!("{url}/api{}", path.replace("/execute", "/prepare")),
@@ -449,6 +471,11 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             let mut filtered = body.clone();
             if let Some(map) = filtered.as_object_mut() {
                 map.remove("transfer");
+                map.insert(
+                    "proxyKeys".into(),
+                    connections::proxy_keys(d, label, path.split('/').nth(2).unwrap_or(""), body)?,
+                );
+                map.remove("localCookies");
                 map.insert("nativeFiles".into(), json!(true));
             }
             filtered.to_string()
@@ -488,7 +515,9 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         for task in s.tasks.values() {
             task.store(true, Ordering::Release)
         }
-        if let Err(e) = store.remember(server, None) {
+        if !label.starts_with("connector-")
+            && let Err(e) = store.remember(server, None)
+        {
             s.warning = e;
         }
         if path == "/auth/logout" {
@@ -502,7 +531,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     if (300..400).contains(&status) {
         return Err("The TGAM URL redirected. Enter the final installation URL.".into());
     }
-    let data_out: Value = if status == 204 {
+    let mut data_out: Value = if status == 204 {
         Value::Null
     } else {
         match serde_json::from_str(&response.body) {
@@ -642,6 +671,11 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     if execution {
         let mut request: Request =
             serde_json::from_value(data_out.clone()).map_err(|_| "Invalid prepared request.")?;
+        request.negotiate = data_out.get("negotiate").cloned();
+        if let Some(rows) = body.get("localCookies") {
+            request.cookies =
+                Some(serde_json::from_value(rows.clone()).map_err(|_| "Invalid cookie jar.")?);
+        }
         if body["item"]["request"]["method"] != request.method {
             return Err("Unexpected prepared method.".into());
         }
@@ -685,6 +719,13 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
                 );
             }
         }
+        request.connection = connections::routing(
+            &store.db,
+            s,
+            path.split('/').nth(2).unwrap_or(""),
+            body,
+            &data_out,
+        )?;
         if body["transfer"].is_object() {
             if data_out["payload"]["segments"]
                 .as_array()
@@ -708,6 +749,12 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             return Err("Upgrade desktop for binary transfers.".into());
         }
         drop(lock);
+        if let Some(plan) = data_out.get("fileAuth") {
+            let signature = file_auth::sign(&mut request, plan, &cancel)?;
+            if let Some(values) = data_out["redact"].as_array_mut() {
+                values.push(json!(signature));
+            }
+        }
         if data_out.get("oauth").is_some() {
             return oauth::run(d, label, data, &data_out, Some(request), &cancel);
         }
@@ -828,6 +875,10 @@ async fn local(
             _ => {}
         }
         let s = d.windows.get(window.label()).ok_or(EXPIRED)?;
+        if text(&data, "action") == "connections" {
+            drop(d);
+            return connections::action(&state, window.label(), &data);
+        }
         if text(&data, "action") == "payload" {
             drop(d);
             return payload::action(&state, window.label(), &data);
@@ -870,7 +921,17 @@ async fn local(
         let record = text(&data, "record");
         let value = &data["value"];
         let action = text(&data, "action");
-        if matches!(action, "history" | "read" | "append") && !s.workspaces.contains(w) {
+        if matches!(
+            action,
+            "history"
+                | "read"
+                | "append"
+                | "console-read"
+                | "console-write"
+                | "cookies-read"
+                | "cookies-write"
+        ) && !s.workspaces.contains(w)
+        {
             return Err("Workspace unavailable.".into());
         }
         match action {
@@ -892,6 +953,28 @@ async fn local(
                     backup::restore(&vault, &url, password, f)?;
                 }
                 return Ok(json!(true));
+            }
+            "cookies-read" => return vault.get(w, "device", "target-cookies"),
+            "cookies-write" => vault.put(w, "device", "target-cookies", value)?,
+            "cookies-policy-read" => return vault.get("", "device", "cookie-policy"),
+            "cookies-policy-write" => vault.put("", "device", "cookie-policy", value)?,
+            "console-read" => return vault.get(w, "device", "console"),
+            "console-write" => vault.put(w, "device", "console", value)?,
+            "policy-read" => return vault.get("", "device", "visualizer"),
+            "policy-write" => vault.put("", "device", "visualizer", value)?,
+            "package-budget" => return vault.get("", "device", "budget"),
+            "package-read" => return vault.package(record),
+            "package-trim" => {
+                if let Some(limit) = value.as_u64() {
+                    vault.put("", "device", "budget", &json!(limit.min(1024)))?;
+                }
+                return vault.trim_packages();
+            }
+            "package-write" => {
+                if vault.get("", "device", "budget")? != 0 {
+                    vault.put("", "npm", record, value)?;
+                }
+                return vault.trim_packages();
             }
             "mcp-load" => return vault.get("", "state", "mcp"),
             "mcp-store" => vault.put("", "state", "mcp", value)?,
@@ -937,6 +1020,15 @@ async fn agent(window: WebviewWindow, data: Value) -> Result<Value> {
 }
 pub fn run() {
     tauri::Builder::default()
+        // Serve only the inert iframe shell on a separate origin. The app's
+        // own CSP never permits user script execution or third-party scripts.
+        .register_uri_scheme_protocol("tgvisualizer", |_, _| {
+            tauri::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .body(include_bytes!("../../../web/public/visualizer.html").to_vec())
+                .expect("static visualization response")
+        })
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             let store = Store::open(&app.path().app_data_dir()?, app.config().identifier.clone())?;
             let session = connect(&store, store.pref("last"));
@@ -944,6 +1036,21 @@ pub fn run() {
                 store,
                 windows: HashMap::from([("main".into(), session)]),
             })));
+            let state = app.state::<State>().inner().clone();
+            #[cfg(all(any(target_os = "linux", target_os = "windows"), not(debug_assertions)))]
+            if let Err(error) = app.deep_link().register_all() {
+                eprintln!("Could not register the TGAM Local Connector protocol: {error}");
+            }
+            if let Some(urls) = app.deep_link().get_current()? {
+                for url in urls {
+                    connector::launch(state.clone(), url);
+                }
+            }
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    connector::launch(state.clone(), url);
+                }
+            });
             window(app.handle(), "main".into())?;
             Ok(())
         })

@@ -269,12 +269,19 @@ React edits source as part of each item. The client coordinator in
 `apps/web/src/send.ts` snapshots the current request, execution options and
 environment, obtains fresh ancestor definitions, then runs both phases
 around the existing HTTP and OAuth paths. It uses a single AbortController
-for the Send. A changed environment affects subsequent Sends. A pending
+for the Send. Nested requests link their cancellation to that controller. A changed environment affects subsequent Sends. A pending
 OAuth confirmation can be cancelled. Closing the request, losing access
 or locking the session aborts outstanding work. Losing connectivity can
 leave a remote outcome uncertain. TGAM never retries the target on its own.
 
-| Responsibility                               | Browser                                                     | Desktop                                                                                                                |
+The browser uses the Server path by default. Pairing the tab with the
+Local Connector selects the Desktop path for HTTP and scripts. The native
+process uses a one-time pairing code, validates the web origin and tab
+identifier on loopback, and keeps its session token outside the browser.
+A Send pins the host for the lifetime of its calls. Connection loss fails
+the operation without switching hosts or replaying the request.
+
+| Responsibility                               | Web Server                                                  | Desktop and Local Connector                                                                                            |
 | -------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Editing, orchestration, session map, report  | React and TypeScript                                        | Same code in the WebView                                                                                               |
 | JavaScript worker                            | Rust child of the API, bound to session, workspace and Send | Same executable with `--script-worker` in a child of Tauri, bound to window, account, installation, workspace and Send |
@@ -287,17 +294,25 @@ The common guest is bundled separately from the UI. Wasmi interprets a
 fixed Wasm module containing QuickJS-NG. Only this guest compiles workspace
 source. No arbitrary Wasm, bytecode or host plugin is loaded. The host
 supplies a clock, empty environment and stubs which reject descriptor and
-poll operations. Process exit traps. Module loading, OS APIs, JS networking,
+poll operations. Process exit traps. Native module loaders, OS APIs, JS networking,
 Tauri commands and browser globals are absent. No host evaluation of source
 or response content is needed. The worker uses cleared environment and
 bounded line-oriented JSON through pipes. Treat output as data. Independently
 validate request, authorization, settings and variable writes on the host.
 
+The host handles bounded requests for codecs, response ranges, signing
+and local resources. A suspended phase can invoke the Send coordinator
+through a single-use continuation token bound to its worker and deadline.
+Upload and download listeners receive one chunk at a time. The transfer
+waits for acknowledgement. Script-authored libraries share the calling
+guest. Locked npm bundles run in separate QuickJS contexts and exchange
+JSON with the script. The backend prepares bundles from registry data
+without running package installation scripts.
+
 A process survives only for one Send so JavaScript state can span HTTP.
 Each phase has a fresh computation budget and a wall deadline including
-worker startup and message processing. The wait for the target or consent
-does not consume the phase deadline. Memory is capped at 64 MiB for the
-module with 54 MiB for the JS heap. There are independent stack, transfer,
+worker startup and message processing. The main transfer occurs between phase deadlines. Nested calls count against the enclosing deadline. Memory is capped at 64 MiB for the
+module with 8–54 MiB for the JS heap. There are independent stack, transfer,
 diagnostic and concurrency limits. Cancellation and deadlines kill a
 nonresponsive worker. The backend expires abandoned workers after ten
 minutes. Desktop prunes expired workers on subsequent activity. A terminated
@@ -377,16 +392,17 @@ Content-Length from the encoded fragments and verified file sizes. It
 reuses that plan across redirects. A script retry resolves the template
 again, so a generated boundary or substituted value may change.
 
-Web requests stage selected files after destination approval. Only the
-session and workspace that created a transfer can operate on it. The API
-uses unlinked private files with individually authenticated AES-256-GCM
-records, random nonces and ephemeral keys for uploads and responses.
-Uploads are released at the end of Send. Completed responses remain
+Web Server mode accepts inline data and script-generated bytes. Only
+Desktop or a paired Local Connector can send a user-selected file. The API
+stores downloaded response bytes in private unlinked files, with individually
+authenticated AES-256-GCM records, random nonces and ephemeral keys.
+An offset index permits range reads without reissuing HTTP. Only the
+creating session and workspace can access the transfer. Completed responses remain
 available for download. The tab renews active results every five minutes.
 Release, logout, process exit and an idle sweep after 65 minutes reclaim
 storage. A disconnect can leave data until that sweep.
 
-Desktop removes the transfer record before asking the API to prepare a
+The native host removes the transfer record before asking the API to prepare a
 request. The native picker creates random session tokens. The local vault
 binds remembered selections to installation, account, workspace, request
 or draft, slot and revision. The transport verifies method, file slots,

@@ -1,8 +1,9 @@
+import { disposition } from "../../../common/api/script-http";
 import { locale, labelText, formatNumber } from "./i18n";
 import { account } from "./account-preferences";
 import { invoke } from "@tauri-apps/api/core";
 import type { Client, Tab } from "./client";
-import { desktop, platform } from "./platform";
+import { localExecution, connector, desktop, platform } from "./platform";
 import { slots } from "../../../common/api/payload";
 import type { Definition, Execution, Result } from "../../../common/api/rest";
 export class Cancelled extends Error {}
@@ -21,7 +22,8 @@ export interface Binding {
   size: number;
   modified: string;
   token?: string;
-  file?: File;
+  readable?: boolean;
+  mime?: string;
   origin?: string;
 }
 export interface Progress {
@@ -36,6 +38,13 @@ export function native<T = void>(
   value: object = {},
   record = "",
 ) {
+  if (!desktop)
+    return connector<T>("payload", {
+      workspace: c.workspace,
+      user: c.user,
+      record,
+      value: { op, token, ...value },
+    });
   return invoke<T>("local", {
     data: {
       action: "payload",
@@ -49,7 +58,7 @@ export function native<T = void>(
 }
 const record = (t: Tab, id: string) => (t.item.id || t.key) + ":" + id;
 export async function remember(c: Client, t: Tab, id: string, b?: Binding) {
-  if (desktop && platform.access && !t.alternative)
+  if (localExecution() && platform.access && !t.alternative)
     await native(
       c,
       "remember",
@@ -59,7 +68,13 @@ export async function remember(c: Client, t: Tab, id: string, b?: Binding) {
     );
 }
 export async function restoreBindings(c: Client, t: Tab) {
-  if (!desktop || t.example || t.historical || t.conflict || !platform.access)
+  if (
+    !localExecution() ||
+    t.example ||
+    t.historical ||
+    t.conflict ||
+    !platform.access
+  )
     return;
   for (const slot of slots(t.item.request, true)) {
     const b = await native<Binding | null>(
@@ -74,53 +89,29 @@ export async function restoreBindings(c: Client, t: Tab) {
 }
 export function release(c: Client, id?: string, uploads = false) {
   if (!id) return;
-  if (desktop) {
+  if (localExecution()) {
     if (!uploads) void native(c, "release", id).catch(() => undefined);
     return;
   }
   void c.call("/payload/" + id, { uploads }, "DELETE").catch(() => undefined);
 }
 export function clearFiles(c: Client, t: Tab) {
-  if (desktop)
+  if (localExecution())
     for (const b of [...t.files.values(), ...t.next.values()])
       if (b.token) void native(c, "forget", b.token).catch(() => undefined);
   t.files.clear();
   t.next.clear();
 }
 export function filename(r: Result) {
-  const header =
-    r.headers.find(([k]) => k.toLowerCase() === "content-disposition")?.[1] ??
-    "";
-  let value =
-    /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1] ??
-    /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i
-      .exec(header)
-      ?.slice(1)
-      .find(Boolean) ??
-    r.trace?.at(-1)?.url.split(/[?#]/)[0]?.split("/").pop() ??
-    "";
-  try {
-    value = decodeURIComponent(value);
-  } catch {
-    /* literal */
-  }
-  value = (value.split(/[/\\]/).pop() ?? "")
-    .replace(/[<>:"|?*\p{Cc}\p{Cf}]/gu, "_")
-    .trim()
-    .replace(/^\.+|[ .]+$/g, "")
-    .slice(0, 128);
-  if (!value || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(value))
-    return "response.bin";
-  return /\.(exe|bat|cmd|com|scr|sh|desktop|ps1|lnk|url|js|vbs|msi|hta)$/i.test(
-    value,
-  )
-    ? value + ".bin"
-    : value;
+  return disposition(
+    r.headers.find(([key]) => key.toLowerCase() === "content-disposition")?.[1],
+    r.trace?.at(-1)?.url ?? r.url,
+  ).suggested;
 }
 export async function download(c: Client, r: Result) {
   if (!r.download) return;
   const name = filename(r);
-  if (desktop) return native(c, "save", r.download, { name });
+  if (localExecution()) return native(c, "save", r.download, { name });
   const a = document.createElement("a");
   a.href = c.base + "/payload/" + r.download + "?download=1";
   a.download = name;
@@ -155,65 +146,23 @@ export function choice(
     c.patch(t, { filePrompt: { message, accept, other, finish, optOut } });
   });
 }
-async function upload(
+export function fileSend(
   c: Client,
+  t: Tab,
   id: string,
-  slot: string,
-  file: File,
   signal: AbortSignal,
-  progress: (p: Progress) => void,
+  prompt: Tab = t,
 ) {
-  await new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
-    const xhr = new XMLHttpRequest();
-    xhr.open(
-      "POST",
-      c.base + "/payload/" + id + "?slot=" + encodeURIComponent(slot),
-    );
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
-    xhr.setRequestHeader("X-TGAM-User", c.user);
-    const cancel = () => {
-      xhr.abort();
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    xhr.onloadend = () => {
-      signal.removeEventListener("abort", cancel);
-    };
-    xhr.upload.onprogress = (e) => {
-      progress({
-        phase: "Uploading to TGAM",
-        bytes: e.loaded,
-        total: file.size,
-      });
-    };
-    xhr.onerror = () => {
-      reject(Error("Upload failed. Check file access and connection."));
-    };
-    xhr.onabort = () => {
-      reject(Error("Upload cancelled or timed out."));
-    };
-    xhr.onload = () => {
-      if (xhr.status === 204) resolve();
-      else {
-        try {
-          reject(
-            Error((JSON.parse(xhr.responseText) as { error: string }).error),
-          );
-        } catch {
-          reject(Error("Upload failed."));
-        }
-      }
-    };
-    xhr.send(file);
-  });
-}
-export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
   const bindings = new Map([...t.files, ...t.next]),
     overrides = new Map(t.next),
     initial = t.alternative ?? t.item.request;
   if (t.next.size) t.generation = (t.generation ?? 0) + 1;
   t.next.clear();
-  const transfer: NonNullable<Execution["transfer"]> = { id, files: {} };
+  const transfer: NonNullable<Execution["transfer"]> = {
+    id,
+    request: t.item.id || t.key,
+    files: {},
+  };
   const trace: NonNullable<Result["trace"]> = [];
   const started = performance.now();
   let phase = "",
@@ -254,7 +203,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
     if (signal.aborted || (!poll && performance.now() - lastPoll < 60000))
       return;
     lastPoll = performance.now();
-    const request = desktop
+    const request = localExecution()
       ? native<Progress | null>(c, "progress", id)
       : c.call<Progress>("/payload/" + id);
     void request
@@ -264,14 +213,65 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
       .catch(() => undefined);
   }, 400);
   let uploaded = false;
-  const allowed = new Set(slots(initial));
+  const allowed = new Set(slots(initial, true));
+  const originals = new Map(bindings);
   return {
     transfer,
     trace,
+    tokens: Object.fromEntries(
+      [...allowed].flatMap((slot) => {
+        const b = bindings.get(slot);
+        return b?.token && b.readable ? [[slot, b.token]] : [];
+      }),
+    ),
+    generated: () =>
+      Object.values(transfer.files).some((f) => f.generated !== undefined),
+    apply(
+      changes: Record<
+        string,
+        import("../../../common/api/script-local").InlineAttachment
+      >,
+    ) {
+      for (const [slot, change] of Object.entries(changes)) {
+        if ("source" in change) {
+          const b = originals.get(change.source);
+          if (!b || !slots(initial, true).includes(change.source))
+            throw Error("Scripts cannot select local files.");
+          bindings.set(slot, b);
+        } else {
+          if (
+            !/^(?:[0-9a-f]{2})*$/i.test(change.hex) ||
+            typeof change.name !== "string"
+          )
+            throw Error("Invalid generated file.");
+          const bytes = change.hex.match(/../g) ?? [];
+          bindings.set(slot, {
+            name: change.name,
+            size: bytes.length,
+            modified: "",
+            generated: btoa(
+              bytes.map((s) => String.fromCharCode(parseInt(s, 16))).join(""),
+            ),
+          });
+        }
+        allowed.add(slot);
+      }
+    },
     metadata: Object.fromEntries(
       [...allowed].map((k) => [
         k,
-        { available: bindings.has(k), size: bindings.get(k)?.size ?? 0 },
+        {
+          available: bindings.has(k),
+          size: bindings.get(k)?.size ?? 0,
+          ...(bindings.get(k)?.readable
+            ? {
+                readable: true,
+                name: bindings.get(k)?.name ?? "",
+                modified: bindings.get(k)?.modified ?? "",
+                mime: bindings.get(k)?.mime ?? "",
+              }
+            : {}),
+        },
       ]),
     ),
     async prepare(d: Definition) {
@@ -280,20 +280,26 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
         if (!allowed.has(slot))
           throw Error("Scripts cannot select local files.");
         let b = bindings.get(slot);
+        if (!localExecution() && b?.generated === undefined)
+          throw new InputFailure(
+            "Local files require Desktop or the Local Connector.",
+            "Body",
+            '[data-file-slot="' + CSS.escape(slot) + '"]',
+          );
         if (!b)
           throw new InputFailure(
             "Choose a file for the missing attachment.",
             "Body",
             '[data-file-slot="' + CSS.escape(slot) + '"]',
           );
-        if (desktop && b.generated === undefined) {
+        if (localExecution() && b.generated === undefined) {
           const changed = await native<Binding | null>(c, "check", b.token);
           if (changed) {
             if (uploaded)
               throw Error("File changed. Cannot replay this request.");
             const answer = await choice(
               c,
-              t,
+              prompt,
               signal,
               b.name +
                 " changed from " +
@@ -333,12 +339,19 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
           name: b.name,
           size: b.size,
           ...(b.generated !== undefined ? { generated: b.generated } : {}),
-          ...(b.token ? { token: b.token } : {}),
+          ...(b.token
+            ? {
+                token: b.token,
+                source:
+                  [...originals].find(([, v]) => v.token === b.token)?.[0] ??
+                  slot,
+              }
+            : {}),
         };
       }
       poll = true;
     },
-    async destination(origin: string, timeout: number) {
+    async destination(origin: string) {
       poll = false;
       const files = Object.keys(transfer.files);
       if (!files.length || transfer.origin === origin)
@@ -351,7 +364,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
       if (changed.length) {
         const answer = await choice(
           c,
-          t,
+          prompt,
           signal,
           "Send " +
             files.map((k) => bindings.get(k)?.name).join(", ") +
@@ -369,7 +382,7 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
         if (answer === 2)
           for (const k of changed) {
             const b = bindings.get(k);
-            if (b && !overrides.has(k)) {
+            if (b && !overrides.has(k) && originals.get(k) === b) {
               b.origin = origin;
               await remember(c, t, k, b);
             }
@@ -377,24 +390,13 @@ export function fileSend(c: Client, t: Tab, id: string, signal: AbortSignal) {
       }
       signal.throwIfAborted();
       transfer.origin = origin;
-      if (!desktop && !uploaded) {
-        const deadline = AbortSignal.any([
-          signal,
-          AbortSignal.timeout(timeout * 1000),
-        ]);
-        for (const slot of files) {
-          const f = bindings.get(slot)?.file;
-          if (!f) throw Error("File unavailable. Select it again.");
-          await upload(c, id, slot, f, deadline, show);
-        }
-      }
       uploaded = true;
       poll = true;
     },
     finish() {
       stopped = true;
       clearInterval(timer);
-      if (desktop)
+      if (localExecution())
         for (const b of overrides.values())
           if (b.token) void native(c, "forget", b.token).catch(() => undefined);
       release(c, id, t.result?.download === id && !signal.aborted);

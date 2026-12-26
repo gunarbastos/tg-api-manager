@@ -1,3 +1,4 @@
+import { Snippets } from "./Snippets";
 import { tr, formatNumber, labelText, useLanguages } from "../i18n";
 import { copyText, toast } from "../feedback";
 import {
@@ -258,7 +259,20 @@ export function Code(p: Props) {
             live,
             unit,
             (s, v) => runCommand(s, v),
-            (id) => client?.run(() => client.open(id)),
+            (id, library) =>
+              client?.run(async () => {
+                if (!library) {
+                  await client.open(id);
+                  return;
+                }
+                const target =
+                  tab?.item.id === id ? tab : await client.tabFor(id);
+                client.patch(target, {
+                  pane: "Scripts",
+                  scriptLibrary: JSON.stringify([id, library]),
+                });
+                client.focus(target);
+              }),
           ),
           EditorView.updateListener.of((u) => {
             const main = u.state.selection.main;
@@ -408,6 +422,9 @@ export function Code(p: Props) {
     >
       <div className="code-host" ref={host} />
       <div className="source-status">
+        {phase && client && !readonly && !locked && (
+          <Snippets client={client} phase={phase} editor={editor} />
+        )}
         <span>
           {tr("Ln")} {formatNumber(status.line)}
           {tr(", Col")} {formatNumber(status.column)}

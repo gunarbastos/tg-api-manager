@@ -761,6 +761,42 @@ void test("encrypted personal overrides survive a restart, isolate users and res
     return echoed.headers.authorization;
   };
   assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  const editOverrides = (changes: unknown[]) =>
+    post(
+      path + "/variables",
+      { shared: [], personal: changes, environment },
+      alice,
+    );
+  const fallback = {
+    key: "token",
+    revision: 0,
+    value: "all-environments",
+    environment: null,
+  };
+  const removeSpecific = {
+    key: "token",
+    value: null,
+    environment,
+    revision: mine.revision,
+  };
+  assert.equal(
+    (
+      await editOverrides([
+        fallback,
+        { ...removeSpecific, revision: mine.revision + 1 },
+      ])
+    ).statusCode,
+    409,
+  );
+  assert.equal((await library()).personal.length, 1);
+  assert.equal((await editOverrides([fallback])).statusCode, 204);
+  assert.equal(await send(alice, environment), "Bearer " + personal.value);
+  assert.equal(await send(alice, null), "Bearer all-environments");
+  assert.equal(
+    (await editOverrides([{ ...fallback, value: null, revision: 1 }]))
+      .statusCode,
+    204,
+  );
   const mineOnly = newItem("environment", item.parent, "Local");
   mineOnly.personal = true;
   mineOnly.settings.variables = [field("token", "personal-environment-value")];
@@ -802,6 +838,10 @@ void test("encrypted personal overrides survive a restart, isolate users and res
       code: `
     const data=tgam.response.json();
     tgam.assert(data.headers.authorization==="Bearer "+data.url.split("=")[1]);
+    const sizes=tgam.response.size();
+    tgam.assert(sizes.headers.accuracy==="estimated" && sizes.body.accuracy==="exact");
+    tgam.assert(sizes.body.bytes===tgam.response.bytes && sizes.total.bytes===sizes.body.bytes+sizes.headers.bytes);
+    tgam.assert(tgam.request.size().headers.bytes>0 && tgam.response.transfers===undefined);
     tgam.assert(tgam.variables.get("token")===undefined);
     tgam.session.set("extracted",data.headers.authorization);
   `,
@@ -880,6 +920,53 @@ void test("encrypted personal overrides survive a restart, isolate users and res
   assert.equal((await post(path + "/execute", draft, alice)).statusCode, 403);
 });
 
+void test("Local Connector pairing is single use, session bound and limited to local execution", async (t) => {
+  const { app, path, alice, post, get } = await sharedFixture(t);
+  const begin = await app.inject({
+    url: "/connector/begin",
+    method: "POST",
+    headers: { "x-tgam-desktop": "1" },
+    payload: {},
+  });
+  assert.equal(begin.statusCode, 200);
+  const { token, code } = begin.json<{ token: string; code: string }>();
+  const headers = { "x-tgam-desktop": "1", authorization: "Bearer " + token };
+  const me = () => app.inject({ url: "/auth/me", headers });
+  assert.equal((await me()).statusCode, 401);
+  assert.equal(
+    (await post("/connector/approve", { code }, alice)).statusCode,
+    204,
+  );
+  assert.equal(
+    (await post("/connector/approve", { code }, alice)).statusCode,
+    403,
+  );
+  assert.equal((await me()).statusCode, 200);
+  assert.equal(
+    (await app.inject({ url: "/workspaces", headers })).statusCode,
+    200,
+  );
+  assert.notEqual((await app.inject({ url: path, headers })).statusCode, 200);
+  const profile = {
+    name: "Orders",
+    driver: "PostgreSQL",
+    host: "orders",
+    database: "main",
+    password: "private-test",
+    overrides: { "*": { host: "never-shared" } },
+  };
+  assert.equal(
+    (await post(path + "/connections", { profile }, alice)).statusCode,
+    200,
+  );
+  const shared = await get(path + "/connections", alice);
+  assert.equal(shared.statusCode, 200);
+  assert.match(shared.body, /orders/);
+  assert.doesNotMatch(shared.body, /private-test|never-shared/);
+  assert.equal((await post("/auth/logout", {}, alice)).statusCode, 204);
+  assert.equal((await me()).statusCode, 401);
+});
+
 void test("desktop preparation, private TLS policy, session rotation and browser isolation", async (t) => {
   const { app, db, origin, dir, path, alice, bob, library, post, get } =
     await sharedFixture(t);
@@ -906,6 +993,15 @@ void test("desktop preparation, private TLS policy, session rotation and browser
   assert.ok(id);
   const item = (await get(path + "/items/" + id, alice)).json<Item>();
   const draft = { item, environment: null, timeout: 2 };
+  for (const routing of [{ proxy: "office" }, { certificate: "service" }]) {
+    const result = await post(
+      path + "/execute",
+      { ...draft, item: { ...item, settings: { ...item.settings, routing } } },
+      alice,
+    );
+    assert.equal(result.statusCode, 400);
+    assert.match(result.body, /Local Connector/);
+  }
   const send = (url: string, body: object, headers = auth) =>
     app.inject({ url, method: "POST", payload: body, headers });
   assert.equal((await post(path + "/prepare", draft, alice)).statusCode, 403);
@@ -1009,7 +1105,13 @@ void test("desktop preparation, private TLS policy, session rotation and browser
   assert.equal(result.body, item.request.body);
   assert.deepEqual(
     (await get(path + "?settings=1", bob)).json<{ tls: object }>().tls,
-    { verify: true, overrides: {}, scriptTimeout: 5 },
+    {
+      verify: true,
+      overrides: {},
+      scriptTimeout: 5,
+      scriptMemory: 54,
+      scriptConcurrency: 3,
+    },
   );
   assert.equal(
     (await send(path + "/prepare", { ...draft, verify: false })).json<{
@@ -1577,12 +1679,12 @@ void test("script workers stay bound to web session, workspace and phase deadlin
   };
   const url = path + "/scripts";
   assert.equal(
-    (await post("/settings", { verify: true, scriptTimeout: 61 }, alice))
+    (await post("/settings", { verify: true, scriptTimeout: 3601 }, alice))
       .statusCode,
     400,
   );
   assert.equal(
-    (await post("/settings", { verify: true, scriptTimeout: 2 }, alice))
+    (await post("/settings", { verify: true, scriptTimeout: 61 }, alice))
       .statusCode,
     204,
   );
@@ -1608,6 +1710,8 @@ void test("script workers stay bound to web session, workspace and phase deadlin
   assert.equal((await post(url, end, bob)).statusCode, 409);
   assert.match((await post(url, end, alice)).body, /"message":"first"/);
   assert.equal((await post(url, end, alice)).statusCode, 409);
+  const waiting = await post(url, start("await tgam.sleep(5000)"), alice);
+  assert.match(waiting.body, /timed out/);
   const stuck = await post(url, start("while(true){}"), alice);
   assert.match(stuck.body, /timed out/);
   const next = start('console.log("alive")');
@@ -1839,7 +1943,7 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   );
 });
 
-void test("payload uploads and downloads are session-private and preserve QUERY wire bytes", async (t) => {
+void test("server rejects file staging, accepts generated multipart and isolates downloads", async (t) => {
   const { app, alice, bob, path, library, get, post, origin, remove } =
     await sharedFixture(t);
   const server = echoService().listen(0, "127.0.0.1");
@@ -1864,7 +1968,10 @@ void test("payload uploads and downloads are session-private and preserve QUERY 
   assert.ok(parts);
   const id = randomUUID(),
     endpoint = "/payload/" + id;
-  const files: Record<string, { name: string; size: number }> = {};
+  const files: Record<
+    string,
+    { name: string; size: number; generated?: string }
+  > = {};
   const draft = {
     item,
     environment: null,
@@ -1903,7 +2010,13 @@ void test("payload uploads and downloads are session-private and preserve QUERY 
         "content-type": "application/octet-stream",
       },
     });
-    assert.equal(response.statusCode, 204, response.body);
+    assert.ok([404, 415].includes(response.statusCode));
+    assert.equal((await post(path + "/execute", draft, alice)).statusCode, 400);
+    files[p.id] = {
+      name: "private.bin",
+      size: data.length,
+      generated: data.toString("base64"),
+    };
   }
   const result = await post(path + "/execute", draft, alice);
   assert.equal(result.statusCode, 200, result.body.slice(0, 256));
@@ -3075,4 +3188,137 @@ void test("encrypted workspace transfer rebinds shared and personal values to a 
     token,
   );
   assert.equal((await target.get(url, target.bob)).statusCode, 404);
+});
+
+void test("Secure script writes use Vault conversion, preserve conflicts and reject supplied identities", async (t) => {
+  const { db, path, alice, library, post, save, get } = await sharedFixture(t);
+  const source = newItem("collection", null, "Script credentials");
+  const secret = randomUUID();
+  source.settings.variables = [{ ...field("old", secret), raw: secret }];
+  const item = await save(source);
+  const before = item.settings.variables[0];
+  assert.ok(before);
+  const url = path + "/variables";
+  const request = {
+    id: item.id,
+    key: "old",
+    before,
+    after: { ...before, secure: true },
+  };
+  const create = {
+    id: item.id,
+    key: "new",
+    before: null,
+    after: { ...field("new", secret), secure: true },
+  };
+  assert.equal(
+    (
+      await post(
+        url,
+        [{ ...create, after: { ...create.after, secureId: randomUUID() } }],
+        alice,
+      )
+    ).statusCode,
+    400,
+  );
+  const write = await post(url, [request, create], alice);
+  assert.equal(write.statusCode, 204, write.body);
+  const stored = await db.query("SELECT settings FROM rest_items WHERE id=$1", [
+    item.id,
+  ]);
+  assert.ok(!JSON.stringify(stored.rows).includes(secret));
+  assert.ok(!JSON.stringify(await library()).includes(secret));
+  const rows = (await get(path + "/items/" + item.id, alice)).json<Item>()
+    .settings.variables;
+  assert.equal(rows.length, 2);
+  assert.ok(
+    rows.every(
+      (row) => row.secure && row.secureId && row.value === secret && !row.raw,
+    ),
+  );
+  assert.notEqual(rows[0]?.secureId, rows[1]?.secureId);
+  assert.equal((await post(url, [request], alice)).statusCode, 409);
+});
+
+void test("personal snippets, shared snippets and package revisions are scoped and concurrency checked", async (t) => {
+  const { path, post, alice, bob, charlie } = await sharedFixture(t);
+  const snippet = {
+    name: "Order",
+    id: "",
+    revision: 0,
+    shared: false,
+    source: "tgam.assert(true)",
+    phase: "both",
+  };
+  const snippets = (command: object, user = alice) =>
+    post(path + "/snippets", command, user);
+  const saved = (await snippets({ action: "save", snippet })).json<
+    (typeof snippet)[]
+  >()[0];
+  assert.ok(saved);
+  assert.deepEqual((await snippets({ action: "list" }, bob)).json(), []);
+  assert.equal(
+    (await snippets({ action: "delete", snippet: saved }, bob)).statusCode,
+    409,
+  );
+  assert.equal((await snippets({ action: "list" }, charlie)).statusCode, 404);
+  assert.equal(
+    (await snippets({ action: "save", snippet: { ...snippet, shared: true } }))
+      .statusCode,
+    200,
+  );
+  const shared = (await snippets({ action: "list" }, bob)).json<
+    (typeof snippet)[]
+  >()[0];
+  assert.ok(shared?.shared);
+  assert.equal(
+    (
+      await snippets(
+        { action: "save", snippet: { ...shared, source: "changed" } },
+        bob,
+      )
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (await snippets({ action: "save", snippet: shared })).statusCode,
+    409,
+  );
+  const packages = (command: object, user = alice) =>
+    post(path + "/packages", command, user);
+  const preview = await packages({
+    action: "preview",
+    revision: "0",
+    manifest: {},
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  const token = preview.json<{ token: string }>().token;
+  const activate = { action: "activate", revision: "0", token };
+  assert.equal((await packages(activate, bob)).statusCode, 409);
+  const active = await packages(activate);
+  assert.equal(active.statusCode, 200, active.body);
+  const revision = active.json<{ revision: string }>().revision;
+  assert.notEqual(revision, "0");
+  assert.equal((await packages(activate)).statusCode, 409);
+  assert.equal(
+    (
+      await packages({
+        action: "preview",
+        revision,
+        manifest: { bad: { version: "^1", locked: false } },
+      })
+    ).statusCode,
+    400,
+  );
+  assert.equal(
+    (await packages({ action: "pin", names: [] })).json<{ revision: string }>()
+      .revision,
+    revision,
+  );
+  assert.equal(
+    (await packages({ action: "restore", revision, source: "0" }, bob))
+      .statusCode,
+    200,
+  );
+  assert.equal((await packages({ action: "list" }, charlie)).statusCode, 404);
 });

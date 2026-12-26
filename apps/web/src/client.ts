@@ -1,3 +1,6 @@
+import { makeTab } from "./request-tab";
+export { makeTab, requestPane } from "./request-tab";
+import { restoreTargetCookies } from "./target-jar";
 import { diagnose } from "../../../common/api/swagger-check";
 import { tr } from "./i18n";
 import { rootOf, publicationItem } from "./exchange/publication";
@@ -14,6 +17,7 @@ import {
 } from "../../../common/api/environments";
 import {
   desktop,
+  localExecution,
   prefix,
   platform,
   call,
@@ -82,6 +86,7 @@ export interface Tab {
   modified: boolean;
   conflict: boolean;
   pane: string;
+  scriptLibrary?: string | undefined;
   jump?: { phase: "pre" | "post"; line: number } | undefined;
   editing: boolean;
   timeout: number;
@@ -126,35 +131,6 @@ export function tabLabel(t: Tab) {
   if (t.item.kind === "request" && !t.item.id)
     return tr("Draft ·") + " " + name;
   return name;
-}
-export function requestPane(method: Item["request"]["method"]) {
-  return method === "GET" || method === "DELETE"
-    ? account.getTab
-    : account.otherTab;
-}
-export function makeTab(item: Item, modified: boolean): Tab {
-  return {
-    files: new Map(),
-    next: new Map(),
-    key: crypto.randomUUID(),
-    item,
-    saved: modified ? null : item,
-    modified,
-    conflict: false,
-    editing: modified,
-    pane:
-      item.kind === "request"
-        ? requestPane(item.request.method)
-        : item.kind === "collection" || item.kind === "folder"
-          ? account.containerTab
-          : "Variables",
-    timeout: account.timeout,
-    verify: undefined,
-    running: null,
-    result: null,
-    failure: "",
-    saving: false,
-  };
 }
 // A browser tab owns its drafts and responses. Only saved records enter the library.
 export interface SavedContext {
@@ -318,8 +294,15 @@ export class Client {
     t.failure = entry.failure;
     t.cancelled = !!entry.cancelled;
     t.executionFailed = !!entry.executionFailed;
+    if (entry.skipped) t.report = { phase: "Skipped", events: [] };
     if (entry.scriptErrors?.length)
       t.report = { phase: "Failed", events: entry.scriptErrors };
+    const responses = entry.responses ?? entry.result?.responses;
+    if (responses?.length)
+      t.report = {
+        ...(t.report ?? { phase: "Responses", events: [] }),
+        responses,
+      };
     t.historical = true;
     this.tabs.push(t);
     this.focus(t);
@@ -504,6 +487,8 @@ export class Client {
               : ""),
     );
     if (generation !== this.generation) return;
+    if (desktop && platform.access) await restoreTargetCookies(this);
+    if (generation !== this.generation) return;
     if (JSON.stringify(this.tls) !== JSON.stringify(next.tls)) {
       this.tls = next.tls;
       this.notify();
@@ -618,7 +603,7 @@ export class Client {
       ? undefined
       : window.setInterval(() => {
           for (const t of this.tabs)
-            if (t.result?.download)
+            if (!localExecution() && t.result?.download)
               void this.call("/payload/" + t.result.download).catch(
                 () => undefined,
               );
@@ -627,7 +612,7 @@ export class Client {
       if (!desktop)
         for (const t of this.tabs) {
           t.running?.abort();
-          if (t.result?.download)
+          if (!localExecution() && t.result?.download)
             void fetch(this.base + "/payload/" + t.result.download, {
               method: "DELETE",
               headers: { "X-TGAM-User": this.user },
@@ -635,6 +620,20 @@ export class Client {
             }).catch(() => undefined);
         }
     };
+    const executionChanged = () => {
+      for (const tab of this.tabs) {
+        tab.files.clear();
+        tab.next.clear();
+        if (tab.result) delete tab.result.download;
+        if (localExecution())
+          this.run(async () => {
+            await restoreBindings(this, tab);
+            this.notify();
+          });
+      }
+      this.notify();
+    };
+    window.addEventListener("tgam-execution", executionChanged);
     window.addEventListener("pagehide", unload);
     const warn = (e: BeforeUnloadEvent) => {
       if (!desktop && account.warnDiscard && this.tabs.some((t) => t.modified))
@@ -698,6 +697,7 @@ export class Client {
       for (const t of this.tabs) this.cancelAuthorization(t);
       window.clearTimeout(timer);
       window.clearInterval(keep);
+      window.removeEventListener("tgam-execution", executionChanged);
       window.removeEventListener("pagehide", unload);
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", links);
@@ -1455,6 +1455,10 @@ export class Client {
               result,
               failure: t.failure,
               cancelled: t.cancelled,
+              skipped: !!t.report?.skipped,
+              ...(!result && t.report?.responses
+                ? { responses: t.report.responses }
+                : {}),
               executionFailed: t.executionFailed,
               ...(t.executionFailed && t.report
                 ? {

@@ -47,6 +47,8 @@ export const defaults = {
 };
 export const preferences = { ...defaults };
 export interface HistoryEntry {
+  responses?: import("../../../common/api/rest").ResponseIdentity[];
+  skipped?: boolean;
   cancelled?: boolean;
   executionFailed?: boolean;
   scriptErrors?: import("../../../common/api/scripts").EventLine[];
@@ -156,6 +158,23 @@ export async function call<T>(
         signal?.removeEventListener("abort", abort);
       }
     }
+    if (paired && path === "/auth/logout") {
+      void loopback(paired, "close", {}).catch(() => undefined);
+      if (!sends) paired = undefined;
+    }
+    if (paired && /\/rest\/(execute|scripts|oauth|transfer)$/.test(path)) {
+      const result = await connector<{
+        status: number;
+        data: T;
+        error?: string;
+      }>("call", { path, method, body }, signal);
+      if (result.status >= 400)
+        throw new RequestError(
+          result.status,
+          result.error ?? "Local execution failed.",
+        );
+      return result.data;
+    }
     const res = await fetch(prefix + "/api" + path, {
       method,
       headers: {
@@ -184,3 +203,131 @@ export async function call<T>(
     throw error;
   }
 }
+
+// One explicit, in-memory pairing per browser tab. Losing the listener does
+// not change the chosen host or replay a request through the web server.
+interface Pairing {
+  tab: string;
+  port: number;
+  user: string;
+}
+let paired: Pairing | undefined;
+let sends = 0;
+export function pinExecution() {
+  sends++;
+  return () => {
+    sends--;
+  };
+}
+export function localExecution() {
+  return desktop || !!paired;
+}
+async function loopback<T>(
+  link: Pairing,
+  action: string,
+  data: object,
+  signal?: AbortSignal,
+) {
+  const response = await fetch("http://127.0.0.1:" + String(link.port) + "/", {
+    method: "POST",
+    headers: { "X-TGAM-Tab": link.tab, "Content-Type": "application/json" },
+    mode: "cors",
+    credentials: "omit",
+    redirect: "error",
+    signal: signal ?? null,
+    keepalive: action === "close",
+    body: JSON.stringify({
+      id: crypto.randomUUID(),
+      ...data,
+      user: link.user,
+      action,
+    }),
+  });
+  if (!response.ok)
+    throw new RequestError(response.status, "Local Connector unavailable.");
+  const result = (await response.json()) as { data: T; error?: string };
+  if (result.error) throw new RequestError(400, result.error);
+  return result.data;
+}
+export async function connector<T>(
+  action: string,
+  data: object,
+  signal?: AbortSignal,
+) {
+  if (!paired || paired.user !== platform.user)
+    throw new RequestError(409, "Pair this tab with the Local Connector.");
+  const link = paired;
+  const id = crypto.randomUUID();
+  const abort = () => {
+    void loopback(link, "cancel", { id }).catch(() => undefined);
+  };
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    return await loopback<T>(link, action, { ...data, id }, signal);
+  } catch (e) {
+    if (signal?.aborted || e instanceof RequestError) throw e;
+    throw new RequestError(
+      0,
+      "Local Connector unavailable. Reconnect this tab. The operation was not replayed.",
+    );
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
+}
+export function disconnectConnector() {
+  if (sends)
+    throw new RequestError(
+      409,
+      "Finish or cancel current Sends before changing execution host.",
+    );
+  if (!paired) return;
+  void loopback(paired, "close", {}).catch(() => undefined);
+  paired = undefined;
+  window.dispatchEvent(new Event("tgam-execution"));
+}
+export async function pairConnector() {
+  if (desktop || sends)
+    throw new RequestError(
+      409,
+      "Finish or cancel current Sends before changing execution host.",
+    );
+  const tab =
+    crypto.randomUUID().replaceAll("-", "") +
+    crypto.randomUUID().replaceAll("-", "");
+  const port = 49152 + Math.floor(Math.random() * 16384);
+  const site = location.origin + prefix;
+  const link = { tab, port, user: platform.user };
+  location.href =
+    "tgam-connect://pair?" +
+    new URLSearchParams({ tab, port: String(port), site }).toString();
+  const deadline = Date.now() + 60000;
+  let code: string | undefined;
+  while (!code && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    try {
+      code = await loopback<string>(
+        link,
+        "pair",
+        {},
+        AbortSignal.timeout(1500),
+      );
+    } catch (e) {
+      if (e instanceof RequestError) throw e;
+    }
+  }
+  if (!code || !/^\w{64}$/.test(code) || link.user !== platform.user || sends)
+    throw new RequestError(
+      409,
+      "Local Connector unavailable. Install and start TGAM Desktop.",
+    );
+  await call("/connector/approve", { code });
+  await loopback(link, "activate", {});
+  disconnectConnector();
+  paired = link;
+  window.dispatchEvent(new Event("tgam-execution"));
+}
+if (typeof window !== "undefined")
+  window.addEventListener("pagehide", () => {
+    if (paired) void loopback(paired, "close", {}).catch(() => undefined);
+  });

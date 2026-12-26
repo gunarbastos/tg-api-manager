@@ -987,6 +987,19 @@
   .configuration textarea.script-source {
     min-height: 132px;
   }
+  .script-library-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0;
+    input,
+    select {
+      min-width: 0;
+      max-width: 100%;
+      flex: 1 1 160px;
+    }
+  }
   .script-parent {
     display: flex;
     gap: 8px;
@@ -1267,5 +1280,137 @@
     .crumb .preview-api span {
       display: none;
     }
+  }
+}
+
+.studio .script-event.result {
+  .result-view {
+    margin-top: 6px;
+    summary {
+      cursor: pointer;
+      color: @hint;
+    }
+    .result-nested {
+      padding-left: 16px;
+      border-left: 1px solid @edge;
+    }
+    .line {
+      flex-wrap: wrap;
+    }
+    pre,
+    .result-table {
+      overflow: auto;
+      max-height: 360px;
+    }
+    table {
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      border: 1px solid @edge;
+      text-align: left;
+    }
+    td button {
+      white-space: pre-wrap;
+      text-align: left;
+      max-width: 320px;
+      height: auto;
+    }
+    svg {
+      width: 100%;
+      max-width: 680px;
+      display: block;
+    }
+    text {
+      fill: currentColor;
+      font-size: 11px;
+    }
+  }
+}
+
+.studio .script-visualizations {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+  .script-visualization {
+    display: block;
+    margin: 6px 0;
+    width: 100%;
+    min-height: 340px;
+    background: white;
+    border: 1px solid @edge;
+    border-radius: 6px;
+  }
+}
+
+.snippet-manager {
+  display: grid;
+  grid-template-columns: minmax(10em, 1fr) 2fr;
+  width: min(90vw, 54rem);
+  gap: 0.75rem;
+  > div,
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+    overflow: auto;
+    max-height: 55vh;
+  }
+  button {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  small {
+    display: block;
+  }
+  textarea {
+    min-height: 10rem;
+    height: 28vh;
+    font: inherit;
+    font-family: monospace;
+  }
+}
+.studio .workspace-console {
+  position: fixed;
+  bottom: 0.5rem;
+  right: 0.5rem;
+  z-index: 20;
+  padding: 0.75rem;
+  width: min(95vw, 64rem);
+  height: min(42vh, 25rem);
+  min-height: 12rem;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  box-shadow: 0 0.2rem 1rem #0004;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  .line {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  select,
+  input {
+    max-width: 10rem;
+  }
+  .console-rows {
+    overflow: auto;
+    flex: 1;
+  }
+  .console-row {
+    display: flex;
+    gap: 0.4rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  code {
+    white-space: pre-wrap;
+  }
+  .error,
+  .fail {
+    color: var(--ui-destroy);
   }
 }

@@ -28,6 +28,7 @@ class Spool {
   private check() {
     if (this.closed) throw new Problem("Transfer expired.", 410);
   }
+  private records: { file: number; start: number }[] = [];
   private offset = 0;
   size = 0;
   async write(data: Buffer) {
@@ -62,17 +63,48 @@ class Spool {
       if (used + frame.length > quota)
         throw new Problem("Temporary storage limit exceeded.", 507);
       used += frame.length;
+      this.records.push({ file: this.offset, start: this.size });
       this.offset += frame.length;
       this.size += bytes.length;
       await this.file.writeFile(frame);
     }
   }
-  async *read() {
+  async range(start: number, size: number) {
+    if (
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      size > 262144 ||
+      start + size > this.size
+    )
+      throw new Problem("Outside downloaded response.");
+    const result = Buffer.alloc(size);
+    if (!size) return "";
+    let low = 0,
+      high = this.records.length;
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1;
+      if ((this.records[mid]?.start ?? Infinity) <= start) low = mid;
+      else high = mid;
+    }
+    const record = this.records[low];
+    if (!record) throw new Problem("Response unavailable.");
+    let skip = start - record.start,
+      position = 0;
+    for await (const block of this.read(record.file)) {
+      position += block.copy(result, position, skip);
+      if (position === size) return result.toString("base64");
+      skip = 0;
+    }
+    throw new Problem("Incomplete response range.");
+  }
+  async *read(begin = 0) {
     const file = this.file;
     this.check();
     if (!file) return;
     const buf = Buffer.alloc(65568);
-    for (let offset = 0; offset < this.offset;) {
+    for (let offset = begin; offset < this.offset;) {
       const { bytesRead } = await file.read(buf, 0, buf.length, offset);
       const n = buf.readUInt32BE(0);
       if (bytesRead < 32 + n || n > 65536)
@@ -101,7 +133,10 @@ class Spool {
 }
 type Transfer = NonNullable<Execution["transfer"]>;
 export class Job {
-  files = new Map<string, Spool>();
+  stream?:
+    | ((direction: string, chunk: Buffer, signal: AbortSignal) => Promise<void>)
+    | undefined;
+
   response = new Spool();
   updated = Date.now();
   progress = { phase: "Preparing", bytes: 0, total: 0 };
@@ -111,53 +146,28 @@ export class Job {
   finish() {
     this.busy = false;
   }
-  private total = 0;
-  async upload(slot: string, stream: Readable) {
-    if (
-      this.busy ||
-      this.ready ||
-      this.released ||
-      typeof slot !== "string" ||
-      this.files.has(slot) ||
-      this.files.size >= 500 ||
-      !/^[-a-z0-9_]{1,80}$/i.test(slot)
-    )
-      throw new Problem("Invalid upload.");
-    this.busy = true;
-    const file = new Spool();
-    this.files.set(slot, file);
-    try {
-      for await (const chunk of stream as AsyncIterable<Buffer>) {
-        this.updated = Date.now();
-        this.total += chunk.length;
-        if (this.total > requestLimit)
-          throw new Problem("Upload exceeds configured limit.", 413);
-        await file.write(chunk);
-      }
-      if (!this.files.has(slot)) throw new Problem("Transfer expired.", 410);
-    } catch (e) {
-      file.close();
-      this.files.delete(slot);
-      throw e;
-    } finally {
-      this.busy = false;
-    }
-  }
   plan(input: Prepared, transfer: Transfer) {
     if (this.busy || this.released)
       throw new Problem("Transfer still active.", 409);
-    const parts: (Buffer | Spool)[] = [];
+    const parts: Buffer[] = [];
     let size = 0,
       preview = "";
     for (const s of input.payload?.segments ?? [{ text: input.body }]) {
-      let piece: Buffer | Spool;
+      let piece: Buffer;
       if ("file" in s) {
-        const file = this.files.get(s.file);
-        if (!file || file.size !== transfer.files[s.file]?.size)
-          throw new Problem("Missing or incomplete attachment.");
-        piece = file;
-        size += file.size;
-        preview += "<" + String(file.size) + " bytes>";
+        const file = transfer.files[s.file];
+        if (typeof file?.generated !== "string" || file.token !== undefined)
+          throw new Problem(
+            "Local files require Desktop or the Local Connector.",
+          );
+        piece = Buffer.from(file.generated, "base64");
+        if (
+          piece.toString("base64") !== file.generated ||
+          piece.length !== file.size
+        )
+          throw new Problem("Invalid generated file.");
+        size += piece.length;
+        preview += "<" + String(piece.length) + " bytes>";
       } else {
         if ("filename" in s) {
           const name = transfer.files[s.filename]?.name;
@@ -183,11 +193,8 @@ export class Job {
     return {
       size,
       preview,
-      async *read() {
-        for (const p of parts)
-          if (Buffer.isBuffer(p)) {
-            if (p.length) yield p;
-          } else yield* p.read();
+      *read() {
+        for (const p of parts) if (p.length) yield p;
       },
     };
   }
@@ -200,8 +207,7 @@ export class Job {
   }
   close(uploadsOnly = false) {
     this.released = true;
-    for (const file of this.files.values()) file.close();
-    this.files.clear();
+
     if (!uploadsOnly) this.response.close();
   }
 }

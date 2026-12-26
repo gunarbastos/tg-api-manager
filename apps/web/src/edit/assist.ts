@@ -68,7 +68,19 @@ export function variables(c: Client, t: Tab, language = locale()) {
           disabled: !f.enabled,
         });
   }
-  return result;
+  const libraries = [
+    t.item,
+    ...owners,
+    tree.find((e) => e.kind === "workspace"),
+  ].flatMap((owner) =>
+    (owner?.settings.libraries ?? []).map((lib) => ({
+      name: lib.name,
+      id: owner?.id ?? "",
+      kind: owner?.kind,
+      owner: owner?.name ?? "",
+    })),
+  );
+  return Object.assign(result, { libraries });
 }
 export type Variables = ReturnType<typeof variables>;
 const snippets: Record<string, string> = {
@@ -130,6 +142,23 @@ export function suggestions(
     Math.max(0, context.pos - 8192),
     context.pos,
   );
+  const importing = /\btgam\.library\(\s*(["'])([^"']*)$/.exec(left);
+  if (importing) {
+    const seen = new Set<string>();
+    const options: Completion[] = [];
+    for (const { name, owner } of vars.libraries) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const apply = JSON.stringify(name).slice(1, -1);
+      options.push({
+        label: name,
+        detail: owner,
+        type: "module",
+        apply: importing[1] === "'" ? apply.replaceAll("'", "\\'") : apply,
+      });
+    }
+    return { from: context.pos - (importing[2]?.length ?? 0), options };
+  }
   const token = /\{\{([^{}]*)$/.exec(left);
   const scope = phase
     ? /tgam\.(session|local|variables|environment|folder|collection|workspace)\??\.\w+\(["']([^"']*)$/.exec(

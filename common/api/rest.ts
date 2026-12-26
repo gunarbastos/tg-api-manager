@@ -11,12 +11,27 @@ export const methods = [
 export const bodyModes = [
   "None",
   "JSON",
+  "GraphQL",
   "Text",
   "XML",
   "Form",
   "Multipart",
   "Binary",
 ] as const;
+export const signedModes = [
+  "JWT",
+  "AWS Signature v4",
+  "Digest",
+  "OAuth 1.0a",
+  "Hawk",
+  "NTLM",
+  "Negotiate",
+  "Akamai EdgeGrid",
+] as const;
+export type SignedMode = (typeof signedModes)[number];
+export function signed(mode: string): mode is SignedMode {
+  return (signedModes as readonly string[]).includes(mode);
+}
 export const authModes = [
   "Inherit",
   "No Auth",
@@ -24,6 +39,7 @@ export const authModes = [
   "Basic",
   "API key",
   "OAuth 2.0",
+  ...signedModes,
 ] as const;
 export type Method = (typeof methods)[number];
 export type Kind =
@@ -59,7 +75,20 @@ export interface Hook {
   enabled: boolean;
   inheritance: Record<string, boolean>;
 }
+export interface ScriptDataset {
+  name: string;
+  json: string;
+}
+export interface ScriptLibrary {
+  name: string;
+  code: string;
+}
 export interface Settings {
+  disableCookies?: boolean;
+  decompress?: boolean;
+  routing?: { proxy?: string; certificate?: string };
+  libraries?: ScriptLibrary[];
+  datasets?: ScriptDataset[];
   book?: import("./interchange.js").Book;
   scripts?: Partial<Record<Phase, Hook>>;
   familiar?: string[];
@@ -101,6 +130,7 @@ export type Entry = Omit<Item, "request"> & {
   }[];
 };
 export interface Library {
+  connections?: import("./connections.js").Profile[];
   personalStamp?: string;
   unassigned?: import("./environments.js").UnassignedEnvironment[];
   workspaceName?: string;
@@ -121,6 +151,8 @@ export interface Move {
 }
 export interface TlsSettings {
   scriptTimeout?: number;
+  scriptMemory?: number;
+  scriptConcurrency?: number;
   verify: boolean;
   overrides: Record<string, boolean>;
 }
@@ -139,15 +171,30 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  cookieJar?: import("tough-cookie").SerializedCookie[];
+  localCookies?: string[];
   personalRevision?: number;
   transfer?: {
+    connections?: import("./connections.js").Profile[];
+    request?: string;
     id: string;
     origin?: string;
-    files: Record<string, { name: string; size: number; token?: string }>;
+    files: Record<
+      string,
+      {
+        name: string;
+        size: number;
+        token?: string;
+        source?: string;
+        generated?: string;
+      }
+    >;
   };
   script?: {
+    personalChanges?: import("./script-personal.js").PersonalChange[];
     id: string;
     hooks: boolean;
+    nested?: "inline" | "saved";
     version: number;
     shared: Field[];
     temporary: Field[];
@@ -168,7 +215,47 @@ export interface Trace {
   preview: string;
   warnings: string[];
 }
+export interface ResponseIdentity {
+  parentId?: string;
+  id: string;
+  sendId: string;
+  requestId: string | null;
+  attempt: number;
+  redirect: number;
+  status: number;
+}
+// Numeric transfer metadata only. A script never needs the sent headers
+// themselves (which can include private credentials) to measure a request.
+export interface TransferSizes {
+  status: number;
+  sentHeaders: number;
+  sentBody: number;
+  estimatedUpload: boolean;
+  receivedHeaders: number;
+  estimatedHeaders: boolean;
+  receivedBody: number;
+  declared: number | null;
+  encoded: boolean;
+  incomplete: boolean;
+}
 export interface Result {
+  routing?: {
+    proxy?: { name: string; type: string; used: boolean; bypassed: boolean };
+    certificate?: {
+      name: string;
+      subject: string;
+      issuer: string;
+      fingerprint: string;
+      expires: string;
+      presented: boolean;
+    };
+  };
+  cookieUpdates?: import("./target-cookies.js").CookieUpdate[];
+  authentication?: string;
+  decoding?: "decoded" | "failed";
+  transfers?: TransferSizes[];
+  responses?: ResponseIdentity[];
+  redirectStatuses?: number[];
   raw?: string;
   truncated?: boolean;
   incomplete?: boolean;

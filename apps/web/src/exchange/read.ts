@@ -1,3 +1,4 @@
+import { validDatasets, validLibraries } from "../../../../common/api/scripts";
 import { scrubLegacyOAuth } from "./oauth";
 import { validate } from "./convert";
 import { parseDocument } from "yaml";
@@ -81,6 +82,8 @@ export function read(
           const u = v as Unit;
           if (
             !definition(v) ||
+            !validLibraries(u.kind, u.settings.libraries) ||
+            !validDatasets(u.kind, u.settings.datasets) ||
             (u.kind === "environment" && u.parent && d.version !== "1.3") ||
             typeof u.name !== "string" ||
             typeof u.id !== "string" ||

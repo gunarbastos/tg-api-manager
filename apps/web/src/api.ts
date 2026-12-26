@@ -72,6 +72,12 @@ export async function load() {
       try {
         Object.assign(preferences, await local<object>("preferences"));
         platform.layout = await local<string | null>("layout");
+        const policy = await local<unknown>("policy-read").catch(() => null);
+        if (policy)
+          localStorage.setItem(
+            "tgam.visualizer." + platform.server + "." + platform.user,
+            JSON.stringify(policy),
+          );
       } catch (err) {
         platform.access = false;
         platform.warning = errorMessage(err);

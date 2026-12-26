@@ -1,3 +1,7 @@
+import { readPolicy, savePolicy, VisualizationSettings } from "./visualizer";
+import { Fragment } from "react";
+import { Packages } from "./Packages";
+import { Connections } from "./Connections";
 import { applyLanguages, optionText, labelText, tr } from "./i18n";
 import type { McpDraft } from "./mcp/panel";
 import type { RefObject } from "react";
@@ -30,6 +34,8 @@ const categories = {
   Security: "shield",
   MCP: "terminal",
   "My overrides": "layers",
+  Packages: "box",
+  "Database Connections": "database",
 } as const;
 type Category = keyof typeof categories;
 
@@ -105,14 +111,19 @@ export function Settings({
   useEffect(() => {
     pane.current?.scrollTo(0, 0);
   }, [category, search]);
+  const [policy, setPolicy] = useState(readPolicy);
   const [p, update] = useState({ ...preferences });
   const [notices, setNotices] = useState(readFeedback);
   const initial = useRef<{
     verify: boolean;
     scriptTimeout: number;
+    scriptMemory: number;
+    scriptConcurrency: number;
     editor: StorageOptions;
   } | null>(null);
   const [editPrefs, changePrefs] = useState<StorageOptions>({});
+  const [memory, setMemory] = useState(54),
+    [concurrency, setConcurrency] = useState(3);
   const [seconds, setSeconds] = useState(5);
   const [verify, setVerify] = useState<boolean>();
   const [choice, select] = useState<string | undefined>(
@@ -122,6 +133,8 @@ export function Settings({
     void api<{
       verify: boolean;
       scriptTimeout?: number;
+      scriptMemory?: number;
+      scriptConcurrency?: number;
       editor?: unknown;
       preferences?: unknown;
     }>("/settings")
@@ -133,11 +146,15 @@ export function Settings({
         initial.current = {
           verify: v.verify,
           scriptTimeout: v.scriptTimeout ?? 5,
+          scriptMemory: v.scriptMemory ?? 54,
+          scriptConcurrency: v.scriptConcurrency ?? 3,
           editor: readOptions(v.editor),
         };
         changePrefs(initial.current.editor);
         setVerify(initial.current.verify);
         setSeconds(initial.current.scriptTimeout);
+        setMemory(initial.current.scriptMemory);
+        setConcurrency(initial.current.scriptConcurrency);
       })
       .catch((e: unknown) => {
         problem(errorMessage(e));
@@ -181,6 +198,11 @@ export function Settings({
           );
           return;
         }
+      if (policy.mode === "Selected domains" && !domains(policy.hosts)) {
+        navigate("Security");
+        problem(tr("Invalid visualization domains."));
+        return;
+      }
       const applyAccess = await draft.current?.prepare();
       if (applyAccess === false) {
         navigate("MCP");
@@ -192,13 +214,23 @@ export function Settings({
         preferences: changes,
         ...(preview !== skin ? { skin: preview } : {}),
         ...(verify !== saved.verify ? { verify } : {}),
+        ...(memory !== saved.scriptMemory ? { scriptMemory: memory } : {}),
+        ...(concurrency !== saved.scriptConcurrency
+          ? { scriptConcurrency: concurrency }
+          : {}),
         ...(seconds !== saved.scriptTimeout ? { scriptTimeout: seconds } : {}),
         ...(editPrefs !== saved.editor ? { editor: editPrefs } : {}),
       });
       Object.assign(account, changes);
       applyLanguages(account);
       original.current = prefs;
-      initial.current = { verify, scriptTimeout: seconds, editor: editPrefs };
+      initial.current = {
+        verify,
+        scriptTimeout: seconds,
+        scriptMemory: memory,
+        scriptConcurrency: concurrency,
+        editor: editPrefs,
+      };
       configure(editPrefs);
       setSkin(preview);
       for (const { workspace, id } of resets)
@@ -216,6 +248,8 @@ export function Settings({
         if (platform.access) await local("settings", p);
         Object.assign(preferences, p);
       }
+      if (JSON.stringify(policy) !== JSON.stringify(readPolicy()))
+        await savePolicy(policy);
       applyAccess?.();
       close();
     } catch (e) {
@@ -301,17 +335,21 @@ export function Settings({
           {(Object.keys(categories) as Category[])
             .filter((name) => name !== "MCP" || desktop)
             .map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-current={!search && category === name ? "page" : undefined}
-                onClick={() => {
-                  navigate(name);
-                }}
-              >
-                <Icon name={categories[name]} />
-                {labelText(name)}
-              </button>
+              <Fragment key={name}>
+                {name === "Packages" && <small>{tr("Workspace")}</small>}
+                <button
+                  type="button"
+                  aria-current={
+                    !search && category === name ? "page" : undefined
+                  }
+                  onClick={() => {
+                    navigate(name);
+                  }}
+                >
+                  <Icon name={categories[name]} />
+                  {labelText(name)}
+                </button>
+              </Fragment>
             ))}
         </nav>
         <fieldset
@@ -388,11 +426,43 @@ export function Settings({
                 <input
                   type="number"
                   min="1"
-                  max="60"
+                  max="3600"
                   required
                   value={seconds || ""}
                   onChange={(e) => {
                     setSeconds(Number(e.target.value));
+                  }}
+                />
+              </label>
+              <label
+                className="setting-row"
+                hidden={!show("General", tr("Script memory (MiB)"))}
+              >
+                {tr("Script memory (MiB)")}
+                <input
+                  type="number"
+                  required
+                  min={8}
+                  max={54}
+                  value={memory || ""}
+                  onChange={(e) => {
+                    setMemory(Number(e.target.value));
+                  }}
+                />
+              </label>
+              <label
+                className="setting-row"
+                hidden={!show("General", tr("Concurrent requests per script"))}
+              >
+                {tr("Concurrent requests per script")}
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={5}
+                  value={concurrency || ""}
+                  onChange={(e) => {
+                    setConcurrency(Number(e.target.value));
                   }}
                 />
               </label>
@@ -594,8 +664,34 @@ export function Settings({
               />
             )}
           </Preferences>
+          {show(
+            "Packages",
+            "workspace npm scripts versions lockfile cache",
+          ) && (
+            <div data-category="Packages">
+              <h2>{tr("Packages")}</h2>
+              <section>
+                <Packages workspaces={workspaces} initial={initialWorkspace} />
+              </section>
+            </div>
+          )}
+          {show(
+            "Database Connections",
+            "workspace database credentials connections",
+          ) && (
+            <div data-category="Database Connections">
+              <h2>{tr("Database Connections")}</h2>
+              <section>
+                <Connections workspaces={workspaces} />
+              </section>
+            </div>
+          )}
           <div data-category="Security">
             <h2>{tr("Security")}</h2>
+            {show(
+              "Security",
+              "scripts visualization resources domains external CDN",
+            ) && <VisualizationSettings value={policy} set={setPolicy} />}
             <section
               hidden={
                 !show(

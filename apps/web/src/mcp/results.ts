@@ -54,7 +54,13 @@ export function report(a: Access, t: Tab) {
     retryAfterSeconds:
       Number(t.failure.match(/HTTP rate limit\. Retry in (\d+)/)?.[1]) ||
       undefined,
-    transport: t.result ? "received" : t.running ? "pending" : "failed",
+    transport: t.result
+      ? "received"
+      : t.running
+        ? "pending"
+        : r?.skipped
+          ? "skipped"
+          : "failed",
     failure: metadata
       ? t.failure
         ? "Execution failed"
@@ -68,7 +74,12 @@ export function report(a: Access, t: Tab) {
             phase: r.phase,
             verdict: r.verdict?.status,
             events: r.events
-              .filter((e) => e.kind === "pass" || e.kind === "fail")
+              .filter(
+                (e) =>
+                  e.kind === "pass" ||
+                  e.kind === "fail" ||
+                  e.kind === "skipped",
+              )
               .map((e) => e.kind),
           }
         : safe(r)),

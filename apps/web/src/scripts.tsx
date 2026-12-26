@@ -1,3 +1,5 @@
+import { ResultView } from "./script-results";
+import { ScriptLibraries } from "./script-libraries";
 import { tr, labelText, formatNumber, notice } from "./i18n";
 import { invalid, problem, toast } from "./feedback";
 import { Icon } from "./icons";
@@ -104,6 +106,11 @@ export function Scripts({
 }) {
   const [phase, select] = useState<Phase>(t.jump?.phase ?? "pre");
   const [session, show] = useState(false);
+  const libraries = t.scriptLibrary !== undefined;
+  const datasets = t.scriptLibrary?.startsWith("dataset:") ?? false;
+  const manage = (open: boolean) => {
+    c.patch(t, { scriptLibrary: open ? "" : undefined });
+  };
   const { item } = t;
   const workspace = c.library.entries.find((e) => e.kind === "workspace");
   const chain =
@@ -127,14 +134,31 @@ export function Scripts({
         {(["pre", "post"] as const).map((p) => (
           <button
             key={p}
-            aria-pressed={phase === p}
+            aria-pressed={!libraries && phase === p}
             onClick={() => {
+              manage(false);
               select(p);
             }}
           >
             {p === "pre" ? tr("Pre-request") : tr("Post-response")}
           </button>
         ))}
+        <button
+          aria-pressed={libraries && !datasets}
+          onClick={() => {
+            manage(true);
+          }}
+        >
+          {tr("Script Libraries")}
+        </button>
+        <button
+          aria-pressed={datasets}
+          onClick={() => {
+            c.patch(t, { scriptLibrary: "dataset:" });
+          }}
+        >
+          {tr("Datasets")}
+        </button>
         <span className="pane-actions">
           <button
             className="mini"
@@ -166,70 +190,82 @@ export function Scripts({
           }}
         />
       )}
-      {inherited.map((s) => (
-        <div className="script-parent" key={s.id}>
-          <input
-            type="checkbox"
-            aria-label={tr("Run") + " " + s.name}
-            disabled={!s.enabled}
-            checked={s.enabled && (current.inheritance[s.id] ?? s.allowed)}
-            onChange={(e) => {
-              const inheritance = { ...current.inheritance };
-              if (e.target.checked === s.allowed)
-                Reflect.deleteProperty(inheritance, s.id);
-              else inheritance[s.id] = e.target.checked;
-              update({ inheritance });
+      {libraries ? (
+        <ScriptLibraries
+          key={String(datasets)}
+          dataset={datasets}
+          c={c}
+          t={t}
+          parents={chain}
+        />
+      ) : (
+        <>
+          {inherited.map((s) => (
+            <div className="script-parent" key={s.id}>
+              <input
+                type="checkbox"
+                aria-label={tr("Run") + " " + s.name}
+                disabled={!s.enabled}
+                checked={s.enabled && (current.inheritance[s.id] ?? s.allowed)}
+                onChange={(e) => {
+                  const inheritance = { ...current.inheritance };
+                  if (e.target.checked === s.allowed)
+                    Reflect.deleteProperty(inheritance, s.id);
+                  else inheritance[s.id] = e.target.checked;
+                  update({ inheritance });
+                }}
+              />
+              <details>
+                <summary>
+                  {s.name}
+                  {!s.enabled ? " " + tr("· Disabled at source") : ""}
+                </summary>
+                <Code
+                  value={s.code}
+                  label={s.name + " " + tr("inherited")}
+                  lang="JavaScript"
+                  fixed
+                />
+              </details>
+              <button
+                className="mini"
+                onClick={() => {
+                  c.run(() => c.open(s.id));
+                }}
+              >
+                {tr("Open")}
+              </button>
+            </div>
+          ))}
+          <label className="check script-enabled">
+            <input
+              type="checkbox"
+              checked={current.enabled}
+              onChange={(e) => {
+                update({ enabled: e.target.checked });
+              }}
+            />{" "}
+            {tr("Enabled ·") + " "}
+            {item.name || tr("This request")}
+          </label>
+          <Code
+            key={phase}
+            id={"script:" + phase}
+            label={
+              phase === "pre"
+                ? tr("Pre-request script")
+                : tr("Post-response script")
+            }
+            value={current.code}
+            set={(code) => {
+              update({ code });
             }}
+            lang="JavaScript"
+            phase={phase}
+            line={t.jump?.phase === phase ? t.jump.line : undefined}
           />
-          <details>
-            <summary>
-              {s.name}
-              {!s.enabled ? " " + tr("· Disabled at source") : ""}
-            </summary>
-            <Code
-              value={s.code}
-              label={s.name + " " + tr("inherited")}
-              lang="JavaScript"
-              fixed
-            />
-          </details>
-          <button
-            className="mini"
-            onClick={() => {
-              c.run(() => c.open(s.id));
-            }}
-          >
-            {tr("Open")}
-          </button>
-        </div>
-      ))}
-      <label className="check script-enabled">
-        <input
-          type="checkbox"
-          checked={current.enabled}
-          onChange={(e) => {
-            update({ enabled: e.target.checked });
-          }}
-        />{" "}
-        {tr("Enabled ·") + " "}
-        {item.name || tr("This request")}
-      </label>
-      <Code
-        key={phase}
-        id={"script:" + phase}
-        label={
-          phase === "pre"
-            ? tr("Pre-request script")
-            : tr("Post-response script")
-        }
-        value={current.code}
-        set={(code) => {
-          update({ code });
-        }}
-        lang="JavaScript"
-        phase={phase}
-        line={t.jump?.phase === phase ? t.jump.line : undefined}
-      />
+        </>
+      )}
     </>
   );
 }
@@ -240,6 +276,24 @@ export function ReportView({ report }: { report: Report }) {
   const count = (kind: string) => events.filter((e) => e.kind === kind).length;
   return (
     <div className="script-report">
+      {report.responses?.length ? (
+        <details>
+          <summary>
+            {tr("Responses")} ({report.responses.length})
+          </summary>
+          {report.responses.map((row) => (
+            <div key={row.id}>
+              HTTP {row.status} · <code>{row.id}</code>
+              {row.requestId && (
+                <>
+                  {" "}
+                  · {tr("Request")} <code>{row.requestId}</code>
+                </>
+              )}
+            </div>
+          ))}
+        </details>
+      ) : null}
       {report.firstAttempt && (
         <p className="note">
           {tr("First attempt ·") + " "}
@@ -247,6 +301,14 @@ export function ReportView({ report }: { report: Report }) {
           {formatNumber(report.firstAttempt.elapsed)} ms
           {report.firstAttempt.reason && " · " + report.firstAttempt.reason}
         </p>
+      )}
+      {report.skipped && (
+        <div className="script-event">
+          <b>
+            {tr("Request")} · {tr("Skipped")}
+          </b>
+          {report.skipped.reason && " — " + report.skipped.reason}
+        </div>
       )}
       {report.verdict && (
         <div
@@ -273,6 +335,11 @@ export function ReportView({ report }: { report: Report }) {
           {count("fail")}
           {" " + tr("failed")}
         </b>
+        {count("skipped") > 0 && (
+          <b>
+            {count("skipped")} {tr("skipped")}
+          </b>
+        )}
         <small>{labelText(report.phase)}</small>
       </div>
       <p className="note">
@@ -293,9 +360,18 @@ export function ReportView({ report }: { report: Report }) {
         <div className={"script-event " + e.kind} key={i}>
           <small>
             {e.phase === "pre" ? tr("Pre") : tr("Post")} · {e.source} ·{" "}
-            {labelText(e.kind)}
+            {e.result
+              ? tr("Attempt") + " " + String(e.attempt)
+              : labelText(e.kind)}
           </small>
           <div>{e.kind === "error" ? notice(e.message) : e.message}</div>
+          {e.result && (
+            <ResultView
+              key={JSON.stringify(e.result)}
+              result={e.result}
+              name={e.message}
+            />
+          )}
           {scope && e.kind === "error" && /line \d+/.test(e.message) && (
             <button
               onClick={() => {
@@ -308,7 +384,11 @@ export function ReportView({ report }: { report: Report }) {
                     t.item,
                   ],
                   e.phase,
-                ).filter((x) => x.name === e.source);
+                ).filter((x) =>
+                  e.sourceId === undefined
+                    ? x.name === e.source
+                    : (x.id || null) === e.sourceId,
+                );
                 const origin = sources[0];
                 if (!origin || sources.length !== 1) {
                   toast(tr("Couldn’t locate this line in the current script."));
@@ -318,6 +398,7 @@ export function ReportView({ report }: { report: Report }) {
                   if (origin.id !== t.item.id) await c.open(origin.id);
                   if (c.active)
                     c.patch(c.active, {
+                      scriptLibrary: undefined,
                       jump: { phase: e.phase, line },
                       pane: "Scripts",
                     });

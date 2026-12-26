@@ -70,7 +70,7 @@ impl Store {
         }
         self.key(server, user)
     }
-    fn init(db: Connection, service: String, secure: bool) -> Result<Self> {
+    pub(crate) fn init(db: Connection, service: String, secure: bool) -> Result<Self> {
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS servers(
@@ -267,8 +267,8 @@ impl Vault<'_> {
         );
         self.db
             .execute(
-                "INSERT OR REPLACE INTO records(server,account,workspace,kind,record,sealed)
-             VALUES(?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO records(server,account,workspace,kind,record,sealed,created)
+             VALUES(?,?,?,?,?,?,CASE WHEN ?4='npm' THEN unixepoch('subsec') ELSE unixepoch() END)",
                 params![self.server, self.user, w, k, r, sealed],
             )
             .map_err(sql)?;
@@ -295,6 +295,39 @@ impl Vault<'_> {
             )
             .map_err(|_| "Local record authentication failed.")?;
         serde_json::from_slice(&plain).map_err(|_| STORAGE.into())
+    }
+    pub fn package(&self, hash: &str) -> Result<Value> {
+        let value = self.get("", "npm", hash)?;
+        if !value.is_null() {
+            self.db.execute(
+                "UPDATE records SET created=unixepoch('subsec') WHERE server=? AND account=? AND kind='npm' AND record=?",
+                [self.server,self.user,hash],
+            ).map_err(sql)?;
+        }
+        Ok(value)
+    }
+    pub fn trim_packages(&self) -> Result<Value> {
+        let limit = self
+            .get("", "device", "budget")?
+            .as_i64()
+            .unwrap_or(64)
+            .min(1024)
+            << 20;
+        let mut total = 0;
+        let rows=self.db.prepare(
+            "SELECT record,length(sealed) FROM records WHERE server=? AND account=? AND kind='npm' ORDER BY created DESC,rowid DESC",
+        ).map_err(sql)?
+            .query_map([self.server,self.user],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?)))
+            .map_err(sql)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql)?;
+        for (key, n) in rows {
+            if total + n <= limit {
+                total += n;
+            } else {
+                self.db.execute("DELETE FROM records WHERE server=? AND account=? AND kind='npm' AND record=?",
+                  [self.server,self.user,&key]).map_err(sql)?;
+            }
+        }
+        Ok(json!(total))
     }
     pub fn prune_oauth(&self, w: &str, valid: impl Fn(&str) -> bool) -> Result<()> {
         let records=self.db.prepare("SELECT record FROM records WHERE server=? AND account=? AND workspace=? AND kind='oauth'").map_err(sql)?
@@ -333,7 +366,7 @@ impl Vault<'_> {
     // Listing history must not decrypt hundreds of MiB of response bodies.
     fn summary(r: &str, v: &Value) -> Value {
         json!({"id":r,"mcp":v["mcp"],"method":v["item"]["request"]["method"],"name":v["item"]["name"],
-               "time":v["time"],"status":v["result"]["status"],"cancelled":v["cancelled"]==true,"executionFailed":v["executionFailed"]==true})
+               "time":v["time"],"status":v["result"]["status"],"cancelled":v["cancelled"]==true,"skipped":v["skipped"]==true,"executionFailed":v["executionFailed"]==true})
     }
     pub fn append(&self, w: &str, v: &Value, p: &Value) -> Result<()> {
         let tx = self.db.unchecked_transaction().map_err(sql)?;
@@ -395,6 +428,10 @@ mod tests {
         let old = Vault::summary("3", &json!({"result":{"status":404}}));
         assert_eq!(old["cancelled"], false);
         assert_eq!(old["executionFailed"], false);
+        assert_eq!(old["skipped"], false);
+        let skipped = Vault::summary("4", &json!({"skipped":true}));
+        assert_eq!(skipped["skipped"], true);
+        assert_eq!(skipped["executionFailed"], false);
     }
     #[test]
     fn encrypted_records_are_bound_and_retention_excludes_drafts() {
@@ -419,6 +456,12 @@ mod tests {
                 v.put("w", k, r, &json!("secret")).unwrap();
             }
         }
+        v.put("", "npm", "hash", &json!("verified")).unwrap();
+        assert_eq!(v.package("hash").unwrap(), "verified");
+        assert!(v.trim_packages().unwrap().as_u64().unwrap() > 8);
+        v.put("", "device", "budget", &json!(0)).unwrap();
+        assert_eq!(v.trim_packages().unwrap(), 0);
+        assert!(v.package("hash").unwrap().is_null());
         let mut bytes = Vec::new();
         let password = "correct horse battery staple";
         crate::backup::write(&v, "https://test", password, &mut bytes).unwrap();

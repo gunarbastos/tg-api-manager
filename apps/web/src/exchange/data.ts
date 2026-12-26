@@ -59,7 +59,7 @@ export function rows(v: unknown): Field[] {
     }));
 }
 export const reserved =
-  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length|accept-encoding)$/i;
+  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length)$/i;
 export interface Options {
   implicit: boolean;
   media: boolean;

@@ -40,7 +40,7 @@ fn info(path: &PathBuf, f: &File) -> Result<Value> {
         format!("{}:{}", meta.dev(), meta.ino())
     };
     Ok(
-        json!({"path":path,"name":path.file_name().and_then(|n|n.to_str()).ok_or(IO)?,"size":meta.len(),"modified":meta.modified().map_err(|_|IO)?.duration_since(std::time::UNIX_EPOCH).map_err(|_| IO)?.as_nanos().to_string(),"identity":identity}),
+        json!({"path":path,"mime":mime_guess::from_path(path).first_or_octet_stream().essence_str(),"name":path.file_name().and_then(|n|n.to_str()).ok_or(IO)?,"size":meta.len(),"modified":meta.modified().map_err(|_|IO)?.duration_since(std::time::UNIX_EPOCH).map_err(|_| IO)?.as_nanos().to_string(),"identity":identity}),
     )
 }
 fn open(record: &Value) -> Result<(File, Value)> {
@@ -54,7 +54,7 @@ fn open(record: &Value) -> Result<(File, Value)> {
 }
 fn expose(s: &mut Session, w: &str, record: Value) -> Value {
     let token = id();
-    let value = json!({"token":token,"name":record["name"],"size":record["size"],"modified":record["modified"],"origin":record["origin"]});
+    let value = json!({"token":token,"name":record["name"],"size":record["size"],"modified":record["modified"],"origin":record["origin"],"readable":record["readable"]==true,"mime":record["mime"]});
     s.files.selected.insert(token, (w.into(), record));
     value
 }
@@ -124,6 +124,13 @@ pub fn action(state: &crate::State, label: &str, data: &Value) -> Result<Value> 
                 result.push(expose(win, w, file));
             }
             Ok(Value::Array(result))
+        }
+        "access" => {
+            selected(s, w, token)?;
+            let binding = &mut s.files.selected.get_mut(token).ok_or(IO)?.1;
+            binding["readable"] = json!(v["readable"] == true);
+            binding["slot"] = json!(record);
+            Ok(Value::Null)
         }
         "remember" => {
             if let Some(vault) = vault {
@@ -245,6 +252,8 @@ enum Chunk {
 }
 #[derive(Default)]
 pub struct Transfer {
+    pub upload_only: bool,
+    pub stream: Option<(crate::scripts::Stream, crate::transport::Cancel)>,
     chunks: VecDeque<Chunk>,
     index: usize,
     pub size: u64,
@@ -312,9 +321,6 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
                 if let Some(encoded) = binding["generated"].as_str() {
                     if part["file"].is_string() {
                         data = STANDARD.decode(encoded).map_err(|_| IO)?;
-                        if data.len() > 4 * 1024 * 1024 {
-                            return Err("Generated file exceeds 4 MiB.".into());
-                        }
                     } else {
                         let name = text(binding, "name");
                         if name.contains(['\r', '\n', '\0', '/', '\\']) {
@@ -324,6 +330,12 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
                     }
                 } else {
                     let record = selected(s, w, text(binding, "token"))?;
+                    if record["readable"] != true
+                        || record["slot"]
+                            != format!("{}:{}", text(t, "request"), text(binding, "source"))
+                    {
+                        job.upload_only = true;
+                    }
                     if part["file"].is_string() {
                         let (file, current) = open(record)?;
                         if !matches_file(&current, record) {
@@ -430,6 +442,9 @@ impl Transfer {
                 }
             };
             if n > 0 {
+                if let Some((stream, cancel)) = &self.stream {
+                    stream.notify("upload", &buf[..n], cancel)?;
+                }
                 self.sent += n as u64;
                 self.progress["bytes"] = json!(self.sent);
                 return Ok(n);
@@ -445,6 +460,9 @@ impl Transfer {
         let n = data
             .len()
             .min(limit("TGAM_RESPONSE_MIB", 2048).saturating_sub(self.received) as usize);
+        if let Some((stream, cancel)) = &self.stream {
+            stream.notify("download", &data[..n], cancel)?;
+        }
         let quota = limit("TGAM_TEMP_MIB", 8192);
         if USED
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |x| {
@@ -486,9 +504,86 @@ pub fn preview(body: &Value) -> Result<Shared> {
     Ok(Arc::new(Mutex::new(job)))
 }
 
+pub fn script_range(shared: &Shared, data: &Value) -> Result<Value> {
+    let offset = data["offset"].as_u64().ok_or(IO)?;
+    let length = data["length"].as_u64().filter(|n| *n <= 262144).ok_or(IO)?;
+    let mut job = shared.lock().unwrap();
+    if offset.saturating_add(length) > job.received {
+        return Err(IO.into());
+    }
+    let file = job.output.as_mut().ok_or(IO)?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .map_err(|_| IO)?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes).map_err(|_| IO)?;
+    Ok(json!(STANDARD.encode(bytes)))
+}
+
+pub fn read_attachment(s: &Session, w: &str, p: &Value, bindings: &Value) -> Result<Value> {
+    let slot = text(p, "slot");
+    let record = selected(s, w, text(&bindings["files"], slot))?;
+    if record["readable"] != true
+        || record["slot"] != format!("{}:{slot}", text(bindings, "request"))
+    {
+        return Err("Allow script access to this attachment first.".into());
+    }
+    let (mut file, current) = open(record)?;
+    if !matches_file(record, &current) {
+        return Err(CHANGED.into());
+    }
+    let len = p["length"].as_u64().filter(|n| *n <= 65536).ok_or(IO)?;
+    let offset = p["offset"].as_u64().ok_or(IO)?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .map_err(|_| IO)?;
+    let mut bytes = vec![0; len as usize];
+    file.read_exact(&mut bytes).map_err(|_| IO)?;
+    Ok(json!(
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_only_never_grants_a_read_or_upload_listener() {
+        let path = std::env::temp_dir().join(id());
+        std::fs::write(&path, b"ABCDE").unwrap();
+        let (_, meta) = open(&json!({"path":path})).unwrap();
+        let mut session = Session::default();
+        session.workspaces.insert("workspace".into());
+        let binding = expose(&mut session, "workspace", meta);
+        let token = text(&binding, "token");
+        let mut bindings = json!({"files":{"binary":token},"request":"test"});
+        let read = json!({"slot":"binary","offset":1,"length":3});
+        let input = json!({"item":{"request":{"mode":"Binary","payload":{"source":"File"}}},"transfer":{"request":"test","id":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee","files":{"binary":{"source":"binary","token":token}}}});
+        let plan = json!({"payload":{"segments":[{"file":"binary"}]}});
+        assert!(read_attachment(&session, "workspace", &read, &bindings).is_err());
+        assert!(
+            prepare(&mut session, "workspace", &input, &plan)
+                .unwrap()
+                .lock()
+                .unwrap()
+                .upload_only
+        );
+        let rec = &mut session.files.selected.get_mut(token).unwrap().1;
+        rec["slot"] = json!("test:binary");
+        rec["readable"] = json!(true);
+        assert_eq!(
+            read_attachment(&session, "workspace", &read, &bindings).unwrap(),
+            "424344"
+        );
+        assert!(
+            !prepare(&mut session, "workspace", &input, &plan)
+                .unwrap()
+                .lock()
+                .unwrap()
+                .upload_only
+        );
+        bindings["request"] = json!("another");
+        assert!(read_attachment(&session, "workspace", &read, &bindings).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn zero_byte_binding_is_scoped_and_changes_block_replay() {
         let path = std::env::temp_dir().join(id());

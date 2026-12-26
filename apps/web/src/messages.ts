@@ -1,5 +1,284 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "Current Windows session": [
+    "Sessão atual do Windows",
+    "現在の Windows セッション",
+  ],
+  Connection: ["Conexão", "接続"],
+  Profile: ["Perfil", "プロファイル"],
+  "New connection": ["Nova conexão", "新規接続"],
+  Driver: ["Driver", "ドライバー"],
+  "Client certificate": ["Certificado do cliente", "クライアント証明書"],
+  "Proxy profile": ["Perfil de proxy", "プロキシプロファイル"],
+  "Private key": ["Chave privada", "秘密鍵"],
+  "Execution host": ["Local de execução", "実行場所"],
+  Database: ["Banco de dados", "データベース"],
+  Port: ["Porta", "ポート"],
+  Host: ["Host", "ホスト"],
+  "Read/write": ["Leitura e escrita", "読み書き"],
+  "Test connection": ["Testar conexão", "接続テスト"],
+  Field: ["Campo", "項目"],
+  "Share definition": ["Compartilhar definição", "定義を共有"],
+  "Delete shared definition": [
+    "Excluir definição compartilhada",
+    "共有定義を削除",
+  ],
+  Bypass: ["Ignorar proxy para", "除外ドメイン"],
+  Direct: ["Direto", "直接"],
+  Deleted: ["Excluído", "削除済み"],
+  "Approve pairing in TGAM Desktop.": [
+    "Autorize o pareamento no TGAM Desktop.",
+    "TGAM Desktop でペアリングを承認してください。",
+  ],
+  "Pair TGAM Desktop to use local files, databases, proxies and client certificates.":
+    [
+      "Pareie o TGAM Desktop para usar arquivos locais, bancos de dados, proxies e certificados de cliente.",
+      "ファイル、データベース、プロキシ、クライアント証明書を使用するには TGAM Desktop とペアリングしてください。",
+    ],
+  "Connection succeeded.": ["Conexão bem-sucedida.", "接続に成功しました。"],
+  "Credentials and file selections stay in your local Vault. Shared profiles publish connection settings to this workspace.":
+    [
+      "Credenciais e arquivos selecionados ficam no cofre local. Perfis compartilhados publicam as configurações de conexão neste espaço de trabalho.",
+      "認証情報とファイルの選択はローカルの保管庫に保存されます。共有プロファイルの接続設定はワークスペースに公開されます。",
+    ],
+  "Workspace definition changed. Review and save to apply it locally.": [
+    "A definição mudou no espaço de trabalho. Revise e salve para aplicá-la localmente.",
+    "ワークスペースの定義が変更されました。確認して保存するとローカルに反映されます。",
+  ],
+  "That name is already in use.": [
+    "Esse nome já está em uso.",
+    "その名前は使用中です。",
+  ],
+  "Proxies and client certificates require Desktop or the Local Connector.": [
+    "Proxies e certificados do cliente exigem o Desktop ou o Conector Local.",
+    "プロキシとクライアント証明書にはデスクトップまたはローカルコネクターが必要です。",
+  ],
+  "Local Connector unavailable. Install and start TGAM Desktop.": [
+    "Conector local indisponível. Instale e inicie o TGAM Desktop.",
+    "ローカルコネクターを使用できません。TGAM Desktop をインストールして起動してください。",
+  ],
+  "Local Connector unavailable. Reconnect this tab. The operation was not replayed.":
+    [
+      "Conector local indisponível. Reconecte esta aba. A operação não foi repetida.",
+      "ローカルコネクターを使用できません。このタブを再接続してください。操作は再実行されませんでした。",
+    ],
+  "Cookie storage unavailable.": [
+    "Armazenamento de cookies indisponível.",
+    "Cookie を保存できません。",
+  ],
+  "api.example.org, api.example.com": [
+    "api.example.org, api.example.com",
+    "api.example.org, api.example.com",
+  ],
+  "Local Connector": ["Conector local", "ローカルコネクター"],
+  "Invalid cookie.": ["Cookie inválido.", "Cookie が無効です。"],
+  "Cookie manager": ["Gerenciador de cookies", "Cookie マネージャー"],
+  "Disable automatic cookies for this request": [
+    "Desativar cookies automáticos nesta requisição",
+    "このリクエストの自動 Cookie 処理を無効にする",
+  ],
+  "Automatic cookies on this device": [
+    "Cookies automáticos neste dispositivo",
+    "このデバイスで Cookie を自動処理",
+  ],
+  "Keep this jar in local storage between sessions": [
+    "Manter estes cookies no armazenamento local entre sessões",
+    "セッション終了後もこの Cookie をローカルストレージに保存",
+  ],
+  "Cookies belong to this workspace, environment, execution host and account. Persistent cookies remain in this browser profile after sign-out.":
+    [
+      "Os cookies pertencem a este espaço de trabalho, ambiente, host de execução e conta. Cookies persistentes permanecem no perfil deste navegador após sair.",
+      "Cookie はワークスペース、環境、実行ホスト、アカウントごとに分離されます。永続 Cookie はサインアウト後もブラウザーのプロファイルに残ります。",
+    ],
+  "Script access to stored cookies": [
+    "Acesso dos scripts aos cookies armazenados",
+    "保存済み Cookie へのスクリプトアクセス",
+  ],
+  "Current domain only": ["Somente domínio atual", "現在のドメインのみ"],
+  "Cookie URL": ["URL do cookie", "Cookie URL"],
+  "Set-Cookie lines": ["Linhas Set-Cookie", "Set-Cookie 行"],
+  Console: ["Console", "コンソール"],
+  Severity: ["Severidade", "重大度"],
+  "Search console": ["Pesquisar no console", "コンソールを検索"],
+  "Session only": ["Apenas nesta sessão", "このセッションのみ"],
+  "Keep on this device": ["Manter neste dispositivo", "このデバイスに保存"],
+  "Retention (days)": ["Retenção (dias)", "保存期間（日）"],
+  "Size limit (KiB)": ["Limite de tamanho (KiB)", "サイズ制限 (KiB)"],
+  "Console storage unavailable.": [
+    "Armazenamento do console indisponível.",
+    "コンソールを保存できません。",
+  ],
+  Snippets: ["Trechos de código", "スニペット"],
+  "Search snippets": ["Pesquisar trechos", "スニペットを検索"],
+  Phase: ["Fase", "フェーズ"],
+  "Editable placeholders": ["Campos editáveis", "編集可能なプレースホルダー"],
+  "Delete snippet?": ["Excluir trecho?", "スニペットを削除しますか？"],
+  "Invalid script snippet.": [
+    "Trecho de código inválido.",
+    "無効なスニペットです。",
+  ],
+  "A snippet already uses this name.": [
+    "Um trecho já usa este nome.",
+    "この名前はすでに使用されています。",
+  ],
+  "Use variable references for secrets. Literal values are saved with this item.":
+    [
+      "Use referências de variáveis para segredos. Valores literais são salvos com este item.",
+      "シークレットには変数を使ってください。直接入力した値はこの項目と一緒に保存されます。",
+    ],
+  "Signing parameters": ["Parâmetros de assinatura", "署名パラメーター"],
+  "The endpoint did not return OAuth credentials.": [
+    "O endpoint não retornou credenciais OAuth.",
+    "エンドポイントから OAuth 認証情報を取得できませんでした。",
+  ],
+  "Invalid authorization URL.": [
+    "URL de autorização inválida.",
+    "認可 URL が無効です。",
+  ],
+  "Obtain OAuth 1.0a credentials": [
+    "Obter credenciais OAuth 1.0a",
+    "OAuth 1.0a 認証情報を取得",
+  ],
+  "Temporary credentials URL": [
+    "URL das credenciais temporárias",
+    "一時認証情報 URL",
+  ],
+  "Open authorization URL": ["Abrir URL de autorização", "認可 URL を開く"],
+  "OAuth verifier": ["Verificador OAuth", "OAuth 検証コード"],
+  "Access token URL": ["URL do token de acesso", "アクセストークン URL"],
+  "Exchange verifier": ["Trocar verificador", "検証コードを交換"],
+  "Request temporary credentials": [
+    "Solicitar credenciais temporárias",
+    "一時認証情報をリクエスト",
+  ],
+  "Copy these credentials to personal variables before leaving this editor.": [
+    "Copie estas credenciais para variáveis pessoais antes de sair deste editor.",
+    "このエディターを閉じる前に認証情報を個人変数にコピーしてください。",
+  ],
+  "Token secret": ["Segredo do token", "トークンシークレット"],
+  "cdn.example.org": ["cdn.example.org", "cdn.example.org"],
+  "Invalid visualization domains.": [
+    "Domínios de visualização inválidos.",
+    "可視化のドメインが無効です。",
+  ],
+  "External scripts can read and share the visualization data.": [
+    "Scripts externos podem ler e compartilhar os dados da visualização.",
+    "外部スクリプトは可視化データを読み取って共有できます。",
+  ],
+  Unrestricted: ["Sem restrições", "制限なし"],
+  "Selected domains": ["Domínios selecionados", "指定ドメイン"],
+  "External resources": ["Recursos externos", "外部リソース"],
+  "Visualization resources": ["Recursos de visualização", "可視化リソース"],
+  Visualize: ["Visualizar", "視覚化"],
+  "Script memory (MiB)": [
+    "Memória do script (MiB)",
+    "スクリプトのメモリ (MiB)",
+  ],
+  "Concurrent requests per script": [
+    "Requisições simultâneas por script",
+    "スクリプトごとの同時リクエスト数",
+  ],
+  "GraphQL query": ["Consulta GraphQL", "GraphQL クエリ"],
+  "GraphQL variables": ["Variáveis GraphQL", "GraphQL 変数"],
+  "GraphQL operation": ["Operação GraphQL", "GraphQL 操作"],
+  "Select an operation": ["Selecione uma operação", "操作を選択してください"],
+  "Variables must be a JSON object.": [
+    "As variáveis devem ser um objeto JSON.",
+    "変数には JSON オブジェクトを指定してください。",
+  ],
+
+  Packages: ["Pacotes", "パッケージ"],
+  "Database Connections": ["Conexões de banco de dados", "データベース接続"],
+  "Search npm": ["Pesquisar no npm", "npm で検索"],
+  "Package name": ["Nome do pacote", "パッケージ名"],
+  "Lock version": ["Fixar versão", "バージョンをロック"],
+  "Update unlocked": ["Atualizar não fixados", "ロック解除済みを更新"],
+  "Package versions": ["Versões do pacote", "パッケージバージョン"],
+  "Package cache (MiB)": [
+    "Cache de pacotes (MiB)",
+    "パッケージキャッシュ (MiB)",
+  ],
+  "Downloaded bundles": ["Pacotes baixados", "ダウンロードしたバンドル"],
+  "Revision history": ["Histórico de revisões", "リビジョン履歴"],
+  "Restore revision": ["Restaurar revisão", "リビジョンを復元"],
+  "Import manifest and lockfile": [
+    "Importar manifesto e arquivo de bloqueio",
+    "マニフェストとロックファイルを読み込む",
+  ],
+  "Export manifest and lockfile": [
+    "Exportar manifesto e arquivo de bloqueio",
+    "マニフェストとロックファイルを書き出す",
+  ],
+  "Package preview": ["Prévia de pacotes", "パッケージのプレビュー"],
+  "Direct dependencies": ["Dependências diretas", "直接依存"],
+  "Locked dependencies": ["Dependências fixadas", "ロックされた依存関係"],
+  "Package changes apply to this workspace immediately.": [
+    "As alterações de pacotes se aplicam imediatamente a este espaço de trabalho.",
+    "パッケージの変更はこのワークスペースにすぐ反映されます。",
+  ],
+  "Use synchronous JavaScript packages with JSON arguments and results.": [
+    "Use pacotes JavaScript síncronos com argumentos e resultados JSON.",
+    "引数と結果が JSON 形式の同期 JavaScript パッケージを使用します。",
+  ],
+  "Allow script access": [
+    "Permitir acesso por scripts",
+    "スクリプトに読み取りを許可",
+  ],
+  "Local files require Desktop or the Local Connector.": [
+    "Arquivos locais exigem o Desktop ou o Conector Local.",
+    "ローカルファイルにはデスクトップまたはローカルコネクターが必要です。",
+  ],
+  "Filter rows": ["Filtrar linhas", "行を絞り込む"],
+  "Source data": ["Dados de origem", "元のデータ"],
+  Attempt: ["Tentativa", "試行"],
+  Datasets: ["Conjuntos de dados", "データセット"],
+  "Dataset name": ["Nome do conjunto de dados", "データセット名"],
+  "Import CSV or JSON": ["Importar CSV ou JSON", "CSV または JSON を読み込む"],
+  "Edit rows as a JSON array. CSV import uses the first row as headers.": [
+    "Edite as linhas como uma lista JSON. A primeira linha do CSV define os cabeçalhos.",
+    "行を JSON 配列で編集します。CSV の先頭行をヘッダーとして使用します。",
+  ],
+  "Define datasets on a workspace, collection or folder.": [
+    "Defina conjuntos de dados em um espaço de trabalho, coleção ou pasta.",
+    "ワークスペース、コレクション、フォルダーでデータセットを定義します。",
+  ],
+  "Datasets require TGAM Native JSON.": [
+    "Conjuntos de dados exigem TGAM Native JSON.",
+    "データセットには TGAM Native JSON が必要です。",
+  ],
+  "Invalid dataset. Use a unique name and a JSON array of up to 1048576 characters.":
+    [
+      "Conjunto de dados inválido. Use um nome único e uma lista JSON de até 1048576 caracteres.",
+      "データセットが無効です。重複しない名前と 1048576 文字以内の JSON 配列を指定してください。",
+    ],
+  "Unresolved script library": [
+    "Biblioteca de scripts não encontrada",
+    "スクリプトライブラリが見つかりません",
+  ],
+  "Script Libraries": ["Bibliotecas de scripts", "スクリプトライブラリ"],
+  "Library name": ["Nome da biblioteca", "ライブラリ名"],
+  "Import JavaScript": ["Importar JavaScript", "JavaScript を読み込む"],
+  "Define libraries on a workspace, collection or folder. Save the owner to share its code.":
+    [
+      "Crie bibliotecas em um espaço de trabalho, coleção ou pasta. Salve o item para compartilhar o código.",
+      "ワークスペース、コレクション、フォルダーでライブラリを作成できます。作成元を保存してコードを共有します。",
+    ],
+  "Assign members to exports. Save the owner to share this library.": [
+    "Atribua os membros a exports. Salve o item para compartilhar a biblioteca.",
+    "exports にメンバーを設定し、作成元を保存してライブラリを共有します。",
+  ],
+  "Choose a unique library name and limit the script to 131072 characters.": [
+    "Use um nome único e limite o script a 131072 caracteres.",
+    "重複しないライブラリ名を指定し、スクリプトは 131072 文字以内にしてください。",
+  ],
+  "Invalid script library.": [
+    "Biblioteca de scripts inválida.",
+    "スクリプトライブラリが無効です。",
+  ],
+  "Script libraries require TGAM Native JSON.": [
+    "Bibliotecas de scripts exigem TGAM Native JSON.",
+    "スクリプトライブラリには TGAM Native JSON が必要です。",
+  ],
   "Clear on save": ["Limpar ao salvar", "保存時に消去"],
   "New value": ["Novo valor", "新しい値"],
   "This personal environment stays encrypted. Publishing a regular value will store the shared copy in plaintext.":
@@ -330,10 +609,6 @@ export const messages = {
     "Associe com um existente",
     "既存のものと関連付ける",
   ],
-  "Asynchronous scripts are unsupported": [
-    "Scripts assíncronos não são suportados",
-    "非同期スクリプトはサポートされていません",
-  ],
   "At the end": ["No final", "最後に"],
   "Attach image": ["Anexar imagem", "画像を添付する"],
   "Attachment exceeds 4 MiB.": [
@@ -400,6 +675,14 @@ export const messages = {
   "Authorized · Expiry unknown": [
     "Autorizado · Data de vencimento desconhecida",
     "認可済み · 有効期限不明",
+  ],
+  "Decode compressed response preview": [
+    "Descomprimir prévia da resposta",
+    "圧縮されたレスポンスのプレビューを展開",
+  ],
+  "Could not decode preview. Original bytes retained.": [
+    "Não foi possível descomprimir a prévia. Bytes originais mantidos.",
+    "プレビューを展開できません。元のバイトを保持しました。",
   ],
   Auto: ["Automático", "自動"],
   "Auto ·": ["Auto ·", "オート ·"],
@@ -3810,18 +4093,17 @@ export const messages = {
     "Resposta do script não está disponível.",
     "スクリプトのレスポンスが取得できませんでした。",
   ],
-  "Script stopped. Check memory, computation, recursion and asynchronous work limits.":
-    [
-      "O script foi interrompido. Verifique os limites de memória, processamento, recursão e operações assíncronas.",
-      "スクリプトが停止しました。メモリ使用量、計算処理、再帰処理、非同期処理の制限値を確認してください。",
-    ],
+  "Script stopped. Check memory, computation and recursion limits.": [
+    "O script foi interrompido. Verifique os limites de memória, processamento e recursão.",
+    "スクリプトが停止しました。メモリ使用量、計算処理、再帰処理の制限値を確認してください。",
+  ],
   "Script timed out.": [
     "O script expirou o tempo limite.",
     "スクリプトがタイムアウトしました。",
   ],
-  "Script timeout must be 1–60 seconds.": [
-    "O tempo de espera para execução do script deve estar entre 1 e 60 segundos.",
-    "スクリプトのタイムアウトは1秒から60秒の範囲で設定する必要があります。",
+  "Script timeout must be 1–3600 seconds.": [
+    "O tempo de espera para execução do script deve estar entre 1 e 3600 segundos.",
+    "スクリプトのタイムアウトは1秒から3600秒の範囲で設定する必要があります。",
   ],
   "Script timeout per phase (s)": [
     "Tempo limite de execução do script por fase (s)",
@@ -4234,15 +4516,6 @@ export const messages = {
     "O TGAM exige verificação TLS.",
     "TGAMではTLS認証が必要です。",
   ],
-  "TGAM runs scripts synchronously and has no timers. Delayed callbacks cannot run.":
-    [
-      "O TGAM executa scripts de forma sincronizada e não possui temporizadores. As chamadas de retorno com atraso não podem ser executadas.",
-      "TGAMはスクリプトを同期して実行し、タイマーは搭載されていません。遅延されたコールバックは実行できません。",
-    ],
-  "TGAM runs synchronous scripts only.": [
-    "O TGAM executa apenas scripts síncronos.",
-    "TGAMでは同期スクリプトのみが実行されます。",
-  ],
   "TLS failed. Check the certificate, hostname and protocol.": [
     "Falha no TLS. Verifique o certificado, o nome da host e o protocolo.",
     "TLSに失敗しました。証明書、ホスト名、プロトコルを確認してください。",
@@ -4424,10 +4697,6 @@ export const messages = {
   "Type of": ["Tipo de", "タイプ"],
   "URL differences": ["Diferenças de URL", "URLの違い"],
   "URL using qryParams": ["URL utilizando qryParams", "qryParamsを使用したURL"],
-  "UUID limit reached for this send": [
-    "O limite de UUIDs foi atingido para este envio",
-    "この送信ではUUIDの上限に達しました",
-  ],
   "Unassigned Environments": ["Ambientes Não Atribuídos", "未割り当て環境"],
   "Unassigned environments": ["Ambientes não atribuídos", "未割り当て環境"],
   Unavailable: ["Não disponível", "利用不可"],

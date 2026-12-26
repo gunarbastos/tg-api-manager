@@ -16,7 +16,7 @@ COPY common/api common/api
 RUN node tools/build-guest.mjs
 
 FROM wasm AS worker
-COPY --from=deps /app/dist/scripts/guest.js dist/scripts/
+COPY --from=deps /app/dist/scripts/guest.js /app/dist/scripts/modules.bin dist/scripts/
 COPY common/engine common/engine
 RUN cargo build --manifest-path common/engine/Cargo.toml --locked --release
 

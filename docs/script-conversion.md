@@ -6,6 +6,10 @@ shows the phase, expression and explanation for each warning. Warnings do
 not prevent import. The original is stored
 alongside the converted hook. TGAM runs enabled hooks on Send.
 
+For behavior across clients, see the [HTTP scripting capability review](scripting-capabilities.md).
+It covers phase, lifetime, duplicate handling and other differences that can
+change the result of a translated script.
+
 ## Translation matrix
 
 The rows below describe the syntax the converter recognizes. The two vendor
@@ -68,7 +72,7 @@ these chains. The converter accepts the linking words `is`, `to`, `have` and
   API names and phase restrictions. A successful check cannot verify dynamic
   method names, shadowed variables, inferred types, data availability, or
   complete behavior in the source client.
-- Timers, async execution, network calls, arbitrary modules, workflow jumps,
+- Network calls, arbitrary modules, workflow jumps,
   additional Moment operations and other assertion chains require manual
   work. Warnings do not block import. Unsupported code can fail on Send.
 - Threat classification is deferred until after 1.0. Syntax checks cannot

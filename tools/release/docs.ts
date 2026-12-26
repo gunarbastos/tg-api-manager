@@ -19,6 +19,16 @@ const keys = [
   "tests",
   "payload",
   "editor",
+  "scheduling",
+  "inspection",
+  "data",
+  "libraries",
+  "calls",
+  "signing",
+  "crypto",
+  "cookie-jar",
+  "packages",
+  "console",
 ];
 const escape = (s: string) =>
   s

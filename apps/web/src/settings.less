@@ -361,3 +361,38 @@ dialog:has(.settings) {
     min-width: 120px;
   }
 }
+
+.settings .package-manager {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+  p {
+    margin: 0;
+  }
+  .line {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  input,
+  select {
+    max-width: 100%;
+  }
+  input:not([type]) {
+    flex: 1;
+  }
+  small {
+    color: var(--ui-muted);
+  }
+  summary {
+    cursor: pointer;
+  }
+  [role="alert"] {
+    color: var(--ui-error);
+  }
+}

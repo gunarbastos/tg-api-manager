@@ -1,5 +1,7 @@
 import {
   field,
+  signed,
+  type SignedMode,
   type Field,
   type Definition,
   type Entry,
@@ -111,7 +113,25 @@ export function effective(chain: (Entry | Item)[]) {
 }
 export class PreparationError extends Error {}
 import { buildPayload } from "./payload.js";
+interface Signing {
+  mode: SignedMode;
+  options: Record<string, unknown>;
+}
 export interface Prepared {
+  fileAuth?: {
+    mode: "aws" | "digest" | "hawk" | "edgegrid";
+    algorithm: string;
+    payload: string;
+    signature: string;
+    message: string;
+    canonical?: string;
+    key?: string;
+    content?: string;
+    limit?: number;
+  };
+  signing?: Signing;
+  negotiate?: Signing;
+  oauthOverride?: { placement?: "query" | "header"; prefix?: string };
   payload?: ReturnType<typeof buildPayload>;
   address: string;
   method: Method;
@@ -127,6 +147,7 @@ export function prepare(
   literal = false,
   used?: (key: string, value: string) => void,
   credentialUsed?: (v: string) => void,
+  windowsSession = false,
 ): Prepared {
   const d = item.request;
   const values = new Map<string, string>();
@@ -163,8 +184,40 @@ export function prepare(
     substitute(row.key),
     substitute(row.value),
   ]);
+  if (
+    d.mode === "GraphQL" &&
+    !pairs.some(([key]) => key.toLowerCase() === "content-type") &&
+    ![...parents, item].some((e) =>
+      e.settings.headers.some(
+        (h) =>
+          h.enabled && h.suppress && h.key.toLowerCase() === "content-type",
+      ),
+    )
+  )
+    pairs.push(["Content-Type", "application/json"]);
   const a = auth?.config;
-  if (a?.mode === "OAuth 2.0") {
+  const extra: Pick<Prepared, "signing"> = {};
+  if (a && signed(a.mode)) {
+    let options: unknown;
+    try {
+      options =
+        a.mode === "NTLM" && windowsSession
+          ? { current: true }
+          : (JSON.parse(a.value, (_key: string, value: unknown) =>
+              typeof value === "string" ? substitute(value) : value,
+            ) as unknown);
+    } catch (e) {
+      if (e instanceof PreparationError) throw e;
+      throw new PreparationError("Invalid authentication settings.");
+    }
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new PreparationError("Invalid authentication settings.");
+    extra.signing = {
+      mode: a.mode,
+      options: options as Record<string, unknown>,
+    };
+  }
+  if (a?.mode === "OAuth 2.0" || extra.signing) {
     for (let i = pairs.length - 1; i >= 0; i--)
       if (pairs[i]?.[0].toLowerCase() === "authorization") pairs.splice(i, 1);
   } else if (a && a.mode !== "No Auth" && a.mode !== "Inherit") {
@@ -211,6 +264,7 @@ export function prepare(
     );
     try {
       return {
+        ...extra,
         address,
         method: d.method,
         headers: pairs,
@@ -245,7 +299,7 @@ export function prepare(
     }
     body = literal ? text : substitute(text);
   }
-  return { address, method: d.method, headers: pairs, body };
+  return { ...extra, address, method: d.method, headers: pairs, body };
 }
 
 // Only values referenced by the active template belong in the preparation call.
@@ -271,6 +325,7 @@ export function referencedTemporary(
     scan(row.value);
   }
   const a = auth?.config;
+  if (a && signed(a.mode)) scan(a.value);
   if (a && ["Basic", "API key", "Bearer token"].includes(a.mode)) {
     if (a.mode !== "Bearer token") scan(a.key);
     scan(a.value);

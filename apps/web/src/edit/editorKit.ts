@@ -1,3 +1,4 @@
+import { StreamLanguage } from "@codemirror/language";
 import { tr, locale, scriptLocale, editorPhrases } from "../i18n";
 import {
   EditorState,
@@ -75,6 +76,25 @@ function marks(pattern: RegExp, kind: string) {
   );
 }
 const languages: Record<string, () => Extension> = {
+  GraphQL: () =>
+    StreamLanguage.define({
+      token(stream) {
+        if (stream.eatSpace()) return null;
+        if (stream.match(/#.*/)) return "comment";
+        if (stream.match(/"(?:[^"\\]|\\.)*"/)) return "string";
+        if (
+          stream.match(
+            /(?:mutation|query|fragment|subscription|on|true|false|null)\b/,
+          )
+        )
+          return "keyword";
+        if (stream.match(/[$@]\w+/)) return "variableName";
+        if (stream.match(/-?\d+(?:\.\d+)?/)) return "number";
+        if (stream.match(/\w+/)) return "propertyName";
+        stream.next();
+        return null;
+      },
+    }),
   JSON: () => json(),
   JavaScript: () => javascript(),
   HTML: () => html({ autoCloseTags: options.tags }),
@@ -121,7 +141,7 @@ export function kit(
   live: boolean,
   unit: string,
   execute: (s: string, v: EditorView) => boolean,
-  go: (id: string) => void,
+  go: (id: string, library?: string) => void,
 ) {
   const p = options;
   // Capture a selection before the browser mutates contenteditable. Some
@@ -257,7 +277,12 @@ export function kit(
         EditorState.languageData.of(() => [
           {
             autocomplete: (ctx: Parameters<typeof suggestions>[0]) =>
-              suggestions(ctx, vars ?? [], phase, lang),
+              suggestions(
+                ctx,
+                vars ?? Object.assign([], { libraries: [] }),
+                phase,
+                lang,
+              ),
           },
         ]),
         autocompletion({
@@ -300,6 +325,22 @@ export function kit(
                       new CustomEvent("tgam-help", { detail: m[0] }),
                     );
                   dom.append(link);
+                }
+                if (m[0] === "tgam.library" && vars) {
+                  const call = /^\(\s*(["'])([^"'\\]+)\1/.exec(
+                    line.text.slice(m.index + m[0].length),
+                  );
+                  if (call)
+                    for (const lib of vars.libraries.filter(
+                      (row) => row.name === call[2],
+                    )) {
+                      const open = document.createElement("button");
+                      open.textContent = lib.owner + " · " + lib.name;
+                      open.onclick = () => {
+                        go(lib.id, lib.name);
+                      };
+                      dom.append(open);
+                    }
                 }
                 for (const r of rows ?? []) {
                   const b = document.createElement("button");

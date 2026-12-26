@@ -17,6 +17,7 @@ import {
   type Definition,
   type Field,
   type Settings,
+  signed,
 } from "../../../../common/api/rest";
 import type { Snapshot, Unit } from "../../../../common/api/interchange";
 import { hierarchy, publish, type PublicationReporter } from "./spec";
@@ -130,7 +131,15 @@ export function selectItems(
       warn(u.name + " · Parent omitted.", u.id);
     }
     if (opts.omit.includes("Variables")) settings.variables = [];
-    if (opts.omit.includes("Scripts")) delete settings.scripts;
+    if (opts.omit.includes("Scripts")) {
+      delete settings.scripts;
+      delete settings.libraries;
+      delete settings.datasets;
+    } else if (settings.libraries?.length && opts.format !== nativeFormat) {
+      warn(u.name + " · Script libraries require TGAM Native JSON.", u.id);
+    }
+    if (settings.datasets?.length && opts.format !== nativeFormat)
+      warn(u.name + " · Datasets require TGAM Native JSON.", u.id);
     if (opts.omit.includes("OAuth") && settings.auth.mode === "OAuth 2.0") {
       settings.auth = { mode: "No Auth", key: "", value: "", query: false };
       (settings.book ??= {}).unsupportedAuth = "OAuth configuration omitted";
@@ -203,8 +212,11 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
       rq,
     ),
     form = mapped(d.form, rq);
-  const language =
-    d.mode === "JSON" ? "json" : d.mode === "XML" ? "xml" : "text";
+  const language = ["GraphQL", "JSON"].includes(d.mode)
+    ? "json"
+    : d.mode === "XML"
+      ? "xml"
+      : "text";
   if (rq)
     return {
       method: d.method,
@@ -221,7 +233,7 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
         media ||
         (d.mode === "Form"
           ? "application/x-www-form-urlencoded"
-          : d.mode === "JSON"
+          : ["GraphQL", "JSON"].includes(d.mode)
             ? "application/json"
             : d.mode === "XML"
               ? "application/xml"
@@ -322,7 +334,9 @@ function foreign(
       "Bearer token": "bearer",
       "OAuth 2.0": "oauth2",
     } as const;
-    const type = authMap[a.mode];
+    if (signed(a.mode))
+      issues.push(u.name + " · " + a.mode + " requires TGAM Native JSON.");
+    const type = signed(a.mode) ? "noauth" : authMap[a.mode];
     let config: Obj =
       type === "basic"
         ? { username: a.key, password: a.value }

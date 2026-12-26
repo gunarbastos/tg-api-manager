@@ -1,3 +1,6 @@
+import { Visualizations, visualizations } from "./visualizer";
+import { GraphqlBody } from "./GraphqlBody";
+import { resultText } from "./script-results";
 import { tr, labelText, formatNumber } from "./i18n";
 import { account } from "./account-preferences";
 import { copyText, decide } from "./feedback";
@@ -15,6 +18,7 @@ import {
   methods,
   bodyModes,
   authModes,
+  signed,
   type Field,
   type Definition,
   type Settings,
@@ -397,7 +401,9 @@ export function Headers({
     </>
   );
 }
+import { SignedEditor, authDefaults, type AuthContext } from "./SignedEditor";
 export function Auth({
+  context,
   settings,
   parents,
   change,
@@ -407,6 +413,7 @@ export function Auth({
   parents: Entry[];
   change: (s: Partial<Settings>) => void;
   collection: boolean;
+  context?: AuthContext;
 }) {
   const a = settings.auth;
   const inherited = effective(parents).auth;
@@ -423,7 +430,7 @@ export function Auth({
             patch({
               mode: e.target.value as typeof a.mode,
               key: "",
-              value: "",
+              value: signed(e.target.value) ? authDefaults(e.target.value) : "",
               query: false,
             });
           }}
@@ -469,7 +476,18 @@ export function Auth({
           />
         </label>
       )}
-      {a.mode !== "OAuth 2.0" &&
+      {signed(a.mode) && (
+        <SignedEditor
+          mode={a.mode}
+          value={a.value}
+          context={context}
+          set={(value) => {
+            patch({ value });
+          }}
+        />
+      )}
+      {!signed(a.mode) &&
+        a.mode !== "OAuth 2.0" &&
         a.mode !== "Inherit" &&
         a.mode !== "No Auth" && (
           <>
@@ -600,6 +618,14 @@ export function Body({
           change={change}
           context={context}
         />
+      ) : d.mode === "GraphQL" ? (
+        <GraphqlBody
+          body={d.body}
+          change={(body) => {
+            change({ body });
+          }}
+          id={editorId}
+        />
       ) : d.mode === "None" ? (
         <p className="note">{tr("This request has no active body.")}</p>
       ) : d.mode === "Form" ? (
@@ -646,6 +672,7 @@ export function ResponseView({
       ),
     [result],
   );
+  const views = visualizations(report);
   const [choice, select] = useState<{ result: Result; tab: string }>();
   const tab =
     choice?.result === result
@@ -683,6 +710,9 @@ export function ResponseView({
           }
         >
           HTTP {result.status}
+          {result.authentication && (
+            <span>{" · " + result.authentication}</span>
+          )}
           {report?.verdict && (
             <span title={report.verdict.reason}>
               {" "}
@@ -694,6 +724,9 @@ export function ResponseView({
           )}
         </b>
         <small>
+          {result.decoding === "failed"
+            ? tr("Could not decode preview. Original bytes retained.") + " "
+            : ""}
           {formatNumber(result.elapsed)}
           {" " + tr("ms ·") + " "}
           {formatNumber(result.bytes)} B{" "}
@@ -751,6 +784,16 @@ export function ResponseView({
               : ""}
           </button>
         )}
+        {views.length > 0 && (
+          <button
+            aria-pressed={tab === "Visualize"}
+            onClick={() => {
+              select({ result, tab: "Visualize" });
+            }}
+          >
+            {tr("Visualize")}
+          </button>
+        )}
         {["Hex", "Sent request"]
           .filter((k) => (k === "Hex" ? !!result.raw : !!result.trace))
           .map((k) => (
@@ -771,9 +814,17 @@ export function ResponseView({
             title={tr("Copy displayed content")}
             onClick={() => {
               void copyText(
-                report && tab === "Scripts"
-                  ? report.events.map((e) => e.message).join("\n")
-                  : text,
+                tab === "Visualize"
+                  ? views.map((v) => resultText(v.view)).join("\n")
+                  : report && tab === "Scripts"
+                    ? report.events
+                        .map((e) =>
+                          e.result
+                            ? e.message + "\n" + resultText(e.result)
+                            : e.message,
+                        )
+                        .join("\n")
+                    : text,
               );
             }}
           >
@@ -793,7 +844,9 @@ export function ResponseView({
           )}
         </span>
       </div>
-      {report && tab === "Scripts" ? (
+      {tab === "Visualize" ? (
+        <Visualizations entries={views} />
+      ) : report && tab === "Scripts" ? (
         <ReportView report={report} />
       ) : hex && result.raw ? (
         <Hex key={tab} value={text} />

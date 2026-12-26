@@ -1,3 +1,15 @@
+import { TargetJar } from "../../../common/api/target-cookies.js";
+import type { SnippetCommand } from "../../../common/api/snippets.js";
+import { snippets } from "./snippets.js";
+import { aws, oauthOverride, signPrepared } from "./signing.js";
+import {
+  cryptoOperation,
+  object,
+  text as cryptoText,
+} from "./script-crypto.js";
+import { publicProfile } from "./local-connections.js";
+import { packages } from "./packages.js";
+import type { PackageRequest } from "../../../common/api/packages.js";
 import { secureChange } from "./secure-change.js";
 import { dismiss, dismissed, expireDismissals } from "./swagger-dismissals.js";
 import {
@@ -23,7 +35,7 @@ import {
   type EnvironmentSelection,
 } from "../../../common/api/environments.js";
 import { Job, transfers } from "./transfers.js";
-import type { Readable } from "node:stream";
+
 import { snapshot, applyImport, undoImport } from "./interchange.js";
 import type {
   ImportPlan,
@@ -54,7 +66,8 @@ import {
   Problem,
   uuid,
 } from "./library.js";
-import { readValues, storeValue } from "./personal.js";
+import { readValues, storeValue, commitOverrides } from "./personal.js";
+import { decodePreview } from "./script-codec.js";
 import { execute } from "./execute.js";
 import {
   methods,
@@ -136,6 +149,74 @@ export function restRoutes(
       return result;
     });
   }
+  app.post<{ Params: Params; Body: SnippetCommand | null }>(
+    path + "/snippets",
+    large,
+    async (req, reply) => {
+      const command = req.body;
+      if (
+        automated(req) ||
+        !command ||
+        (command.action !== "list" &&
+          (typeof command.snippet !== "object" ||
+            Object.is(command.snippet, null)))
+      )
+        unavailable();
+      reply.header("Cache-Control", "no-store");
+      return scoped(
+        req,
+        command.action === "list"
+          ? "read"
+          : command.snippet.shared
+            ? "write"
+            : "personal",
+        (c) => snippets(c, command),
+      );
+    },
+  );
+  app.post<{ Params: Params; Body: PackageRequest | null }>(
+    path + "/packages",
+    large,
+    async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      if (
+        !req.body ||
+        (automated(req) && !["pin", "bundle"].includes(req.body.action))
+      )
+        unavailable();
+      return packages((mode, run) => scoped(req, mode, run), req.body);
+    },
+  );
+  const connections = async (db: PoolClient, w: string) =>
+    (
+      await db.query<{ profile: Record<string, string> }>(
+        "SELECT profile FROM local_connections WHERE workspace_id=$1 ORDER BY name",
+        [w],
+      )
+    ).rows.map((r) => r.profile);
+  app.get<{ Params: Params }>(path + "/connections", async (req) =>
+    scoped(req, "read", ({ db, w }) => connections(db, w)),
+  );
+  app.post<{
+    Params: Params;
+    Body: { profile: unknown; remove?: boolean } | null;
+  }>(path + "/connections", async (req) =>
+    scoped(req, "write", async ({ db, w }) => {
+      if (!req.body) unavailable();
+      const profile = publicProfile(req.body.profile);
+      if (req.body.remove)
+        await db.query(
+          "DELETE FROM local_connections WHERE workspace_id=$1 AND name=$2",
+          [w, profile.name],
+        );
+      else
+        await db.query(
+          "INSERT INTO local_connections(workspace_id,name,profile) VALUES($1,$2,$3) ON CONFLICT(workspace_id,name) DO UPDATE SET profile=excluded.profile",
+          [w, profile.name, profile],
+        );
+      return { ok: true };
+    }),
+  );
   app.post<{ Params: Params; Body: Item }>(
     path + "/validate",
     { bodyLimit: 32 * 1024 * 1024 },
@@ -215,7 +296,12 @@ export function restRoutes(
     req.raw.on("aborted", () => {
       controller.abort();
     });
-    if (b.payload !== undefined) throw new Problem("Invalid preview payload.");
+    if (
+      b.payload !== undefined ||
+      b.negotiate !== undefined ||
+      b.signing !== undefined
+    )
+      throw new Problem("Invalid preview payload.");
     if (b.binary !== undefined) {
       if (typeof b.binary !== "string" || b.body || b.binary.length > 1398104)
         throw new Problem("Invalid preview file.");
@@ -243,6 +329,7 @@ export function restRoutes(
       if (result.truncated)
         throw new Problem("Response too large for preview.", 502);
       delete result.trace;
+      delete result.transfers;
       return result;
     } finally {
       job.close();
@@ -251,12 +338,6 @@ export function restRoutes(
   const jobs = transfers(),
     workers = scriptWorkers();
   const jobPath = path + "/payload/:id";
-  app.addContentTypeParser(
-    "application/octet-stream",
-    (_request, stream, done) => {
-      done(null, stream);
-    },
-  );
   async function jobFor(
     req: FastifyRequest<{ Params: Params }>,
     create = false,
@@ -267,15 +348,8 @@ export function restRoutes(
     workers.touch(session, w, req.params.id);
     return jobs.job(session, w, req.params.id, create);
   }
-  app.post<{ Params: Params; Body: Readable; Querystring: { slot: string } }>(
-    jobPath,
-    async (req, reply) => {
-      if (req.headers["content-type"] !== "application/octet-stream")
-        throw new Problem("Binary upload expected.");
-      await (await jobFor(req, true)).upload(req.query.slot, req.body);
-      return reply.code(204).send();
-    },
-  );
+  // There is deliberately no browser-to-server file staging route. Only
+  // generated content supplied inline by the script travels with a Send.
   app.get<{ Params: Params; Querystring: { download?: string } }>(
     jobPath,
     async (req, reply) => {
@@ -311,6 +385,74 @@ export function restRoutes(
     jobs.stop();
     workers.clear();
   });
+  // A caller supplies a personal variable name, never another account or
+  // a raw key identifier. Return the result only, never key material.
+  app.post<{
+    Params: Params;
+    Body: {
+      environment: string | null;
+      parent: string | null;
+      payload: unknown;
+    };
+  }>(path + "/script-key", large, async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return scoped(req, "read", async ({ db, w, user }) => {
+      const { environment, parent, payload } = req.body;
+      const args = object(payload);
+      if (
+        (environment !== null && !uuid.test(environment)) ||
+        (parent !== null && !uuid.test(parent)) ||
+        automated(req)
+      )
+        unavailable();
+      const ctx = { db, w, user };
+      const tree = await userTree(ctx, req, environment, parent);
+      const env = tree.find(
+        (e) => e.id === environment && e.kind === "environment",
+      );
+      const lineageRows = lineage(tree, parent);
+      if (environment && (!env || !available(env, lineageRows))) unavailable();
+      const values = [
+        ...(env?.personal ? env.settings.variables : []),
+        ...(await readValues(db, master, w, user, environment)),
+      ];
+      function lookup(name: unknown) {
+        if (typeof name !== "string" || !name) unavailable();
+        const row = values.findLast((f) => f.enabled && f.key === name);
+        if (!row) unavailable();
+        return row.value;
+      }
+      if (args.action === "presign") {
+        const method = cryptoText(
+          args.method,
+          "GET",
+        ) as Item["request"]["method"];
+        const address = cryptoText(args.url);
+        if (
+          !methods.includes(method) ||
+          !/^https?:\/\//i.test(address) ||
+          !URL.canParse(address)
+        )
+          throw new Problem("Invalid signing URL or method.");
+        const signedRequest = {
+          address,
+          method,
+          body: cryptoText(args.body),
+          headers: Object.entries(object(args.headers ?? {})).map(
+            ([key, value]): [string, string] => [key, cryptoText(value)],
+          ),
+        };
+        const secretKey =
+          typeof args.secretKey === "string"
+            ? args.secretKey
+            : lookup(object(args.secretKey).personal);
+        aws(signedRequest, { ...args, secretKey, placement: "query" });
+        return signedRequest.address;
+      }
+      const key = Buffer.from(lookup(args.personal)).toString("base64");
+      return cryptoOperation({ ...args, key });
+    });
+  });
   app.post<{ Params: Params; Body: PhaseInput }>(
     path + "/scripts",
     { bodyLimit: 16 * 1024 * 1024 },
@@ -345,16 +487,42 @@ export function restRoutes(
       });
     },
   );
-  app.post<{ Params: Params; Body: Change[] }>(
-    path + "/variables",
-    large,
-    async (req, reply) => {
-      await scoped(req, "write", async ({ db, w }) => {
-        await commitVariables(db, w, req.body, master, automated(req));
-      });
-      return reply.code(204).send();
-    },
-  );
+  app.post<{
+    Params: Params;
+    Body:
+      | Change[]
+      | {
+          shared: Change[];
+          personal: import("../../../common/api/script-personal.js").PersonalChange[];
+          environment: string | null;
+        };
+  }>(path + "/variables", large, async (req, reply) => {
+    const input = req.body;
+    if (Object.is(input, null)) unavailable();
+    const shared = Array.isArray(input) ? input : input.shared;
+    if (!Array.isArray(shared)) throw new Problem("Invalid changes.");
+    await scoped(
+      req,
+      Array.isArray(input) || shared.length ? "write" : "personal",
+      async ({ db, w, user }) => {
+        if (!Array.isArray(input)) {
+          if (automated(req))
+            throw new Problem("Personal changes require an interactive Send.");
+          await commitOverrides(
+            db,
+            master,
+            w,
+            user,
+            input.personal,
+            input.environment,
+          );
+        }
+        if (Array.isArray(input) || shared.length)
+          await commitVariables(db, w, shared, master, automated(req));
+      },
+    );
+    return reply.code(204).send();
+  });
   const oauth = oauthService(app, pool, master);
   async function context(
     req: FastifyRequest<{
@@ -465,7 +633,7 @@ export function restRoutes(
   ): Promise<TlsSettings> {
     const { rows } = await db.query<TlsSettings>(
       `
-      SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", COALESCE((SELECT json_object_agg(item_id,verify)
+      SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", script_memory AS "scriptMemory", script_concurrency AS "scriptConcurrency", COALESCE((SELECT json_object_agg(item_id,verify)
         FROM personal_tls WHERE workspace_id=$1 AND user_id=$2),'{}'::json) AS overrides
       FROM users WHERE id=$2`,
       [w, user],
@@ -498,6 +666,9 @@ export function restRoutes(
       return req.query.settings === "1"
         ? {
             ...data,
+            ...("entries" in data
+              ? { connections: await connections(db, w) }
+              : {}),
             personalStamp: stamp,
             tls: await tls(db, w, user),
             choices:
@@ -800,6 +971,29 @@ export function restRoutes(
             )
               throw new Problem("Set the timeout to 1–3600 seconds.");
             const { item, environment, verify, script } = req.body;
+            validate(item, true);
+            if (!native) {
+              if (
+                item.settings.routing?.proxy ||
+                item.settings.routing?.certificate
+              )
+                throw new Problem(
+                  "Proxies and client certificates require Desktop or the Local Connector.",
+                );
+              const files = req.body.transfer?.files;
+              if (
+                files &&
+                Object.values(files).some(
+                  (f) =>
+                    Object.is(f, null) ||
+                    typeof f.generated !== "string" ||
+                    f.token !== undefined,
+                )
+              )
+                throw new Problem(
+                  "Local files require Desktop or the Local Connector.",
+                );
+            }
             if (script) {
               if (
                 !uuid.test(script.id) ||
@@ -829,7 +1023,6 @@ export function restRoutes(
               );
             if (verify !== undefined && typeof verify !== "boolean")
               throw new Problem("Invalid TLS setting.");
-            validate(item, true);
             const tree = await userTree(
               { db, w, user },
               req,
@@ -873,7 +1066,14 @@ export function restRoutes(
                 ? []
                 : [
                     ...(env?.personal ? env.settings.variables : []),
-                    ...(await readValues(db, master, w, user, environment)),
+                    ...(await readValues(
+                      db,
+                      master,
+                      w,
+                      user,
+                      environment,
+                      script?.personalChanges,
+                    )),
                   ];
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
@@ -882,7 +1082,36 @@ export function restRoutes(
                   if (row.secure && row.value) sensitive.add(row.value);
               for (const row of script?.shared ?? [])
                 if (row.secure && row.value) sensitive.add(row.value);
+              const proxyKeys = (
+                req.body as Execution & { proxyKeys?: unknown }
+              ).proxyKeys;
+              const proxyValues: Record<string, string> = Object.create(
+                null,
+              ) as Record<string, string>;
+              if (native && Array.isArray(proxyKeys) && proxyKeys.length <= 2) {
+                const values = [
+                  ...(script?.hooks || script?.nested
+                    ? script.shared
+                    : [
+                        ...parents.flatMap((p) => p.settings.variables),
+                        ...(env?.settings.variables ?? []),
+                      ]),
+                  ...personal,
+                  ...(script?.temporary ?? []),
+                ];
+                for (const key of proxyKeys) {
+                  if (typeof key !== "string") unavailable();
+                  const found = values.findLast(
+                    (v) => v.enabled && v.key === key,
+                  );
+                  if (!found)
+                    throw new Problem("Missing proxy credential variable.");
+                  proxyValues[key] = found.value;
+                  if (found.value) sensitive.add(found.value);
+                }
+              }
               return {
+                ...(native ? { proxyValues } : {}),
                 ...(effective([...parents, item]).auth?.config.mode ===
                 "OAuth 2.0"
                   ? {
@@ -901,8 +1130,15 @@ export function restRoutes(
                 ...tlsPolicy(await tls(db, w, user), parents, verify),
                 ...prepare(
                   item,
-                  script?.hooks ? [] : parents,
-                  script?.hooks
+                  script?.hooks || script?.nested === "inline"
+                    ? []
+                    : script?.nested
+                      ? parents.map((p) => ({
+                          ...p,
+                          settings: { ...p.settings, variables: [] },
+                        }))
+                      : parents,
+                  script?.hooks || script?.nested
                     ? script.shared
                     : env?.personal
                       ? []
@@ -919,6 +1155,17 @@ export function restRoutes(
                   (v) => {
                     sensitive.add(v);
                   },
+                  native &&
+                    [item, ...parents].some(
+                      (source) =>
+                        source.id &&
+                        personal.some(
+                          (f) =>
+                            f.enabled &&
+                            f.key === "tgam.ntlm." + source.id &&
+                            f.value === "session",
+                        ),
+                    ),
                 ),
               };
             } catch (err) {
@@ -931,8 +1178,20 @@ export function restRoutes(
             }
           },
         );
+        signPrepared(prepared, native, sensitive, req.body?.transfer);
         if (req.body) {
           const auth = req.body.item.settings.auth;
+          if (
+            req.body.script?.hooks &&
+            auth.mode === "OAuth 2.0" &&
+            auth.value
+          ) {
+            try {
+              prepared.oauthOverride = oauthOverride(auth.value);
+            } catch {
+              throw new Problem("Invalid OAuth placement or prefix.");
+            }
+          }
           for (const [key, value] of prepared.headers)
             if (
               key.toLowerCase() === "authorization" ||
@@ -980,6 +1239,16 @@ export function restRoutes(
           throw new Problem("Invalid transfer metadata.");
         const files = prepared.payload?.segments.some((s) => "file" in s);
         if (files) {
+          if (
+            prepared.payload?.segments.some(
+              (s) =>
+                "file" in s &&
+                typeof transfer?.files[s.file]?.generated !== "string",
+            )
+          )
+            throw new Problem(
+              "Local files require Desktop or the Local Connector.",
+            );
           const target = URL.parse(prepared.address)?.origin;
           if (!target || target === "null")
             throw new Problem("Invalid file destination.");
@@ -1004,6 +1273,13 @@ export function restRoutes(
           : undefined;
         const start = performance.now();
         try {
+          if (job) {
+            if (capture?.stream && values.length)
+              throw new Problem(
+                "Streaming is unavailable with protected OAuth credentials.",
+              );
+            job.stream = capture?.stream;
+          }
           const original = await execute(
             prepared,
             req.body?.timeout ?? 30,
@@ -1013,12 +1289,26 @@ export function restRoutes(
             true,
             job,
             transfer,
+            req.body?.cookieJar && !req.body.item.settings.disableCookies
+              ? new TargetJar(req.body.cookieJar)
+              : undefined,
           );
-          const { trace, ...originalResponse } = original;
+          if (req.body?.item.settings.decompress) decodePreview(original);
+          const { trace, transfers, cookieUpdates, ...originalResponse } =
+            original;
           if (capture) {
             const captured = mask({ ...originalResponse }, values);
             if (captured.body !== original.body) delete captured.raw;
-            capture(captured);
+            if (transfers) captured.transfers = transfers;
+            else if (trace)
+              captured.redirectStatuses = trace.map((row) => row.status);
+            const spool = job?.response;
+            capture(
+              captured,
+              spool && !values.length
+                ? (offset, length) => spool.range(offset, length)
+                : undefined,
+            );
           }
           // mask replaces headers and strings on the presentation copy.
           const secrets = [...values, ...sensitive];
@@ -1054,6 +1344,7 @@ export function restRoutes(
                 ]),
               };
             });
+          if (cookieUpdates) response.cookieUpdates = cookieUpdates;
           if (!req.body?.script?.hooks) delete response.url;
           return response;
         } catch (e) {

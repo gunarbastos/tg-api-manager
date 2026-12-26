@@ -1,3 +1,4 @@
+import { signed } from "./rest.js";
 import { masked, type Args } from "./mcp.js";
 const sensitive =
   /(?:password|passwd|secret|api[-_ ]?key|authorization|cookie|bearer|token|private[-_ ]?key|credential)/i;
@@ -38,7 +39,8 @@ export function safe(x: unknown, depth = 0): unknown {
   const secret =
     (typeof row.key === "string" && sensitive.test(row.key)) ||
     (typeof row.mode === "string" &&
-      ["Basic", "Bearer token", "API key"].includes(row.mode));
+      (signed(row.mode) ||
+        ["Basic", "Bearer token", "API key"].includes(row.mode)));
   return Object.fromEntries(
     Object.entries(row).map(([k, v]) => {
       if (

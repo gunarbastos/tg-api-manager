@@ -12,13 +12,161 @@ use std::{
     time::{Duration, Instant},
 };
 
+// All script workers in this application share the same sequence.
+fn tick_at(previous: &mut Option<(u64, u16)>, time: u64) -> Option<i64> {
+    let sequence = match *previous {
+        Some((last, _)) if time < last => return Some(-1),
+        Some((last, 4095)) if time == last => return None,
+        Some((last, n)) if time == last => n + 1,
+        _ => 0,
+    };
+    *previous = Some((time, sequence));
+    Some((time * 4096 + u64::from(sequence)) as i64)
+}
+
+fn next_tick() -> i64 {
+    static CLOCK: std::sync::Mutex<Option<(u64, u16)>> = std::sync::Mutex::new(None);
+    loop {
+        {
+            let mut previous = CLOCK.lock().unwrap();
+            let time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if let Some(tick) = tick_at(&mut previous, time) {
+                return tick;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn snowflake_ticks() {
+    let mut previous = None;
+    for n in 0..4096 {
+        assert_eq!(tick_at(&mut previous, 100), Some(409600 + n));
+    }
+    assert_eq!(tick_at(&mut previous, 100), None);
+    assert_eq!(tick_at(&mut previous, 99), Some(-1));
+    assert_eq!(tick_at(&mut previous, 101), Some(413696));
+}
+
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-type Capture = Arc<OnceLock<Value>>;
+type Pipes = (std::process::ChildStdin, std::process::ChildStdout);
+type Reply = mpsc::SyncSender<Result<()>>;
+enum Message {
+    Chunk(String, Reply),
+    End(mpsc::SyncSender<Pipes>),
+}
+#[derive(Clone)]
+pub struct Stream {
+    tx: mpsc::Sender<Message>,
+    directions: Vec<String>,
+}
+impl Stream {
+    fn start(worker: &mut Worker) -> Result<Self> {
+        let mut input = worker.child.stdin.take().ok_or(EXPIRED)?;
+        let mut output = worker.child.stdout.take().ok_or(EXPIRED)?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(&mut output);
+            while let Ok(message) = rx.recv() {
+                match message {
+                    Message::End(done) => {
+                        let _ = done.send((input, output));
+                        break;
+                    }
+                    Message::Chunk(frame, reply) => {
+                        if writeln!(input, "{frame}").is_err() {
+                            break;
+                        }
+                        let mut line = String::new();
+                        if !matches!(reader.read_line(&mut line),Ok(n) if n>0) {
+                            break;
+                        }
+                        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                            break;
+                        };
+                        let _ = reply.send(match value["failure"].as_str() {
+                            Some(reason) => Err(reason.to_owned()),
+                            None => Ok(()),
+                        });
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            tx,
+            directions: worker.directions.clone(),
+        })
+    }
+    pub fn notify(&self, direction: &str, bytes: &[u8], cancel: &Cancel) -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if !self.directions.iter().any(|s| s == direction) {
+            return Ok(());
+        }
+        for chunk in bytes.chunks(65536) {
+            let (done, rx) = mpsc::sync_channel(1);
+            let line = format!(
+                r#"{{"stream":"{}","data":"{}"}}"#,
+                direction,
+                STANDARD.encode(chunk)
+            );
+            self.tx
+                .send(Message::Chunk(line, done))
+                .map_err(|_| EXPIRED)?;
+            let start = Instant::now();
+            loop {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("Request cancelled.".into());
+                }
+                if start.elapsed() > Duration::from_secs(60) {
+                    return Err("Stream listener timed out.".into());
+                }
+                match rx.recv_timeout(Duration::from_millis(20)) {
+                    Ok(result) => {
+                        result?;
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Err(EXPIRED.into()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+    fn finish(self, worker: &mut Worker) -> Result<()> {
+        let (done, rx) = mpsc::sync_channel(1);
+        self.tx.send(Message::End(done)).map_err(|_| EXPIRED)?;
+        let (input, output) = rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| EXPIRED)?;
+        worker.child.stdin = Some(input);
+        worker.child.stdout = Some(output);
+        Ok(())
+    }
+}
+#[derive(Clone, Default)]
+pub struct Capture {
+    data: Arc<OnceLock<(Value, Option<crate::payload::Shared>)>>,
+    stream: Option<Stream>,
+}
+struct Suspension {
+    token: String,
+    pre: bool,
+    deadline: Instant,
+}
+
 pub struct Worker {
     child: Child,
     started: Instant,
+    directions: Vec<String>,
     capture: Option<Capture>,
     retried: bool,
+    pending: Option<Suspension>,
+    source: Option<crate::payload::Shared>,
+    bindings: Value,
 }
 
 // A response belongs to this particular worker, even if the same ID is
@@ -43,10 +191,13 @@ pub fn reserve(state: &State, label: &str, data: &Value) -> Result<Option<Captur
         .scripts
         .get_mut(&format!("{workspace}:{id}"))
         .ok_or("Script execution expired.")?;
-    if worker.capture.is_some() || worker.expired() {
+    if worker.pending.is_some() || worker.capture.is_some() || worker.expired() {
         return Err("Script execution expired or already used.".into());
     }
-    let capture = Capture::default();
+    let mut capture = Capture::default();
+    if !worker.directions.is_empty() {
+        capture.stream = Some(Stream::start(worker)?);
+    }
     worker.capture = Some(capture.clone());
     Ok(Some(capture))
 }
@@ -89,8 +240,12 @@ fn start() -> Result<Worker> {
         .map(|child| Worker {
             child,
             started: Instant::now(),
+            directions: vec![],
             capture: None,
             retried: false,
+            pending: None,
+            source: None,
+            bindings: Value::Null,
         })
         .map_err(|_| {
             ACTIVE.fetch_sub(1, Ordering::Relaxed);
@@ -107,7 +262,8 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     }
     let key = format!("{workspace}:{id}");
     let seconds = body["seconds"].as_u64().unwrap_or(0);
-    let pre = body["start"].is_object();
+    let mut pre = body["start"].is_object();
+    let resume = body["resume"].is_object();
     let mut worker = {
         let mut lock = state.lock().unwrap();
         let s = lock.windows.get_mut(label).ok_or(EXPIRED)?;
@@ -119,11 +275,11 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
         {
             return Err(EXPIRED.into());
         }
-        if !pre && !body["end"].is_object() {
+        if !resume && !pre && !body["end"].is_object() {
             s.scripts.remove(&key);
             return Ok(json!({"status":200,"data":{}}));
         }
-        if !(1..=60).contains(&seconds) {
+        if !(1..=3600).contains(&seconds) {
             return Err("Invalid scripting timeout.".into());
         }
         if pre {
@@ -136,12 +292,34 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             s.scripts.remove(&key).ok_or("Script execution expired.")?
         }
     };
-    if !pre {
+    let deadline = if let Some(pending) = worker.pending.take() {
+        if !resume
+            || text(&body["resume"], "token") != pending.token
+            || !body["resume"]["result"].is_object()
+        {
+            return Err("Invalid script continuation".into());
+        }
+        pre = pending.pre;
+        pending.deadline
+    } else {
+        if resume {
+            return Err("Unexpected continuation".into());
+        }
+        if pre {
+            worker.bindings = body["start"]["localBindings"].take();
+        }
+        Instant::now() + Duration::from_secs(seconds)
+    };
+    if !pre && !resume {
         let capture = worker.capture.take().ok_or("No script transfer.")?;
-        if let Some(response) = Arc::into_inner(capture)
+        if let Some(stream) = capture.stream {
+            stream.finish(&mut worker)?;
+        }
+        if let Some((response, source)) = Arc::into_inner(capture.data)
             .ok_or("Transfer still running.")?
             .into_inner()
         {
+            worker.source = source;
             body["end"]["response"] = response;
             body["end"]["error"] = Value::Null;
         } else if body["end"]["error"].is_object() {
@@ -150,33 +328,93 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             return Err("Script response unavailable.".into());
         }
     }
-    let input = body[if pre { "start" } else { "end" }].to_string();
+    let input = if resume {
+        body["resume"]["result"].to_string()
+    } else {
+        body[if pre { "start" } else { "end" }].to_string()
+    };
     if input.len() >= 16 << 20 {
         return Err("Script input too large.".into());
     }
     let mut stdin = worker.child.stdin.take().ok_or(EXPIRED)?;
     let mut stdout = worker.child.stdout.take().ok_or(EXPIRED)?;
     let (tx, rx) = mpsc::channel();
+    let context = state.clone();
+    let label_id = label.to_owned();
+    let ws = workspace.to_owned();
+    let bindings = worker.bindings.clone();
+    let source = worker.source.clone();
     std::thread::spawn(move || {
         let mut line = String::new();
-        if writeln!(stdin, "{input}").is_ok()
-            && BufReader::new(&mut stdout).read_line(&mut line).is_ok()
-        {
-            let _ = tx.send((stdin, stdout, line));
+        if writeln!(stdin, "{input}").is_err() {
+            return;
+        }
+        let mut reader = BufReader::new(&mut stdout);
+        while matches!(reader.read_line(&mut line),Ok(n) if n>0) {
+            if let Some(frame) = line.strip_prefix("@host ") {
+                let Ok(call) = serde_json::from_str::<Value>(frame) else {
+                    return;
+                };
+                let op = text(&call, "op");
+                let payload = &call["payload"];
+                let reply = match op {
+                    "range" => source
+                        .as_ref()
+                        .ok_or_else(|| "Download unavailable.".to_owned())
+                        .and_then(|s| crate::payload::script_range(s, payload)),
+                    "database" | "attachment" => {
+                        crate::connections::host(&context, &label_id, &ws, op, payload, &bindings)
+                    }
+                    "crypto" => crate::script_crypto::operate(payload),
+                    "codec" => crate::script_codec::operate(payload),
+                    "requests" | "oauth" | "personalCrypto" | "jar" | "events" => {
+                        let _ = tx.send((stdin, stdout, line));
+                        return;
+                    }
+                    _ => Err("Unsupported host call.".to_owned()),
+                };
+                let response = match reply {
+                    Ok(value) => json!({"value":value}),
+                    Err(e) => json!({"error":e}),
+                };
+                line.clear();
+                if writeln!(stdin, "{response}").is_err() {
+                    return;
+                }
+                continue;
+            }
+            if line != "@tick\n" {
+                let _ = tx.send((stdin, stdout, line));
+                break;
+            }
+            line.clear();
+            if writeln!(stdin, "{}", next_tick()).is_err() {
+                break;
+            }
         }
     });
-    let now = Instant::now();
     let value: Value = loop {
         if cancel.load(Ordering::Acquire) {
             return Err("Request cancelled.".into());
         }
-        if now.elapsed() >= Duration::from_secs(seconds) {
+        if Instant::now() >= deadline {
             return Err("Script timed out.".into());
         }
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok((stdin, stdout, line)) => {
                 worker.child.stdin = Some(stdin);
                 worker.child.stdout = Some(stdout);
+                if let Some(frame) = line.strip_prefix("@host ") {
+                    let call =
+                        serde_json::from_str::<Value>(frame).map_err(|_| "Invalid host command")?;
+                    let token = crate::id();
+                    worker.pending = Some(Suspension {
+                        pre,
+                        token: token.clone(),
+                        deadline,
+                    });
+                    break json!({"token":token,"call":call});
+                }
                 break serde_json::from_str(&line).map_err(|_| "Script worker stopped.")?;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -185,9 +423,23 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     };
+    if let Some(streams) = value["streams"].as_array() {
+        worker.directions = streams
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
     let repeat = !pre && !worker.retried && value["retry"] == true;
-    if (pre || repeat) && value.get("failure").is_none() {
-        worker.retried = repeat;
+    if (pre || repeat || worker.pending.is_some())
+        && value.get("failure").is_none()
+        && value.get("skipped").is_none()
+    {
+        if repeat {
+            worker.retried = true;
+            worker.source = None;
+        }
+        worker.touch();
         let mut lock = state.lock().unwrap();
         let s = lock.windows.get_mut(label).ok_or(EXPIRED)?;
         if s.server != data["server"]
@@ -212,6 +464,24 @@ pub fn transfer(
 ) -> Result<Value> {
     crate::transport::validate(&request, body["timeout"].as_u64().unwrap_or(0))?;
     let now = Instant::now();
+    let source = request.job.clone();
+    if let Some(stream) = capture.as_ref().and_then(|slot| slot.stream.clone()) {
+        if !oauth.is_empty() {
+            return Ok(
+                json!({"transport":"Streaming is unavailable with protected OAuth credentials.","elapsed":0}),
+            );
+        }
+        let job = source
+            .as_ref()
+            .ok_or("Missing transfer for script stream.")?;
+        let mut job = job.lock().unwrap();
+        if job.upload_only && stream.directions.iter().any(|v| v == "upload") {
+            return Ok(
+                json!({"transport":"Allow script access to every attachment before streaming uploads.","elapsed":0}),
+            );
+        }
+        job.stream = Some((stream, cancel.clone()));
+    }
     let mut res =
         match crate::transport::execute(request, body["timeout"].as_u64().unwrap_or(0), cancel) {
             Ok(r) => r,
@@ -220,9 +490,15 @@ pub fn transfer(
             }
             Err(e) => return Err(e),
         };
+    if body["item"]["settings"]["decompress"] == true {
+        crate::script_codec::preview(&mut res);
+    }
     let mut trace = std::mem::take(&mut res.trace);
     if let Some(slot) = capture.as_ref().filter(|_| oauth.is_empty()) {
-        slot.set(json!(res))
+        let mut captured = json!(res);
+        captured["transfers"] = json!(res.transfers);
+        slot.data
+            .set((captured, source))
             .map_err(|_| "Response already recorded.")?;
     }
     for secret in oauth
@@ -277,7 +553,10 @@ pub fn transfer(
         }
     }
     if let Some(slot) = capture.filter(|_| !oauth.is_empty()) {
-        slot.set(json!(res))
+        let mut captured = json!(res);
+        captured["transfers"] = json!(res.transfers);
+        slot.data
+            .set((captured, None))
             .map_err(|_| "Response already recorded.")?;
     }
     if body["script"]["hooks"] != true {
@@ -297,6 +576,9 @@ pub fn transfer(
     }
     res.trace = trace;
     let mut result = json!(res);
+    if !res.cookie_updates.is_empty() {
+        result["cookieUpdates"] = json!(res.cookie_updates);
+    }
     if !res.incomplete && body["transfer"]["id"].is_string() {
         result["download"] = body["transfer"]["id"].clone()
     }
@@ -320,6 +602,9 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let secret = "private-test-token";
         let request = crate::transport::Request {
+            cookies: None,
+            connection: None,
+            negotiate: None,
             job: None,
             method: "QUERY".into(),
             address: format!("http://{}/?key={secret}", server.local_addr().unwrap()),
@@ -348,7 +633,7 @@ mod tests {
         )
         .unwrap();
         listener.join().unwrap();
-        let original = raw.get().unwrap();
+        let original = &raw.data.get().unwrap().0;
         assert_eq!(original["body"], secret);
         assert_eq!(original["statusText"], secret);
         assert_eq!(original["headers"][0][1], secret);

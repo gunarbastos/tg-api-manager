@@ -22,10 +22,16 @@ const pem = execFileSync(
   ],
   { stdio: ["ignore", "pipe", "ignore"] },
 );
-const server = createServer({ key: pem, cert: pem }, (request, response) => {
-  request.resume();
-  request.on("end", () => response.end(request.method));
-});
+const requestCert = process.argv[2] === "mtls";
+const server = createServer(
+  { key: pem, cert: pem, requestCert, rejectUnauthorized: false },
+  (request, response) => {
+    if (requestCert && !request.socket.getPeerCertificate().subject)
+      response.statusCode = 403;
+    request.resume();
+    request.on("end", () => response.end(request.method));
+  },
+);
 server.listen(0, "127.0.0.1", () =>
   console.log("https://127.0.0.1:" + server.address().port),
 );

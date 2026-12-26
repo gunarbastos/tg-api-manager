@@ -120,12 +120,58 @@ Make one change at a time and discard unsaved changes between checks.
   survive with the original definition. Opening history or restoring a draft
   must never replay code. Reports and runtime variables are transient.
 
+## Try the #32 changes in a draft
+
+The [decision guide](scripting-capabilities.md#implementation-progress-on-32) separates working calls from outstanding implementation. The [20 recommendations](scripting-review-32.md) have their own review list.
+
+In **3 · Expected rejection**, replace only the draft post-response script. Send and open **Results**.
+
+```js
+const rows = [
+  { id: "001", count: 10 },
+  { id: "002", count: 2 },
+];
+tgam.result.text("Literal", "<b>422</b>");
+tgam.result.table("Orders", rows);
+tgam.result.json("Received", tgam.response.size());
+tgam.result.chart("Time", {
+  type: "line",
+  labels: ["A", "B", "C"],
+  unit: "ms",
+  series: [{ name: "Search", values: [12, null, 0] }],
+});
+tgam.test("Original row order", async () => {
+  await tgam.sleep(10);
+  tgam.expect(rows[0].id).toBe("001");
+});
+```
+
+- The markup appears literally. Sort **count** ascending and filter by **002**. **Source data** still begins with **001**. The test passes.
+- Expand **Received**. The body count matches the received bytes. The server labels header sizes as estimates. The desktop client measures the response header block.
+- The chart has two points separated by a gap. The final point is zero.
+- In the draft pre-request script add `tgam.session.set("probe", "new"); tgam.request.skip("Local check", { rollback: true });`. Send again. The report shows **Skipped**. HTTP and the post-response script do not run. The session value stays unchanged. Discard the draft.
+
+## Verify host boundaries and staged changes
+
+1. On a request to a fixture that echoes JSON, add this pre-request script. A nested Send uses the same execution host and its own request ID. The original request should run once after the nested call.
+
+   ```js
+   const probe = await tgam.send({ url: tgam.request.url, method: "GET" });
+   console.log(probe.status);
+   let received = 0;
+   tgam.onChunk("download", ({ bytes, done, error }) => {
+     received += bytes.length;
+     if (done) console.log({ received, error });
+   });
+   ```
+
+2. Compare the final count with Received. With a large download, compare the final bytes from `tgam.response.range(-8, 8, "hex")` to the downloaded file. Try a small script memory limit and a full read. A failed full read should identify the limit. A range should still work.
+3. Set a personal test key with `tgam.personal.set("probe", "fallback", "all")` and another value for the selected environment. Delete the selected override only. Check the fallback on the next Send, then remove the test key. A second account should see neither value.
+4. In Server mode a database command must fail without connecting. In Desktop and Local Connector modes, test a SQLite profile using a disposable database. Verify a second user can override the path independently and cannot change a shared read-only profile to read/write through a personal override.
+5. Try a generated multipart file on Server and a user-selected attachment locally. With read permission off, the attachment can be sent but script reads and upload listeners cannot inspect its contents.
+6. In Account settings, prepare a package revision and lock a specific version. Verify that an unavailable version leaves the old revision active. Test a cached package again after restarting Desktop.
+7. Inspect script output across two tabs in Console. Clear it and check the request report remains. Open an HTML result and verify that it can see the supplied data but cannot access the parent application or load unapproved external resources.
+
 ## Limits for this review
 
-Scripts run synchronously on intentional Send in a trusted workspace.
-Changes to saved scripts do not require per-user approval. There are no
-nested requests, imports, background jobs, live editor diagnostics or
-foreign compatibility APIs. Avoid real secrets and production destinations
-during these checks. Cancellation cannot reverse a completed target action
-or database commit. Server connectivity is required for preparation and
-shared changes. Windows is cross-built only for this milestone.
+Use disposable data and destinations. Scripts run on Send, including edits saved by teammates. Cancelling stops pending operations. It cannot reverse a completed HTTP operation or database commit. Preparing a Send and committing shared changes require server connectivity. Use a real Windows session for SSPI checks and an appropriate service account for Kerberos. The [reference](scripting-en-US.md) lists driver requirements and local execution settings.

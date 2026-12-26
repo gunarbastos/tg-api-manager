@@ -65,7 +65,7 @@ function command(method, params = {}, session = sessionId) {
     const id = ++serial;
     const timeout = setTimeout(
       () => reject(Error("Timed out " + method)),
-      55000,
+      method === "Runtime.evaluate" ? 120000 : 55000,
     );
     pending.set(id, (msg) => {
       clearTimeout(timeout);
@@ -116,7 +116,11 @@ async function consent() {
         },
         id,
       );
-      if (result.value) seen.add(tab.targetId);
+      if (result.value) {
+        seen.add(tab.targetId);
+        // Background tabs can suspend native dialog close events after consent.
+        await command("Page.bringToFront");
+      }
     }
   } finally {
     checking = false;

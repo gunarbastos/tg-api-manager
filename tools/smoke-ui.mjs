@@ -1320,91 +1320,75 @@ export async function smoke({
     button("Send").click();
     await wait(
       () =>
-        el(".feedback-stack")?.textContent.includes("Choose a file") &&
+        el(".feedback-stack")?.textContent.includes(
+          desktop ? "Choose a file" : "Local Connector",
+        ) &&
         el('[data-file-slot][aria-invalid="true"]') &&
         !el(".execution [role=alert]"),
       "missing file",
     );
-    if (desktop) button("Choose file").click();
-    else {
-      const picker = el('.file-cell input[type="file"]');
-      const files = new window.DataTransfer();
-      files.items.add(
-        new window.File(
-          [new Uint8Array([0, 255, 65, 0, 128, 254, 13, 10])],
-          "test.bin",
-        ),
-      );
-      picker.files = files.files;
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    await wait(() => button("test.bin · 8 B"), "selected local file");
-    button("Send").click();
-    (await wait(() => button("Send once"), "file confirmation")).click();
-    await wait(
-      () => response()?.textContent.includes("00ff410080fe0d0a"),
-      "file QUERY",
-    );
-    await openLab("Mixed parts");
-    button("Body").click();
-    await wait(() => button("Choose file"), "multipart file picker");
-    for (let i = 0; i < 2; i++) {
-      if (desktop) button("Choose file").click();
-      else {
-        const picker = document.querySelectorAll(
-          '.file-cell input[type="file"]',
-        )[i];
-        const files = new window.DataTransfer();
-        files.items.add(
-          new window.File(
-            [new Uint8Array(i ? [] : [0, 255, 65, 0, 128, 254, 13, 10])],
-            i ? "empty.bin" : "test.bin",
-          ),
-        );
-        picker.files = files.files;
-        picker.dispatchEvent(new Event("change", { bubbles: true }));
-      }
+    if (desktop) {
+      button("Choose file").click();
+      await wait(() => button("test.bin · 8 B"), "selected local file");
+      button("Send").click();
+      (await wait(() => button("Send once"), "file confirmation")).click();
       await wait(
-        () =>
-          [...document.querySelectorAll(".file-cell > button")].filter((b) =>
-            b.textContent.includes(" B"),
-          ).length ===
-          i + 1,
-        "multipart file selection",
+        () => response()?.textContent.includes("00ff410080fe0d0a"),
+        "file QUERY",
+      );
+      await openLab("Mixed parts");
+      button("Body").click();
+      await wait(() => button("Choose file"), "multipart file picker");
+      for (let i = 0; i < 2; i++) {
+        button("Choose file").click();
+        await wait(
+          () =>
+            [...document.querySelectorAll(".file-cell > button")].filter((b) =>
+              b.textContent.includes(" B"),
+            ).length ===
+            i + 1,
+          "multipart file selection",
+        );
+      }
+      button("Send").click();
+      (
+        await wait(() => button("Send once"), "multipart file confirmation")
+      ).click();
+      await wait(
+        () => response()?.textContent.includes("parts"),
+        "mixed response",
+      );
+      const responseSurface = el(".response .source-edit");
+      if (
+        !responseSurface ||
+        responseSurface.querySelector(".code-host").clientHeight <
+          responseSurface.clientHeight * 0.6 ||
+        !el(".response-summary .pane-actions svg") ||
+        el(".response .tabs .pane-actions").querySelectorAll("svg").length !== 2
+      )
+        throw Error("Response editor or actions missing");
+      const mixed = JSON.parse(response().textContent);
+      if (
+        mixed.executionHost !== expected ||
+        mixed.method !== "QUERY" ||
+        mixed.parts.map((p) => p.hex).join() !==
+          [
+            "696e766f696365",
+            "00ff410080fe0d0a",
+            "757267656e74",
+            desktop ? "00ff410080fe0d0a" : "",
+          ].join() ||
+        !mixed.parts[0].headers[0].includes('name="tag"') ||
+        !mixed.parts[2].headers[0].includes('name="tag"')
+      )
+        throw Error("Multipart wire mismatch");
+    } else {
+      button("Choose file").click();
+      await wait(
+        () => document.body.textContent.includes("Local Connector"),
+        "local file boundary",
       );
     }
-    button("Send").click();
-    (
-      await wait(() => button("Send once"), "multipart file confirmation")
-    ).click();
-    await wait(
-      () => response()?.textContent.includes("parts"),
-      "mixed response",
-    );
-    const responseSurface = el(".response .source-edit");
-    if (
-      !responseSurface ||
-      responseSurface.querySelector(".code-host").clientHeight <
-        responseSurface.clientHeight * 0.6 ||
-      !el(".response-summary .pane-actions svg") ||
-      el(".response .tabs .pane-actions").querySelectorAll("svg").length !== 2
-    )
-      throw Error("Response editor or actions missing");
-    const mixed = JSON.parse(response().textContent);
-    if (
-      mixed.executionHost !== expected ||
-      mixed.method !== "QUERY" ||
-      mixed.parts.map((p) => p.hex).join() !==
-        [
-          "696e766f696365",
-          "00ff410080fe0d0a",
-          "757267656e74",
-          desktop ? "00ff410080fe0d0a" : "",
-        ].join() ||
-      !mixed.parts[0].headers[0].includes('name="tag"') ||
-      !mixed.parts[2].headers[0].includes('name="tag"')
-    )
-      throw Error("Multipart wire mismatch");
     await openLab("Download error.zip");
     button("Send").click();
     await wait(
@@ -1514,7 +1498,7 @@ export async function smoke({
             name: "Query choice " + "x".repeat(120),
             data: {
               type: "http",
-              scripts: { postResponse: "setTimeout(() => {}, 1000)" },
+              scripts: { postResponse: "fetch(url)" },
               request: {
                 method: "GET",
                 url: "https://example.test/?value=original",
@@ -1623,9 +1607,8 @@ export async function smoke({
     selectFilter("Script warnings");
     await wait(
       () =>
-        el(".item-review .script-warning")?.textContent.includes(
-          "setTimeout",
-        ) && el(".item-list [aria-label='Script warnings']"),
+        el(".item-review .script-warning")?.textContent.includes("fetch") &&
+        el(".item-list [aria-label='Script warnings']"),
       "script warning on request",
     );
     if (
@@ -2268,11 +2251,63 @@ export async function smoke({
       "restored secure value",
     );
     await click(shield);
-    await click(".feedback-dialog footer button:first-child");
+    await click(
+      ".feedback-dialog[open][aria-label='Convert to regular variable?'] footer button:first-child",
+    );
     await wait(
       () => !el(".feedback-dialog") && valueField()?.type === "password",
       "cancel conversion",
     );
+    button("Scripts").click();
+    (await wait(() => button("Script Libraries"), "library manager")).click();
+    const libraryName = '[aria-label="Library name"]';
+    await wait(() => el(libraryName), "library name");
+    const librarySource = '[aria-label="smoke-orders"].cm-content';
+    if (!el(librarySource)) {
+      input(libraryName, "smoke-orders");
+      await click(".script-library-tools button:enabled");
+    }
+    const libraryEditor = await wait(() => el(librarySource), "library code");
+    const helper =
+      'exports.outcome=async()=>{await tgam.sleep(2);return "expected 422"};';
+    if (readCode(libraryEditor) !== helper) {
+      replaceCode(libraryEditor, helper);
+      await wait(() => readCode(el(librarySource)) === helper, "library edit");
+    }
+    if (el(".crumb .save:enabled")) await click(".crumb .save:enabled");
+    await wait(
+      () =>
+        el(".crumb .save:disabled") && button("Datasets")?.matches(":enabled"),
+      "save library",
+    );
+    button("Datasets").click();
+    const datasetFile = await wait(
+      () => el('[aria-label="Import CSV or JSON"]'),
+      "dataset import",
+    );
+    const datasetSource = '[aria-label="smoke-rows"].cm-content';
+    if (!el(datasetSource)) {
+      const transfer = new window.DataTransfer();
+      transfer.items.add(
+        new window.File(["id,amount\n001,12"], "smoke-rows.csv", {
+          type: "text/csv",
+        }),
+      );
+      datasetFile.files = transfer.files;
+      datasetFile.dispatchEvent(new Event("change", { bubbles: true }));
+      await click(".script-library-tools button:enabled");
+      await wait(
+        () => readCode(el(datasetSource))?.includes("001"),
+        "import CSV dataset",
+      );
+      await click(".crumb .save:enabled");
+      await wait(
+        () =>
+          el(".crumb .save:disabled") &&
+          el(".script-library-tools input:enabled"),
+        "save dataset",
+      );
+    }
     const created = await runLab("1 · Create a product");
     if (created.id !== 42 || !created.headers["x-trace"]?.startsWith("lab-"))
       throw Error("Create failed");
@@ -2343,7 +2378,7 @@ export async function smoke({
       );
     }
     editScript(
-      'tgam.test("explicit pass", result => result.pass("expected 422")); tgam.test.fail("explicit fail", "missing name");',
+      'tgam.test("explicit pass", async result => {tgam.assert(tgam.dataset("smoke-rows")[0].id==="001"); tgam.assert(tgam.response.id===tgam.response.responses.at(-1).id); result.pass(await tgam.library("smoke-orders").outcome())}); tgam.test.fail("explicit fail", "missing name"); tgam.test.skip("unavailable","fixture"); tgam.result.text("literal","<b>text</b>");tgam.result.visualize("orders",`<p id="v">{{id}}</p><script>let isolated=false;try{void top.document;}catch{isolated=true;}if(isolated && document.getElementById("v").textContent==="001" && typeof __TAURI_INTERNALS__==="undefined") top.postMessage("tgam-visualizer-verified","*");</script>`,{id:"001"});tgam.result.json("status",{id:"001"});tgam.result.table("rows",[{id:10},{id:2}]);tgam.result.chart("ms",{type:"line",labels:[1,2,3],series:[{name:"sample",values:[0,null,1]}]});',
     );
     await wait(
       () => el(".crumb")?.textContent.includes("Unsaved"),
@@ -2354,6 +2389,9 @@ export async function smoke({
     await click(".response .tabs button:nth-child(4)");
     await wait(
       () =>
+        el(".script-event.skipped")?.textContent.includes(
+          "unavailable — fixture",
+        ) &&
         el(".script-event.pass")?.textContent.includes(
           "explicit pass — expected 422",
         ) &&
@@ -2361,6 +2399,48 @@ export async function smoke({
           "explicit fail — missing name",
         ),
       "scripted explicit pass and fail",
+    );
+    await wait(
+      () =>
+        el(".result-text")?.textContent === "<b>text</b>" &&
+        !el(".result-text b") &&
+        el(".result-nested")?.textContent.includes('"001"') &&
+        document.querySelectorAll(".result-chart circle").length === 2 &&
+        !el(".result-chart line"),
+      "named script results",
+    );
+    await click(".result-table th button");
+    await wait(
+      () => el(".result-table td")?.textContent === "2",
+      "numeric table sort",
+    );
+    input(".result-table input", "10");
+    await wait(
+      () =>
+        el(".result-table td")?.textContent === "10" &&
+        !el(".result-table tbody tr:nth-child(2)"),
+      "result filter",
+    );
+    let isolated = false;
+    const verified = (event) => {
+      if (event.origin === "null" && event.data === "tgam-visualizer-verified")
+        isolated = true;
+    };
+    window.addEventListener("message", verified);
+    button("Visualize").click();
+    await wait(() => isolated, "isolated template and script");
+    window.removeEventListener("message", verified);
+    await click(".response .tabs button:nth-child(4)");
+
+    editScript(
+      'const child=await tgam.send({url:tgam.request.url,method:"GET"}); tgam.test("nested GET",()=>tgam.assert(child.status>0));',
+    );
+    button("Send").click();
+    await wait(() => button("Send") && response(), "nested response");
+    await click(".response .tabs button:nth-child(4)");
+    await wait(
+      () => el(".script-event.pass")?.textContent.includes("nested GET"),
+      "nested GET without inherited hooks",
     );
     // Reuse this tab without saving any credentials or edits to the fixture.
     editScript(`
@@ -2384,6 +2464,14 @@ export async function smoke({
     );
     const originalPre = readCode(el('[aria-label="Pre-request script"]'));
     const originalURL = el('[aria-label="Request URL"]').value;
+    editScript('await tgam.sleep(2); tgam.request.skip("fixture condition");');
+    button("Send").click();
+    await wait(
+      () =>
+        button("Send") &&
+        el(".script-report")?.textContent.includes("fixture condition"),
+      "async request skip",
+    );
     editScript(
       'tgam.local.set("loginToken","expired"); tgam.request.auth.bearer("{{loginToken}}");',
     );

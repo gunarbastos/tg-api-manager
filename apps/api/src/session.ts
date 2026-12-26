@@ -87,12 +87,22 @@ export function sessions(pool: Pool, origin: URL) {
     async current(request: FastifyRequest, db: Pool | PoolClient = pool) {
       const key = token(request);
       if (!key) return undefined;
+      const paired =
+        (request.method === "GET" &&
+          ["/auth/me", "/workspaces"].includes(
+            request.routeOptions.url ?? "",
+          )) ||
+        (request.method === "POST" &&
+          [
+            "/workspaces/:workspace/rest/prepare",
+            "/workspaces/:workspace/rest/oauth",
+          ].includes(request.routeOptions.url ?? ""));
       const { rows } = await db.query<User>(
         `
         SELECT u.id,u.username,u.display_name AS "displayName"
         FROM sessions JOIN users u ON u.id=user_id
-        WHERE u.enabled AND u.activated AND expires_at>now() AND ${matches}`,
-        [key, desktop(request)],
+        WHERE u.enabled AND u.activated AND expires_at>now() AND ${matches} AND (paired_session IS NULL OR $3)`,
+        [key, desktop(request), paired],
       );
       const expected = request.headers["x-tgam-user"];
       return expected && expected !== rows[0]?.id ? undefined : rows[0];

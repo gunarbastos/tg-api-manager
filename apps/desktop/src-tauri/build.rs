@@ -50,6 +50,17 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         apple_bridge();
     }
+    if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
+        println!("cargo:rerun-if-changed=src/kerberos.c");
+        cc::Build::new()
+            .file("src/kerberos.c")
+            .compile("tgam_kerberos");
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+            println!("cargo:rustc-link-lib=framework=GSS");
+        } else {
+            println!("cargo:rustc-link-lib=gssapi_krb5");
+        }
+    }
     let manifest =
         tauri_build::AppManifest::new().commands(&["profiles", "call", "cancel", "local", "agent"]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

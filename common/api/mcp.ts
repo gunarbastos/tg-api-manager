@@ -547,7 +547,12 @@ export function fields(
 ) {
   const before = old?.settings,
     after = item.settings;
-  if (!equal(before?.scripts, after.scripts)) need(a, "scripts");
+  if (
+    !equal(before?.scripts, after.scripts) ||
+    !equal(before?.libraries, after.libraries) ||
+    !equal(before?.datasets, after.datasets)
+  )
+    need(a, "scripts");
   if (!equal(before?.variables ?? [], after.variables)) {
     need(a, "variables");
     if (

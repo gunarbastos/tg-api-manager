@@ -1,3 +1,4 @@
+import { validDatasets, validLibraries } from "../../../common/api/scripts.js";
 import { randomUUID } from "node:crypto";
 import { pack, unpack, prepareVariables } from "./vault.js";
 import { validPayload } from "../../../common/api/payload.js";
@@ -213,6 +214,7 @@ export function validate(
   const a = s?.auth;
   if (
     !s ||
+    (s.decompress !== undefined && typeof s.decompress !== "boolean") ||
     !s.variables ||
     !validRows(s.variables) ||
     !s.headers ||
@@ -254,6 +256,23 @@ export function validate(
     throw new Problem(
       "Variables belong to a workspace, collection, folder or environment.",
     );
+  if (
+    s.routing !== undefined &&
+    (Object.is(s.routing, null) ||
+      typeof s.routing !== "object" ||
+      Array.isArray(s.routing) ||
+      Object.entries(s.routing).some(
+        ([k, v]) =>
+          !["proxy", "certificate"].includes(k) || !isText(v, 128) || !v.trim(),
+      ))
+  )
+    throw new Problem("Invalid routing profile.");
+  if (!validDatasets(item.kind, s.datasets))
+    throw new Problem(
+      "Invalid dataset. Use a unique name and a JSON array of up to 1048576 characters.",
+    );
+  if (!validLibraries(item.kind, s.libraries))
+    throw new Problem("Invalid script library.");
   if (s.scripts !== undefined) {
     if (
       Object.is(s.scripts, null) ||

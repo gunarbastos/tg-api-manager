@@ -880,9 +880,10 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       if (!(await ctx.valid()))
         throw new Problem("Authorization context changed.", 409);
       const access = p.grant.access;
-      const prefix = ctx.plan.headerPrefix ?? "Bearer";
+      const prefix =
+        req.oauthOverride?.prefix ?? ctx.plan.headerPrefix ?? "Bearer";
       const selected = p.grant.idToken ?? access;
-      if (ctx.plan.placement === "query") {
+      if ((req.oauthOverride?.placement ?? ctx.plan.placement) === "query") {
         req.address = tokenAddress(req.address, selected);
       } else
         req.headers.push([

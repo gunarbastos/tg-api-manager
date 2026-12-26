@@ -1,3 +1,4 @@
+import { pairConnector } from "./local-connections.js";
 import { validPreferences } from "../../../common/api/preferences.js";
 import { accountRoutes, active } from "./accounts.js";
 import { build } from "../../../common/api/version.js";
@@ -107,6 +108,7 @@ export function buildApp(
     )
       return fail(reply, 400, "Invalid request.");
   });
+  pairConnector(app, pool, session);
   app.get("/desktop", async () => {
     await pool.query("SELECT 1");
     return {
@@ -236,7 +238,7 @@ export function buildApp(
             editor: unknown;
           }
         >(
-          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor, skin, preferences FROM users WHERE id=$1',
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", script_memory AS "scriptMemory", script_concurrency AS "scriptConcurrency", editor_preferences AS editor, skin, preferences FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
@@ -260,6 +262,8 @@ export function buildApp(
     Body: {
       verify?: unknown;
       scriptTimeout?: number;
+      scriptMemory?: number;
+      scriptConcurrency?: number;
       editor?: unknown;
       preferences?: unknown;
       skin?: unknown;
@@ -278,6 +282,19 @@ export function buildApp(
         !(request.body.verify === undefined && preferences !== undefined))
     )
       throw new Problem("Invalid TLS setting.");
+    const { scriptMemory, scriptConcurrency } = request.body;
+    if (
+      scriptMemory !== undefined &&
+      (!Number.isInteger(scriptMemory) || scriptMemory < 8 || scriptMemory > 54)
+    )
+      throw new Problem("Script memory must be 8–54 MiB.");
+    if (
+      scriptConcurrency !== undefined &&
+      (!Number.isInteger(scriptConcurrency) ||
+        scriptConcurrency < 1 ||
+        scriptConcurrency > 5)
+    )
+      throw new Problem("Script concurrency must be 1–5.");
     const seconds = request.body.scriptTimeout;
     const editor = request.body.editor;
     if (
@@ -290,11 +307,11 @@ export function buildApp(
       throw new Problem("Invalid editor preferences.");
     if (
       seconds !== undefined &&
-      (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
+      (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
     )
-      throw new Problem("Script timeout must be 1–60 seconds.");
+      throw new Problem("Script timeout must be 1–3600 seconds.");
     await pool.query(
-      "UPDATE users SET verify_tls=COALESCE($1,verify_tls),script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences),preferences=preferences || $5::jsonb,skin=COALESCE($6,skin) WHERE id=$2",
+      "UPDATE users SET verify_tls=COALESCE($1,verify_tls),script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences),preferences=preferences || $5::jsonb,skin=COALESCE($6,skin),script_memory=COALESCE($7,script_memory),script_concurrency=COALESCE($8,script_concurrency) WHERE id=$2",
       [
         request.body.verify ?? null,
         user.id,
@@ -302,6 +319,8 @@ export function buildApp(
         editor ?? null,
         preferences ?? {},
         skin ?? null,
+        scriptMemory ?? null,
+        scriptConcurrency ?? null,
       ],
     );
     return reply.code(204).send();

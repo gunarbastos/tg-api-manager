@@ -1,5 +1,5 @@
 import { notice } from "../i18n";
-import { parse } from "acorn";
+import { parse, type AnyNode } from "acorn";
 import { parseDocument } from "yaml";
 import { jsonComments } from "../../../../common/api/json";
 import type { Phase } from "../../../../common/api/rest";
@@ -157,6 +157,51 @@ export function alignTable(s: string) {
       .join("\n") + (s.endsWith("\n") ? "\n" : "")
   );
 }
+// Resolve only literal imports. Computed names are evaluated by the guest.
+export function libraryReferences(root: AnyNode, vars: Variables) {
+  const pending: AnyNode[] = [root];
+  const refs = [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node) break;
+    if (
+      node.type === "CallExpression" &&
+      node.callee.type === "MemberExpression" &&
+      node.callee.object.type === "Identifier" &&
+      node.callee.object.name === "tgam" &&
+      !node.callee.computed &&
+      node.callee.property.type === "Identifier" &&
+      node.callee.property.name === "library"
+    ) {
+      const [key, scope] = node.arguments;
+      if (
+        key?.type === "Literal" &&
+        typeof key.value === "string" &&
+        (!scope ||
+          (scope.type === "Literal" && typeof scope.value === "string"))
+      ) {
+        const name = key.value;
+        const target = scope?.value;
+        const library = vars.libraries.find(
+          (lib) =>
+            lib.name === name &&
+            (target === undefined || target === lib.id || target === lib.kind),
+        );
+        refs.push({ name, library, start: node.start, end: node.end });
+      }
+    }
+    for (const child of Object.values(node).flat() as unknown[]) {
+      if (
+        child &&
+        typeof child === "object" &&
+        "type" in child &&
+        "start" in child
+      )
+        pending.push(child as AnyNode);
+    }
+  }
+  return refs;
+}
 export function diagnostics(
   text: string,
   lang: string,
@@ -205,13 +250,24 @@ export function diagnostics(
         }
       }
     } else if (lang === "JavaScript") {
-      parse(text, {
+      const root = parse(text, {
         ecmaVersion: "latest",
         allowReturnOutsideFunction: !!phase,
+        allowAwaitOutsideFunction: !!phase,
       });
+      if (vars && "libraries" in vars && text.includes("library")) {
+        for (const ref of libraryReferences(root, vars))
+          if (!ref.library)
+            push(
+              ref.start,
+              "Unresolved script library",
+              "warning",
+              ref.end - ref.start,
+            );
+      }
       if (phase) {
         for (const m of text.matchAll(
-          /\btgam\.response\.|\btgam\.request\.(?:method\s*=(?!=)|(?:headers|body|params)\.(?:set\w*|append|delete|clear)\()|\b(?:fetch|setTimeout|require|setInterval)\s*\(|\b(?:window|document|process)\./g,
+          /\btgam\.response\.|\btgam\.request\.(?:method\s*=(?!=)|(?:headers|body|params)\.(?:set\w*|append|delete|clear)\()|\b(?:fetch|require)\s*\(|\b(?:window|document|process)\./g,
         )) {
           const x = m[0];
           if (x.startsWith("tgam.response")) {

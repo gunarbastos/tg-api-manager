@@ -1,3 +1,6 @@
+import { cookieScope } from "./target-jar";
+import { beginConsole } from "./workspace-console";
+import { validResult } from "../../../common/api/script-results";
 import { tr, formatMessage } from "./i18n";
 import { decide, toast } from "./feedback";
 import {
@@ -7,10 +10,20 @@ import {
 } from "../../../common/api/environments";
 import { jsonComments } from "../../../common/api/json";
 import { referencedTemporary } from "../../../common/api/prepare";
+import { makeTab } from "./request-tab";
 import type { Client, Tab } from "./client";
-import { desktop, RequestError } from "./platform";
+import { scriptAuthCall } from "./script-auth";
+import { syncPackages } from "./sync-packages";
+import type {
+  Nested,
+  NestedBatch,
+  NestedResult,
+} from "../../../common/api/script-nested";
+import type { Suspension, Change } from "../../../common/api/scripts";
+import { pinExecution, localExecution, RequestError } from "./platform";
 import {
   type Result,
+  type Item,
   type Execution,
   type Library,
   type TlsSettings,
@@ -19,6 +32,7 @@ import {
   field,
 } from "../../../common/api/rest";
 import {
+  responseIds,
   mergeSession,
   scriptChain,
   type Program,
@@ -55,7 +69,13 @@ function failure(r: Failure): TransferFailure {
   };
 }
 
-import { choice, fileSend, InputFailure, Cancelled } from "./files";
+import {
+  choice,
+  restoreBindings,
+  fileSend,
+  InputFailure,
+  Cancelled,
+} from "./files";
 export async function send(
   c: Client,
   t: Tab,
@@ -64,11 +84,23 @@ export async function send(
 ) {
   const id = crypto.randomUUID();
   const files = fileSend(c, t, id, controller.signal);
+  const unpin = pinExecution();
   try {
     await run(files, id, c, t, controller, skip);
   } finally {
+    unpin();
     files.finish();
   }
+}
+interface ParentRun {
+  logger: ReturnType<typeof beginConsole>;
+  id: string;
+  depth: number;
+  batch: NestedBatch;
+  environment: string | null;
+  outcome?: Outcome;
+  options: Nested["options"];
+  prompt: Tab;
 }
 async function run(
   files: ReturnType<typeof fileSend>,
@@ -77,6 +109,7 @@ async function run(
   t: Tab,
   controller: AbortController,
   skip: boolean,
+  parent?: ParentRun,
 ) {
   const { signal } = controller,
     started = Math.round(performance.now());
@@ -97,7 +130,7 @@ async function run(
     if (parsed.unfinished) {
       const accepted = await choice(
         c,
-        t,
+        parent?.prompt ?? t,
         signal,
         "Unclosed JSON block comment. Send the original source including all comments for this Send?",
         "Send original",
@@ -162,7 +195,11 @@ async function run(
     environment = selected;
     t.sentEnvironment = selected;
   }
-  const session = sessions.get(environment) ?? [];
+  const session =
+    parent && parent.environment === environment
+      ? parent.batch.session
+      : (sessions.get(environment) ?? []);
+  const extra: Change[] = [];
   const env =
     snapshot.entries.find(
       (e) => e.id === environment && e.kind === "environment",
@@ -187,20 +224,69 @@ async function run(
     c.environmentFor(t.item) !== environment
   )
     throw new RequestError(409, "Environment changed. Review and send again.");
+  const cookies = cookieScope(c, environment);
+  if (localExecution()) files.transfer.connections = snapshot.connections ?? [];
+  // Use the request before shared scripts can change its destination.
+  function cookieDomain() {
+    const fields = new Map(
+      [
+        ...parents.flatMap((p) => p.settings.variables),
+        ...(env?.settings.variables ?? []),
+      ]
+        .filter((f) => f.enabled)
+        .map((f) => [f.key, f.value]),
+    );
+    for (const [k, v] of session)
+      fields.set(k, typeof v === "string" ? v : JSON.stringify(v));
+    const base = item.request.base.replace(
+      /\{\{([^{}]+)\}\}/g,
+      (_: string, key: string) => fields.get(key.trim()) ?? "{{unknown}}",
+    );
+    return URL.parse(base)?.hostname ?? "";
+  }
   const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
   const program: Program = {
+    live: true,
+    ...(parent
+      ? {
+          parentId: parent.id,
+          ...(parent.options.iteration
+            ? { iteration: parent.options.iteration }
+            : {}),
+        }
+      : {}),
+    memory: snapshot.tls.scriptMemory ?? 54,
+    concurrency: snapshot.tls.scriptConcurrency ?? 3,
     timezoneOffset: new Date().getTimezoneOffset(),
-    uuids: Array.from({ length: 32 }, () => crypto.randomUUID()),
     files: files.metadata,
+    ...(localExecution()
+      ? {
+          localBindings: {
+            connections: snapshot.connections ?? [],
+            files: files.tokens,
+            environment,
+            request: t.item.id || t.key,
+          },
+        }
+      : {}),
     id,
     item: { ...item, settings: { ...item.settings, book: {} } },
-    location: desktop ? "desktop" : "server",
+    location: localExecution() ? "desktop" : "server",
     parents,
     environment: env?.personal ? null : env,
     timeout: initialTimeout,
     verify,
     session,
     oauth: (snapshot.oauth ?? []).map(({ name, id }) => ({ name, id })),
+    overrides: snapshot.personal.filter(
+      (row) => !row.environment || row.environment === environment,
+    ),
+    privateKeys: env?.personal
+      ? env.settings.variables
+          .filter((row) => row.enabled)
+          .map((row) => row.key)
+      : [],
+    selectedEnvironment: environment,
     personal: [
       ...(env?.personal
         ? env.settings.variables.filter((v) => v.enabled).map((v) => v.key)
@@ -235,14 +321,234 @@ async function run(
   function update() {
     if (scripted) c.patch(t, { report: { ...report } });
   }
+  const logger = parent
+    ? parent.logger.child(item.id || null, item.name, env?.name ?? null)
+    : beginConsole(
+        c.user,
+        c.workspace,
+        item.id || null,
+        item.name,
+        env?.name ?? null,
+      );
+  const prompt = parent?.prompt ?? t;
+  async function child(
+    task: Nested,
+    batch: NestedBatch,
+    childSignal: AbortSignal,
+  ): Promise<NestedResult> {
+    const childId = crypto.randomUUID();
+    let target: Item;
+    if (task.saved) {
+      const byId = snapshot.entries.find(
+        (e) => e.kind === "request" && e.id === task.saved,
+      );
+      const list = byId
+        ? [byId]
+        : snapshot.entries.filter(
+            (e) => e.kind === "request" && e.name === task.saved,
+          );
+      const entry = list[0];
+      if (!entry || list.length !== 1)
+        throw Error("Expected a unique saved request. Use the request ID.");
+      target = await c.call<Item>(
+        "/items/" + entry.id,
+        undefined,
+        "GET",
+        childSignal,
+      );
+      if (target.revision !== entry.revision)
+        throw Error("Saved request changed during Send.");
+    } else if (task.item && task.item.kind === "request") {
+      target = task.item;
+      target.parent = item.parent;
+      target.id = "";
+    } else throw Error("Invalid script request");
+    const tab = makeTab(target, false);
+    tab.timeout = task.options.timeout ?? initialTimeout;
+    tab.verify = task.options.verifyTLS ?? verify;
+    const level = (parent?.depth ?? 0) + 1;
+    if (level > 5) throw Error("Nested request depth exceeded");
+    const nested: ParentRun = {
+      logger,
+      id,
+      depth: level,
+      batch,
+      environment,
+      options: task.options,
+      prompt,
+    };
+    const cancel = new AbortController();
+    const abort = () => {
+      cancel.abort();
+    };
+    childSignal.addEventListener("abort", abort, { once: true });
+    if (task.saved) await restoreBindings(c, tab);
+    const childFiles = fileSend(c, tab, childId, cancel.signal, prompt);
+    const name = target.name + " · " + childId;
+    try {
+      childSignal.throwIfAborted();
+      await run(
+        childFiles,
+        childId,
+        c,
+        tab,
+        cancel,
+        !task.saved || task.options.scripts === false,
+        nested,
+      );
+      const result = tab.result;
+      if (!result)
+        throw Error(
+          tab.failure ||
+            tab.report?.skipped?.reason ||
+            "Nested request skipped",
+        );
+      const {
+        headers,
+        body,
+        elapsed,
+        status,
+        statusText,
+        bytes,
+        url,
+        raw,
+        incomplete,
+        truncated,
+      } = result;
+      const responses = (
+        result.responses ?? responseIds(childId, target.id, 1, result)
+      ).map((row) => ({ ...row, parentId: row.parentId ?? id }));
+      report.responses = [...(report.responses ?? []), ...responses];
+      const response = {
+        headers,
+        body,
+        elapsed,
+        status,
+        bytes,
+        responses,
+        ...(statusText ? { statusText } : {}),
+        ...(url ? { url } : {}),
+        ...(raw !== undefined ? { raw } : {}),
+        ...(incomplete ? { incomplete } : {}),
+        ...(truncated ? { truncated } : {}),
+      };
+      const outcome = nested.outcome;
+      return {
+        response,
+        ...(outcome
+          ? {
+              changes: outcome.changes,
+              ...(outcome.personalChanges
+                ? { personalChanges: outcome.personalChanges }
+                : {}),
+              ...(environment === c.environmentFor(target)
+                ? { session: outcome.session }
+                : {}),
+            }
+          : {}),
+      };
+    } finally {
+      childSignal.removeEventListener("abort", abort);
+      report.events.push({
+        source: name,
+        phase: report.phase === "Pre-request" ? "pre" : "post",
+        kind: "log",
+        message:
+          target.request.method +
+          " · " +
+          String(tab.result?.status ?? tab.failure),
+      });
+      for (const event of tab.report?.events ?? [])
+        report.events.push({ ...event, source: name + " · " + event.source });
+      tab.result = null;
+      childFiles.finish();
+      update();
+    }
+  }
+  let published = 0;
+  async function serve({ call }: Suspension, childSignal: AbortSignal) {
+    if (call.op === "events" && Array.isArray(call.payload)) {
+      for (const event of call.payload as Outcome["events"]) {
+        logger.event(event);
+        published++;
+      }
+      return true;
+    }
+    if (call.op === "requests") {
+      const batch = call.payload as NestedBatch;
+      if (
+        !Array.isArray(batch.requests) ||
+        batch.requests.length > (program.concurrency ?? 3) ||
+        !Array.isArray(batch.session) ||
+        !Array.isArray(batch.changes)
+      )
+        throw Error("Invalid request batch");
+      const results = await Promise.all(
+        batch.requests.map((task) =>
+          child(task, batch, childSignal).catch((e: unknown): NestedResult => ({
+            error: e instanceof Error ? e.message : "Nested request failed",
+          })),
+        ),
+      );
+      for (const result of results)
+        for (const change of result.changes ?? []) {
+          if (parents.some((e) => e.id === change.id) || env?.id === change.id)
+            continue;
+          const previous = extra.find(
+            (x) => x.key === change.key && x.id === change.id,
+          );
+          if (
+            previous &&
+            JSON.stringify(previous.after) !== JSON.stringify(change.after)
+          )
+            throw Error("Nested variable conflict");
+          if (!previous) extra.push(change);
+        }
+      return results;
+    }
+    if (call.op === "jar") return cookies.call(cookieDomain(), call.payload);
+    return scriptAuthCall(
+      c,
+      item,
+      environment,
+      call.op,
+      call.payload,
+      childSignal,
+    );
+  }
   let cleanup = false;
   async function phase(input: PhaseInput) {
+    published = 0;
     const key = input.start ? "pre" : "post";
     report.phase = key === "pre" ? "Pre-request" : "Post-response";
     update();
     const time = now();
     try {
-      const out = await c.call<Outcome>("/scripts", input, "POST", signal);
+      const phaseSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(seconds * 1000 + 1000),
+      ]);
+      let out = await c.call<Outcome | Suspension>(
+        "/scripts",
+        input,
+        "POST",
+        signal,
+      );
+      while ("call" in out) {
+        const result = await serve(out, phaseSignal).then(
+          (value) => ({ value }),
+          (e: unknown) => ({
+            error: e instanceof Error ? e.message : "Operation failed",
+          }),
+        );
+        phaseSignal.throwIfAborted();
+        out = await c.call<Outcome | Suspension>(
+          "/scripts",
+          { id, seconds, resume: { token: out.token, result } },
+          "POST",
+          signal,
+        );
+      }
       signal.throwIfAborted();
       if (Array.isArray(out.events)) {
         for (const event of out.events) {
@@ -250,13 +556,27 @@ async function run(
             Object.is(event, null) ||
             typeof event.message !== "string" ||
             typeof event.source !== "string" ||
+            (event.sourceId != null && typeof event.sourceId !== "string") ||
             event.phase !== key ||
-            !["pass", "fail", "log", "warn", "done", "error"].includes(
-              event.kind,
-            ) ||
+            (event.kind === "result"
+              ? !validResult(event.result) ||
+                (event.attempt !== 1 && event.attempt !== 2)
+              : event.result !== undefined) ||
+            ![
+              "pass",
+              "fail",
+              "skipped",
+              "result",
+              "log",
+              "warn",
+              "done",
+              "error",
+            ].includes(event.kind) ||
             report.events.length >= 3000
           )
             throw new RequestError(400, "Invalid script report.");
+          if (published > 0) published--;
+          else logger.event(event);
           report.events.push(event);
         }
       }
@@ -293,6 +613,79 @@ async function run(
       update();
     }
   }
+  async function applyVariables(out: Outcome) {
+    out.changes.push(...extra);
+    if (parent) {
+      parent.outcome = out;
+      return;
+    }
+    report.phase = "Applying variables";
+    update();
+    await c.commit(async () => {
+      signal.throwIfAborted();
+      if (sessions !== c.sessions)
+        throw new RequestError(409, "Session ended.");
+      const current = sessions.get(environment) ?? [];
+      const next = mergeSession(session, out.session, current);
+      if (out.changes.length && c.automation && !c.automation.variables)
+        throw Error("Shared variable writes are disabled.");
+      if (out.personalChanges?.length && c.automation)
+        throw Error("Personal changes require an interactive Send.");
+      if (out.changes.length || out.personalChanges?.length) {
+        await c.call(
+          "/variables",
+          out.personalChanges?.length
+            ? {
+                shared: out.changes,
+                personal: out.personalChanges,
+                environment,
+              }
+            : out.changes,
+          "POST",
+          signal,
+        );
+        if (c.automation)
+          report.changedVariables = out.changes.map(({ id, key }) => ({
+            id,
+            key,
+          }));
+      }
+      signal.throwIfAborted();
+      sessions.set(environment, next);
+      const before = new Map(current);
+      const after = new Map(next);
+      const keys = new Set([...before.keys(), ...after.keys()]);
+      const changed = [
+        ...out.changes.map((ch) => ch.id + " · " + ch.key),
+        ...(out.personalChanges ?? []).map(
+          (ch) => tr("Personal") + " · " + ch.key,
+        ),
+        ...[...keys]
+          .filter(
+            (k) =>
+              JSON.stringify(before.get(k)) !== JSON.stringify(after.get(k)),
+          )
+          .map((k) => tr("Session") + " · " + k),
+      ];
+      for (const message of changed)
+        logger.event({
+          source: tr("Variables"),
+          phase: "post",
+          kind: "log",
+          message,
+        });
+    });
+    if (out.changes.length || out.personalChanges?.length)
+      void c.refresh().catch(() => {
+        if (!c.automation)
+          toast(tr("Variables saved. Couldn’t reload them."), {
+            label: "Reload",
+            run: () => {
+              c.run(() => c.refresh());
+            },
+          });
+      });
+  }
   const request: Execution = {
     ...(env?.personal ? { personalRevision: env.revision } : {}),
     transfer: files.transfer,
@@ -302,7 +695,7 @@ async function run(
     verify,
   };
   try {
-    if (scripted) {
+    if (scripted || parent) {
       // Hydrate only the isolated script snapshot, never the library cache.
       await Promise.all(
         [...parents, ...(program.environment ? [program.environment] : [])].map(
@@ -317,30 +710,87 @@ async function run(
           },
         ),
       );
+      if (parent) {
+        program.stagedOverrides = (parent.batch.personalChanges ?? []).filter(
+          (c) => !c.environment || c.environment === environment,
+        );
+        for (const entry of [
+          ...program.parents,
+          ...(program.environment ? [program.environment] : []),
+        ]) {
+          const rows = entry.settings.variables;
+          for (const change of parent.batch.changes.filter(
+            (row) => row.id === entry.id,
+          )) {
+            const index = rows.findIndex((row) => row.key === change.key);
+            if (change.after === null) {
+              if (index >= 0) rows.splice(index, 1);
+            } else if (index < 0) rows.push(change.after);
+            else rows[index] = change.after;
+          }
+        }
+      }
+    }
+    if (scripted) {
+      program.packages = await syncPackages(c, program, signal);
       cleanup = true;
       const pre = await phase({ id, seconds, start: program });
+      if (pre.skipped !== undefined) {
+        if (
+          Object.is(pre.skipped, null) ||
+          typeof pre.skipped.reason !== "string" ||
+          pre.skipped.reason.length > 4000 ||
+          typeof pre.skipped.rollback !== "boolean"
+        )
+          throw new RequestError(400, "Invalid script output.");
+        cleanup = false;
+        if (!pre.skipped.rollback) await applyVariables(pre);
+        report.skipped = {
+          reason: pre.skipped.reason,
+          rollback: pre.skipped.rollback,
+        };
+        return;
+      }
       if (typeof pre.verify !== "boolean" || !Number.isInteger(pre.timeout))
         throw new RequestError(400, "Invalid script settings.");
+      files.apply(pre.attachments ?? {});
       request.verify = pre.verify;
       request.timeout = pre.timeout;
       report.verify = pre.verify;
       request.item = {
         ...item,
         request: pre.request,
-        settings: { ...item.settings, auth: pre.auth, headers: pre.headers },
+        settings: {
+          ...item.settings,
+          ...(pre.decompress !== undefined
+            ? { decompress: pre.decompress }
+            : {}),
+          ...(pre.routing ? { routing: pre.routing } : {}),
+          auth: pre.auth,
+          headers: pre.headers,
+        },
       };
       request.script = {
         id,
         hooks: true,
         version: snapshot.version,
+        ...(pre.personalChanges
+          ? { personalChanges: pre.personalChanges }
+          : {}),
         shared: pre.shared,
         temporary: pre.temporary,
         literal: pre.literal,
       };
-    } else if (session.length) {
+    } else if (session.length || parent) {
       request.script = {
         id,
         hooks: false,
+        ...(parent
+          ? {
+              nested: item.id ? ("saved" as const) : ("inline" as const),
+              personalChanges: program.stagedOverrides ?? [],
+            }
+          : {}),
         version: snapshot.version,
         shared: [...parents, ...(env && !env.personal ? [env] : [])].flatMap(
           (e) => e.settings.variables,
@@ -366,7 +816,8 @@ async function run(
           overlay.literal,
           overlay.temporary,
         );
-        if (!overlay.hooks && !overlay.temporary.length) delete request.script;
+        if (!overlay.hooks && !overlay.nested && !overlay.temporary.length)
+          delete request.script;
       }
       report.phase = attempt === 1 ? "Sending" : "Retrying";
       update();
@@ -384,6 +835,7 @@ async function run(
           >(
             "/execute",
             {
+              ...cookies.send(request.item.settings.disableCookies),
               ...request,
               ...(c.automation
                 ? {
@@ -399,7 +851,7 @@ async function run(
                 : {}),
               confirmed,
               transfer:
-                desktop || files.transfer.origin
+                localExecution() || files.transfer.origin || files.generated()
                   ? files.transfer
                   : { id, files: {} },
             },
@@ -437,7 +889,7 @@ async function run(
           continue;
         }
         if ("destination" in result) {
-          await files.destination(result.destination, request.timeout);
+          await files.destination(result.destination);
           result = await execute(stamp);
           continue;
         }
@@ -460,9 +912,9 @@ async function run(
                 },
                 { once: true },
               );
-              c.patch(t, { confirm: { message, finish } });
+              c.patch(prompt, { confirm: { message, finish } });
             });
-        c.patch(t, { confirm: undefined });
+        c.patch(prompt, { confirm: undefined });
         if (!accepted) {
           throw new Cancelled();
         }
@@ -480,6 +932,30 @@ async function run(
       report.http = (report.http ?? 0) + result.elapsed;
       const error = "transport" in result ? failure(result) : null;
       const response = "transport" in result ? null : result;
+      logger.event({
+        source: item.name,
+        kind: response ? "log" : "error",
+        message:
+          (response
+            ? "HTTP " + String(response.status)
+            : (error?.message ?? "Transport error")) +
+          " · " +
+          String(result.elapsed) +
+          " ms",
+        phase: "post",
+        attempt,
+      });
+      if (response) {
+        if (response.cookieUpdates) {
+          cookies.capture(response.cookieUpdates);
+          delete response.cookieUpdates;
+        }
+        report.responses = [
+          ...(report.responses ?? []),
+          ...responseIds(id, item.id, attempt, response),
+        ];
+        response.responses = report.responses;
+      }
       if (response?.trace) {
         files.trace.push(...response.trace);
         response.trace = files.trace.slice();
@@ -521,43 +997,21 @@ async function run(
             kind: "log",
             message: status + " · Retrying once at script request",
           });
+          logger.event({
+            source: "TGAM",
+            phase: "post",
+            kind: "log",
+            message: tr("Retry"),
+            attempt,
+          });
+          request.script.personalChanges = out.personalChanges ?? [];
           request.script.shared = out.shared;
           request.script.temporary = out.temporary;
           continue;
         }
         report.verdict = out.verdict;
         cleanup = false;
-        report.phase = "Applying variables";
-        update();
-        await c.commit(async () => {
-          signal.throwIfAborted();
-          if (sessions !== c.sessions)
-            throw new RequestError(409, "Session ended.");
-          const current = sessions.get(environment) ?? [];
-          const next = mergeSession(session, out.session, current);
-          if (out.changes.length && c.automation && !c.automation.variables)
-            throw Error("Shared variable writes are disabled.");
-          if (out.changes.length) {
-            await c.call("/variables", out.changes, "POST", signal);
-            if (c.automation)
-              report.changedVariables = out.changes.map(({ id, key }) => ({
-                id,
-                key,
-              }));
-          }
-          signal.throwIfAborted();
-          sessions.set(environment, next);
-        });
-        if (out.changes.length)
-          void c.refresh().catch(() => {
-            if (!c.automation)
-              toast(tr("Variables saved. Couldn’t reload them."), {
-                label: "Reload",
-                run: () => {
-                  c.run(() => c.refresh());
-                },
-              });
-          });
+        await applyVariables(out);
       }
       break;
     }
@@ -576,10 +1030,22 @@ async function run(
     }
     throw err;
   } finally {
+    logger.finish(
+      signal.aborted
+        ? "Cancelled"
+        : t.failure ||
+            (report.verdict?.status === "failure"
+              ? report.verdict.reason || tr("Failure")
+              : undefined),
+    );
     if (cleanup) void c.call("/scripts", { id }).catch(() => undefined);
     report.total = now() - started;
     if (!t.executionFailed)
-      report.phase = signal.aborted ? "Cancelled" : "Finished";
+      report.phase = signal.aborted
+        ? "Cancelled"
+        : report.skipped
+          ? "Skipped"
+          : "Finished";
     update();
   }
 }

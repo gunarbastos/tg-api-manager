@@ -19,7 +19,7 @@ const { refreshAnalysis, reviewList } = await load("analysis");
 const { defaults } = await load("data");
 const { translate, validate } = await load("convert");
 const { scan, applyReview } = await load("review");
-globalThis.window = {};
+globalThis.window = { addEventListener() {} };
 const { generate, initial, download, formats } = await load("write");
 const setup = await load("setup");
 const swagger = await load("../mcp/swagger");
@@ -744,9 +744,7 @@ for (const [prefix, format] of [
       ].join("\n"),
       "post",
     );
-    const id = crypto.randomUUID();
     const [pre, post] = run(before, after, (p) => {
-      p.uuids = [id];
       p.parents.push({
         ...newItem("collection", null, "Collection"),
         id: "col",
@@ -758,7 +756,10 @@ for (const [prefix, format] of [
     });
     assert.equal(pre.failure, undefined);
     assert.equal(post.failure, undefined);
-    assert.equal(JSON.parse(pre.request.body).id, id);
+    assert.match(
+      JSON.parse(pre.request.body).id,
+      /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+    );
     assert.match(
       JSON.parse(pre.request.body).date,
       /^\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d$/,
@@ -793,7 +794,6 @@ test("conversion diagnostics distinguish comments, literals, invalid syntax and 
     "pm.sendRequest('test')",
     "rq.response.json(",
     "with({}){}",
-    "setTimeout(()=>{},1)",
     "require('fs')",
     "moment().add(1)",
     "rq.request.body.raw='x'",
@@ -918,7 +918,7 @@ test("script warnings count affected items independently of mandatory URL choice
   const data = JSON.parse(files["03-postman.json"]);
   data.item[0].event = ["prerequest", "test"].map((listen) => ({
     listen,
-    script: { exec: ["setTimeout(() => {}, 1)"] },
+    script: { exec: ["fetch(url)"] },
   }));
   const batch = read(
     [{ name: "case.json", content: JSON.stringify(data) }],
@@ -941,7 +941,7 @@ test("script warnings count affected items independently of mandatory URL choice
   assert.deepEqual(issueRow.issues.map((i) => i.phase).sort(), ["post", "pre"]);
   assert.ok(
     issueRow.issues.every(
-      (i) => i.expression === "setTimeout(…)" && i.message.includes("timers"),
+      (i) => i.expression === "fetch(…)" && i.message.includes("unavailable"),
     ),
   );
   const skipped = list({ [uid]: { mode: "skip" } });
@@ -2469,4 +2469,37 @@ test("Credential references retain authored names without copying literal values
       assert.deepEqual(back.credentialRefs, expected);
     }
   }
+});
+
+test("native round trips scoped library code and omitting scripts removes libraries", () => {
+  const { items } = study("04-requestly.json");
+  const owner = items.find((row) => row.kind === "collection");
+  owner.settings.datasets = [
+    { name: "cases", json: `[{"label":"dataset entry"}]` },
+  ];
+  owner.settings.libraries = [
+    { name: "helpers", code: 'exports.greet = () => "hi";' },
+  ];
+  const packet = { items: [...blank.items, ...items], links: [], version: 1 };
+  const selected = new Set(items.map((x) => x.id));
+  const exportData = (omit = []) =>
+    generate(packet, selected, { ...initial, format: "TGAM Native JSON", omit })
+      .source;
+  const restore = (content) =>
+    read([{ name: "scripts.json", content }], defaults);
+  const restored = restore(exportData());
+  assert.deepEqual(
+    restored.items.find((x) => x.kind === "collection").settings.libraries,
+    owner.settings.libraries,
+  );
+  assert.deepEqual(
+    restored.items.find((x) => x.kind === "collection").settings.datasets,
+    owner.settings.datasets,
+  );
+  assert.doesNotMatch(exportData(["Scripts"]), /exports.greet|dataset entry/);
+  const bad = JSON.parse(exportData());
+  const libs = bad.items.find((row) => row.kind === "collection").settings
+    .libraries;
+  libs.push(libs[0]);
+  assert.equal(restore(JSON.stringify(bad)).items.length, 0);
 });

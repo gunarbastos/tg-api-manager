@@ -1,3 +1,4 @@
+import { WorkspaceConsole } from "./workspace-console";
 import { formatMessage, notice, tr, labelText, quantity } from "./i18n";
 import { muteWarning } from "./feedback";
 import { capture, exampleDraft } from "./exchange/book";
@@ -1192,6 +1193,7 @@ function Tree({
             {collections.map((e) => row(e))}
           </div>
           <div className="subhead">
+            <WorkspaceConsole c={c} />
             <button
               className="tool"
               onClick={() => {

@@ -10,7 +10,7 @@ import {
   type Payload,
   type Part,
 } from "../../../common/api/payload";
-import { desktop } from "./platform";
+import { desktop, localExecution } from "./platform";
 import { Hex, fromBase64 } from "./edit/Hex";
 import { Code } from "./edit/Code";
 import { detect } from "./edit/language";
@@ -28,7 +28,7 @@ function FileCell({
   add?: (files: Binding[]) => void;
 }) {
   const { c, t } = ctx;
-  const picker = useRef<HTMLInputElement>(null);
+
   const [preview, view] = useState(""),
     [text, asText] = useState(false),
     [path, show] = useState("");
@@ -69,39 +69,17 @@ function FileCell({
     c.patch(t, { failure: "", generation: (t.generation ?? 0) + 1 });
   }
   function pick(once: boolean) {
-    if (desktop)
+    if (localExecution())
       c.run(async () => {
         assign(
           await native<Binding[]>(c, "pick", "", { multiple: !!add && !once }),
           once,
         );
       });
-    else if (picker.current) {
-      picker.current.multiple = !!add && !once;
-      picker.current.dataset.once = String(once);
-      picker.current.click();
-    }
+    else toast(tr("Local files require Desktop or the Local Connector."));
   }
   return (
     <div className="file-cell">
-      {!desktop && (
-        <input
-          hidden
-          type="file"
-          ref={picker}
-          aria-label={tr("Local file")}
-          onChange={(e) => {
-            const rows = Array.from(e.target.files ?? [], (file) => ({
-              name: file.name,
-              size: file.size,
-              file,
-              modified: new Date(file.lastModified).toISOString(),
-            }));
-            assign(rows, e.target.dataset.once === "true");
-            e.target.value = "";
-          }}
-        />
-      )}
       <button
         disabled={!!t.running}
         className="mini"
@@ -150,6 +128,31 @@ function FileCell({
             >
               {override ? tr("Clear override") : tr("Forget file")}
             </button>
+            {b.token && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!b.readable}
+                  disabled={!!t.running}
+                  onChange={(e) => {
+                    const readable = e.target.checked;
+                    c.run(async () => {
+                      await native(
+                        c,
+                        "access",
+                        b.token,
+                        { readable },
+                        (t.item.id || t.key) + ":" + id,
+                      );
+                      b.readable = readable;
+                      if (!override) await remember(c, t, id, b);
+                      c.patch(t, { generation: (t.generation ?? 0) + 1 });
+                    });
+                  }}
+                />{" "}
+                {tr("Allow script access")}
+              </label>
+            )}
             {desktop && (
               <button
                 className="mini"
@@ -167,15 +170,7 @@ function FileCell({
               className="mini"
               onClick={() => {
                 c.run(async () => {
-                  const raw = b.file
-                    ? btoa(
-                        String.fromCharCode(
-                          ...new Uint8Array(
-                            await b.file.slice(0, 4096).arrayBuffer(),
-                          ),
-                        ),
-                      )
-                    : await native<string>(c, "preview", b.token);
+                  const raw = await native<string>(c, "preview", b.token);
                   view(raw || "empty");
                 });
               }}

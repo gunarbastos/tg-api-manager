@@ -298,6 +298,7 @@ interface Summary {
   time: number;
   method: string;
   cancelled?: boolean;
+  skipped?: boolean;
   executionFailed?: boolean;
   status: number | null;
 }
@@ -359,7 +360,11 @@ export function History({ c }: { c: Client }) {
                   {r.mcp && <small>{tr("MCP ·") + " "}</small>}
                   <strong className={r.method}>{r.method}</strong>{" "}
                   {r.name || tr("Untitled")} ·{" "}
-                  {r.cancelled ? tr("Cancelled") : (r.status ?? tr("Failed"))}
+                  {r.cancelled
+                    ? tr("Cancelled")
+                    : r.skipped
+                      ? tr("Skipped")
+                      : (r.status ?? tr("Failed"))}
                   {r.executionFailed && r.status
                     ? " " + tr("· Execution failed")
                     : ""}
