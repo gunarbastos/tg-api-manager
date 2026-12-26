@@ -303,6 +303,20 @@ async function run(
   };
   try {
     if (scripted) {
+      // Hydrate only the isolated script snapshot, never the library cache.
+      await Promise.all(
+        [...parents, ...(program.environment ? [program.environment] : [])].map(
+          async (e) => {
+            if (e.settings.variables.some((v) => v.secure))
+              e.settings.variables = await c.call(
+                "/script-variables",
+                { id: e.id, revision: e.revision },
+                "POST",
+                signal,
+              );
+          },
+        ),
+      );
       cleanup = true;
       const pre = await phase({ id, seconds, start: program });
       if (typeof pre.verify !== "boolean" || !Number.isInteger(pre.timeout))

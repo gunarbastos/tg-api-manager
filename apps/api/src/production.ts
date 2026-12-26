@@ -1,3 +1,5 @@
+import { buffer } from "node:stream/consumers";
+import { exportWorkspace, importWorkspace } from "./workspace-transfer.js";
 import { readFileSync, createReadStream, statSync } from "node:fs";
 import { extname } from "node:path";
 import * as http from "node:http";
@@ -94,6 +96,41 @@ export async function serve() {
   });
   await runMigrations(pool);
   const setup = await provision(pool, "/var/lib/tgam", "empty", false);
+  const action = process.argv[2];
+  if (action === "workspace-export" || action === "workspace-import") {
+    try {
+      const bytes = await buffer(process.stdin);
+      const end = bytes.indexOf(10);
+      if (end < 0) throw Error();
+      const password = bytes.subarray(0, end);
+      const argument = process.argv[3] ?? "";
+      if (action === "workspace-export") {
+        const output = await transaction(pool, (db) =>
+          exportWorkspace(db, setup.master, argument, password),
+        );
+        process.stdout.write(output);
+      } else {
+        const mapping = JSON.parse(argument) as Record<string, string>;
+        const id = await transaction(pool, (db) =>
+          importWorkspace(
+            db,
+            setup.master,
+            bytes.subarray(end + 1),
+            password,
+            mapping,
+          ),
+        );
+        console.log("Imported workspace " + id);
+      }
+    } catch {
+      throw Error(
+        "Workspace transfer failed. Check password, IDs, account mappings, matching versions and name conflicts.",
+      );
+    } finally {
+      await pool.end();
+    }
+    return;
+  }
   if (process.argv[2] === "recover-admin") {
     const username = process.argv[3];
     const result = await transaction(pool, async (db) => {

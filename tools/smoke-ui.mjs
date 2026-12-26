@@ -243,6 +243,21 @@ export async function smoke({
       input(".mcp-panel details .mcp-grid label:nth-child(2) input", "1");
       await render();
     }
+    if (mcp === "assisted") {
+      button("Save settings").click();
+      await wait(() => button("MCP · Assisted"), "Assisted mode");
+      // Reject the first populated undo after checking its consequence.
+      let rejected = false;
+      window.setInterval(() => {
+        const review = el(".mcp-panel pre")?.textContent;
+        if (review?.includes("undo_secure_variable") && !rejected) {
+          if (!review.includes("readable by MCP")) return;
+          rejected = true;
+          button("Reject")?.click();
+        } else button("Allow once")?.click();
+      }, 100);
+      return "pass";
+    }
     document.querySelector(".mcp-modes button:last-child").click();
     await wait(
       () =>
@@ -255,7 +270,25 @@ export async function smoke({
     await wait(() => button("MCP · Full access"), "Active MCP");
     // Only enabled in the disposable debug fixture. Never approve a real user session.
     if (mcp === "test")
-      window.setInterval(() => button("Allow once")?.click(), 100);
+      window.setInterval(() => {
+        if (
+          !document
+            .querySelector(".mcp-panel pre")
+            ?.textContent.includes("undo_secure_variable")
+        )
+          button("Allow once")?.click();
+        const field = el(".feedback-dialog input[type=password]");
+        if (
+          field &&
+          field.closest("dialog").textContent.includes("Set secure variable")
+        ) {
+          field.value = "only-entered-in-tgam";
+          field
+            .closest("dialog")
+            .querySelector("footer button:last-child")
+            .click();
+        }
+      }, 100);
     return "pass";
   }
   if (recovery === "restore") {
@@ -2191,6 +2224,55 @@ export async function smoke({
         await wait(() => button("Get token"), "service removed");
         if (vendor === "Requestly") await setEnv("");
       }
+    await openLab("Scripting Lab");
+    await click('[data-pane="Variables"]');
+    const valueField = () => el('.configuration [aria-label="Value 1"]');
+    const shield = '.configuration [aria-label="Secure 1"]';
+    await wait(() => el(shield), "Secure toggle");
+    if (el(shield).getAttribute("aria-pressed") !== "true") {
+      await click(shield);
+      await wait(
+        () => valueField()?.type === "password",
+        "secure variable masked",
+      );
+      await click(".crumb .save:enabled");
+    }
+    await click('.configuration [aria-label="Reveal 1"]:enabled');
+    await wait(
+      () =>
+        valueField()?.type === "text" && valueField().value.startsWith("http"),
+      "secure variable reveal",
+    );
+    await openLab("1 · Create a product");
+    await openLab("Scripting Lab");
+    await click('[data-pane="Variables"]');
+    await wait(
+      () => valueField()?.type === "password",
+      "secure variable remasked",
+    );
+    const address = valueField().value;
+    const secureField = '.configuration [aria-label="Value 1"]';
+    input(secureField, "");
+    await wait(
+      () => valueField()?.placeholder === "Clear on save",
+      "explicit secure clear",
+    );
+    input(secureField, "temporary replacement");
+    await wait(
+      () => valueField()?.title === "New value",
+      "pending secure replacement",
+    );
+    input(secureField, address);
+    await wait(
+      () => valueField()?.title === "Saved" && el(".crumb .save:disabled"),
+      "restored secure value",
+    );
+    await click(shield);
+    await click(".feedback-dialog footer button:first-child");
+    await wait(
+      () => !el(".feedback-dialog") && valueField()?.type === "password",
+      "cancel conversion",
+    );
     const created = await runLab("1 · Create a product");
     if (created.id !== 42 || !created.headers["x-trace"]?.startsWith("lab-"))
       throw Error("Create failed");

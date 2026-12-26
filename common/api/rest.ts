@@ -29,6 +29,10 @@ export type Method = (typeof methods)[number];
 export type Kind =
   "collection" | "folder" | "request" | "environment" | "workspace";
 export interface Field {
+  secure?: boolean;
+  secureId?: string;
+  /** Present only on a redacted variable. */
+  hasValue?: boolean;
   key: string;
   value: string;
   enabled: boolean;
@@ -225,4 +229,22 @@ export function lineage(entries: Entry[], parent: string | null) {
     parent = next.parent;
   }
   return chain;
+}
+
+export interface SecureChange {
+  action:
+    | "create_secure_variable"
+    | "secure_variable"
+    | "set_secure_variable"
+    | "undo_secure_variable";
+  id: string;
+  revision: number;
+  key: string;
+  value?: string;
+  receipt?: string;
+}
+export interface SecureResult {
+  id: string;
+  revision: number;
+  receipt?: string;
 }

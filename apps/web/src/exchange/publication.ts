@@ -33,13 +33,29 @@ export function publicationDrafts(c: Client, id: string) {
   );
 }
 
+// Publication previews and draft proposals must use the same placeholders
+// as the saved exchange snapshot, even when the editor has revealed a value.
+export function publicationItem(item: Item): Item {
+  const variables = item.settings.variables.map((row) => {
+    if (!row.secure && !row.secureId) return row;
+    const copy = { ...row, value: "", hasValue: row.hasValue ?? !!row.value };
+    delete copy.raw;
+    return copy;
+  });
+  return { ...item, settings: { ...item.settings, variables } };
+}
+
 export function overlay(snapshot: Snapshot, tabs: Tab[]): Snapshot {
   const byId = new Map(snapshot.items.map((u) => [u.id, u]));
   for (const t of tabs) {
     if (t.example) continue;
     const id = t.item.id || t.key;
     const old = byId.get(id);
-    byId.set(id, { ...t.item, id, position: old?.position ?? byId.size });
+    byId.set(id, {
+      ...publicationItem(t.item),
+      id,
+      position: old?.position ?? byId.size,
+    });
   }
   // An independently opened example tab only contributes that example.
   for (const t of tabs) {

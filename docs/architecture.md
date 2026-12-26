@@ -87,6 +87,12 @@ Migration 014 keeps personal definitions in `personal_environments` keyed by own
 
 Before deleting folders, including through import and undo, the transaction records their original paths and clears the affected personal scopes. An unassigned scope is null in storage. The workspace itself uses its UUID. Personal definitions stay out of shared snapshots, merge histories and MCP item lists.
 
+### Backend Vault
+
+Shared secure variables use the installation key and AES-256-GCM with a fresh nonce. The authenticated context includes a domain tag, workspace ID, item ID and server-assigned variable UUID. The name can change without moving the secret between identities. The JSONB variable holds an empty value, a presence flag and authenticated ciphertext. Conversion removes the previous merge base for this item and clears invalidated import undo data in the save transaction. Earlier database pages, WAL, copies made by scripts, backups and external files can retain pre-conversion values.
+
+An authorized editor can obtain the plaintext definition. Polls, exchange snapshots, completions and direct MCP reads omit the value. Execution opens only the applicable scopes. A running API or an operator with the key and database can read the values. Secure storage does not hide values from a workspace member who can edit that definition. Desktop continues to execute requests natively.
+
 ## Preparing and executing requests
 
 Each client submits the current draft. The API reads its saved parents,

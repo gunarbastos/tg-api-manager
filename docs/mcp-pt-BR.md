@@ -71,6 +71,12 @@ O usuário vincula cada arquivo local a uma posição na requisição. Um víncu
 
 Use `read_response` para um ponteiro JSON na pré-visualização ou para um intervalo de bytes em formato hexadecimal ou base64 (até 24 KiB). Consulte a sua fonte. Apenas um download completo e que mantenha o conteúdo original fornecerá os bytes originais. Resultados de grande porte retornarão páginas de texto em formato JSON. Continue usando `read_page` e `nextOffset`, em unidades UTF-16. Para restringir seleções muito extensas, utilize esses recursos apropriadamente. A sessão armazena até quatro resultados divididos em páginas, seis propostas e vinte execuções. A reconfiguração do acesso ou o encerramento da sessão invalidará os identificadores utilizados.
 
+## Variáveis seguras
+
+Habilite a ferramenta, a edição de variáveis compartilhadas e a atualização de itens. Informe `workspace`, `id`, `revision` e `key`. Use `create_secure_variable` para criar, `secure_variable` para proteger e `set_secure_variable` para definir o valor. Omita `value` ao definir para digitá-lo em particular no Desktop. Substituições exigem revisão. Valores enviados pelo agente podem ficar na conversa.
+
+`undo_secure_variable` só desfaz a conversão desta sessão se a revisão continuar igual. O modo assistido pede confirmação antes de tornar um valor preenchido legível. O acesso total dispensa a confirmação. O observador não pode alterar valores. Não há ferramenta de leitura direta. Scripts podem ler e copiar valores compartilhados.
+
 ## Preferências de idioma
 
 Use `get_language_preferences` sem especificar um espaço de trabalho para ler os idiomas suportados, configurados e efetivamente utilizados pela conta conectada. Utilize `preferredContentLanguage` como referência para descrições e documentação, a menos que o usuário especifique outro idioma. O idioma da conversa é escolhido pelo usuário e pelo agente responsável pela interação.

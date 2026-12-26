@@ -70,6 +70,14 @@ A folder with local environments starts with **No environment**. Choose one of i
 
 For example, set **Orders** to **Development** and **Billing** to **Staging** in the same collection. Open **Orders / Authentication / Login**, then **Billing / Invoice**. The selector follows the request. Selections sync across browsers and desktop sessions for your account. Your teammates choose independently. A deleted selection becomes **No environment**.
 
+### Secure variables
+
+Select the shield beside a value and **Save**. Reference the variable as usual, for example `Bearer {{apiToken}}`. The shield protects the value at rest in the backend Vault. It leaves the key, type, description and existing scope unchanged. Workspace members can reveal and replace shared values. Use **My override** for a value only you should use.
+
+The eye reveals the value until you hide it or leave the editor. An empty value is valid. Clearing the value and saving stores an empty string. Turning off the shield keeps the value and returns shared storage to plaintext when you save. Re-enable the confirmation in **Settings → Warnings**. Personal environments and overrides always use encrypted storage.
+
+Scripts can read shared secure values and copy them to logs, responses or ordinary variables. Check scripts before running them with real credentials. Captured responses, external exports and earlier backups can contain copies. Use an encrypted installation backup or administrator workspace transfer for recovery.
+
 ### Personal overrides
 
 Type a private value in **My override** on the **Variables** tab of a workspace, root API, folder or environment and choose **Save**. On an environment, the override applies to that environment. Elsewhere, **Personal overrides** shows the selected environment or **All environments** if none is active. That destination stays fixed until you save or clear your pending overrides. Overrides apply to the same key across the workspace within that scope.
@@ -131,7 +139,7 @@ support for variable loopback ports. If the provider returns an issuer,
 configure its exact value.
 
 Everything in the configuration, including headers and parameter values, is
-shared. Put client secrets only in **Personal credentials**. Verify the
+shared. Use **Personal credentials** for private secrets. For a shared default, reference a secure variable under **Credential variables**. Explicit personal OAuth credentials take precedence over personal overrides of secure variables, followed by the shared default. Verify the
 resolved endpoints there. Changing the effective provider settings requires
 a new review. Each environment, including no selection, has separate credentials.
 The same configuration can serve many requests. If they resolve different

@@ -1,3 +1,4 @@
+import { privateEntry } from "../feedback";
 import { applyLanguages, languageState, tr, locale } from "../i18n";
 import { account, accountValues } from "../account-preferences";
 import { safe } from "../../../../common/api/mcp-mask";
@@ -25,6 +26,8 @@ import {
   tlsPolicy,
   type Item,
   type Kind,
+  type SecureChange,
+  type SecureResult,
 } from "../../../../common/api/rest";
 import { slots } from "../../../../common/api/payload";
 import { type WorkspaceList } from "../../../../common/api/workspaces";
@@ -193,6 +196,7 @@ export class Runtime {
   private runs = new Map<string, Run>();
   private proposals = new Map<string, Proposal>();
   private pages = new Map<string, { w: string; content: string }>();
+  private conversions = new Map<string, string>();
   private undo = new WeakMap<Tab, { revision: number; item: Item }>();
   private off: (() => void)[] = [];
   constructor(
@@ -562,6 +566,88 @@ export class Runtime {
         clearFiles(c, t);
         return result;
       }
+      case "create_secure_variable":
+      case "secure_variable":
+      case "set_secure_variable":
+      case "undo_secure_variable": {
+        need(a, "variables");
+        need(a, "update");
+        const scope = await saved();
+        const { id, revision: version } = scope;
+        if (version !== args.revision) throw Error("Stale saved revision.");
+        if (scope.kind === "request") throw Error("Choose a variable scope.");
+        const key = String(args.key);
+        const row = scope.settings.variables.find((v) => v.key === key);
+        const target = JSON.stringify([w, id, key]);
+        const change: SecureChange = {
+          action: name,
+          id,
+          revision: version,
+          key,
+        };
+        const undo = name === "undo_secure_variable";
+        const replace = name === "set_secure_variable";
+        if (undo) {
+          const receipt = this.conversions.get(target);
+          if (!receipt || !row?.secure)
+            throw Error("No current MCP conversion to undo.");
+          change.receipt = receipt;
+        }
+        if (replace && !row?.secure) throw Error("Choose a secure variable.");
+        const checkDrafts = () => {
+          if (
+            clients.some((client) =>
+              client.tabs.some(
+                (t) => t.item.id === id && (t.modified || t.saving),
+              ),
+            )
+          )
+            throw Error("Resolve unsaved changes first.");
+        };
+        checkDrafts();
+        if (replace && args.value === undefined) {
+          event.approval = "Reviewed";
+          change.value = await privateEntry(
+            [
+              event.agent || "MCP",
+              lib.workspaceName,
+              scope.name,
+              key,
+              row?.hasValue ? tr("Replace saved value") : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            controller.signal,
+          );
+        } else {
+          if (typeof args.value === "string") change.value = args.value;
+          if (!undo || row?.hasValue)
+            await approve(
+              {
+                scope: scope.name,
+                key,
+                ...(undo
+                  ? {
+                      warning: tr(
+                        "The value will be stored in plaintext and readable by MCP.",
+                      ),
+                    }
+                  : {}),
+                ...(replace && row?.hasValue
+                  ? { warning: tr("Replace saved value") }
+                  : {}),
+              },
+              !!(replace && row?.hasValue),
+            );
+        }
+        checkDrafts();
+        controller.signal.throwIfAborted();
+        const result = await c.call<SecureResult>("/secure-variable", change);
+        if (result.receipt) this.conversions.set(target, result.receipt);
+        else this.conversions.delete(target);
+        await Promise.all(clients.map((client) => client.refresh()));
+        return { id, revision: result.revision };
+      }
       case "list_overrides":
         return lib.personal;
       case "delete_override": {
@@ -876,6 +962,19 @@ export class Runtime {
         const client =
           clients.find((x) => x.visible) ?? clients[0] ?? session.active;
         if (client?.workspace !== w) throw Error("Open a workspace tab.");
+        if (original.settings.variables.some((v) => v.secure)) {
+          const current = await client.call<Item>("/items/" + original.id);
+          if (current.revision !== original.revision)
+            throw Error("Stale saved revision.");
+          for (const def of [original, item])
+            def.settings.variables = def.settings.variables.map((v) =>
+              v.secure
+                ? (current.settings.variables.find(
+                    (x) => x.secureId === v.secureId,
+                  ) ?? v)
+                : v,
+            );
+        }
         const t = makeTab(item, true);
         t.saved = args.id ? original : null;
         t.modified = !args.id || !!args.patch;
@@ -922,7 +1021,18 @@ export class Runtime {
           assertCurrent();
           client.patch(t, { saving: true });
           try {
-            const item = await c.call<Item>("/items", t.item);
+            const payload = structuredClone(t.item);
+            payload.settings.variables = payload.settings.variables.map((v) =>
+              v.secure ? { ...v, value: "", hasValue: !!v.value } : v,
+            );
+            const item = await c.call<Item>("/items", payload);
+            item.settings.variables = item.settings.variables.map((v) =>
+              v.secure
+                ? (t.item.settings.variables.find(
+                    (x) => x.secureId === v.secureId,
+                  ) ?? v)
+                : v,
+            );
             if (revision(t) !== args.revision)
               throw Error(
                 "Saved the prior draft. Preserve the newer edits and refresh.",
@@ -1069,6 +1179,7 @@ export class Runtime {
           language: locale(),
           item: t.item,
           environment: env,
+          withoutPersonal: !a.methods.includes("use_overrides"),
           op,
           stamp,
           attempt,

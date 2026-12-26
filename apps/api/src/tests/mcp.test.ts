@@ -191,3 +191,16 @@ void test("structured Swagger patches preserve unrelated values, identities and 
     );
   }
 });
+
+void test("MCP masks secure rows independently of names, value syntax and plaintext conversion drafts", () => {
+  for (const secure of [true, false]) {
+    const row = {
+      secure,
+      secureId: "identity",
+      key: "ordinary",
+      value: "{{private}}",
+      raw: "private",
+    };
+    assert.deepEqual(safe(row), { ...row, value: masked, raw: masked });
+  }
+});

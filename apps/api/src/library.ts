@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { pack, unpack, prepareVariables } from "./vault.js";
 import { validPayload } from "../../../common/api/payload.js";
 import { validTree } from "../../../common/api/interchange.js";
 import type { PoolClient } from "pg";
@@ -322,8 +324,16 @@ export async function access(
   return a;
 }
 const columns = "id,parent,kind,name,description,revision";
-export async function entries(db: PoolClient, w: string) {
-  return (
+export async function entries(
+  db: PoolClient,
+  w: string,
+  execution?: {
+    master: Buffer;
+    parent: string | null;
+    environment: string | null;
+  },
+) {
+  const rows = (
     await db.query<Entry>(
       `SELECT ${columns},method,
        COALESCE(settings #>> '{auth,mode}'='OAuth 2.0' AND settings #>> '{auth,key}'<>'',false) AS "oauthBound",
@@ -334,8 +344,31 @@ export async function entries(db: PoolClient, w: string) {
       [w, newItem("request").settings],
     )
   ).rows;
+  const active = new Set<string | null>();
+  if (execution) {
+    active.add(w);
+    active.add(execution.environment);
+    let parent = execution.parent;
+    while (parent && !active.has(parent)) {
+      active.add(parent);
+      parent = rows.find((e) => e.id === parent)?.parent ?? null;
+    }
+  }
+  for (const e of rows)
+    e.settings.variables = unpack(
+      e.settings.variables,
+      w,
+      e.id,
+      active.has(e.id) ? execution?.master : undefined,
+    );
+  return rows;
 }
-export async function detail(db: PoolClient, w: string, id: string) {
+export async function detail(
+  db: PoolClient,
+  w: string,
+  id: string,
+  master?: Buffer,
+) {
   if (!uuid.test(id)) unavailable();
   const {
     rows: [row],
@@ -344,6 +377,7 @@ export async function detail(db: PoolClient, w: string, id: string) {
     [w, id],
   );
   if (!row) unavailable();
+  row.settings.variables = unpack(row.settings.variables, w, row.id, master);
   return row;
 }
 export async function library(
@@ -409,6 +443,8 @@ export async function save(
   w: string,
   user: string,
   item: Item,
+  master?: Buffer,
+  automated = false,
 ) {
   validate(item);
   if (item.personal)
@@ -432,13 +468,46 @@ export async function save(
   destination(tree, item, item.parent);
   const siblings = tree.filter((e) => e.parent === item.parent);
   const pos = old && item.parent === old.parent ? null : siblings.length;
+  const id = old?.id ?? randomUUID();
+  if (automated) {
+    const secured = old?.settings.variables.filter((v) => v.secure) ?? [];
+    const incoming = item.settings.variables.filter((v) => v.secure);
+    if (
+      incoming.length !== secured.length ||
+      secured.some(
+        (v) =>
+          !incoming.some(
+            (x) =>
+              x.key === v.key &&
+              x.secureId === v.secureId &&
+              x.value === "" &&
+              x.hasValue === v.hasValue,
+          ),
+      )
+    )
+      throw new Problem("Use the secure variable tools.");
+    if (secured.length) {
+      const current = await detail(db, w, id, master);
+      item.settings.variables = item.settings.variables.map((v) =>
+        v.secure
+          ? (current.settings.variables.find(
+              (x) => x.secureId === v.secureId,
+            ) ?? conflict())
+          : v,
+      );
+    }
+  }
+  await prepareVariables(db, w, master, item, old, tree);
   const d = item.request;
   const fields = [
     w,
     item.parent,
     item.name.trim(),
     item.description,
-    item.settings,
+    {
+      ...item.settings,
+      variables: pack(item.settings.variables, w, id, master),
+    },
     d.method,
     d.base,
     d.fragment,
@@ -459,8 +528,8 @@ export async function save(
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,creator,kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-        [...fields, user, item.kind],
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,creator,kind,id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+        [...fields, user, item.kind, id],
       );
   if (!row) unavailable();
   if (old && old.parent !== item.parent) {
@@ -472,7 +541,7 @@ export async function save(
       tree.filter((e) => e.parent === old.parent && e.id !== old.id),
     );
   }
-  return detail(db, w, row.id);
+  return detail(db, w, row.id, automated ? undefined : master);
 }
 // A moved folder can invalidate descendant choices. Clear them permanently
 // so moving back later cannot silently reactivate a previously selected API.

@@ -167,6 +167,7 @@ export interface Plan
   callback: string;
 }
 export interface OAuthCommand {
+  withoutPersonal?: boolean;
   language?: import("./languages.js").Language;
   item: Item;
   environment: string | null;

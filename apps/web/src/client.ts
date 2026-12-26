@@ -1,6 +1,6 @@
 import { diagnose } from "../../../common/api/swagger-check";
 import { tr } from "./i18n";
-import { rootOf } from "./exchange/publication";
+import { rootOf, publicationItem } from "./exchange/publication";
 import { account } from "./account-preferences";
 import { decide, invalid, problem, toast } from "./feedback";
 import {
@@ -746,6 +746,13 @@ export class Client {
   overrideDraft(t: Tab, key: string) {
     return this.privateDrafts.get(t)?.changes.get(key)?.value ?? "";
   }
+  savedVariableKey(t: Tab, key: string) {
+    const id = t.item.settings.variables.find((v) => v.key === key)?.secureId;
+    return (
+      (id && t.saved?.settings.variables.find((v) => v.secureId === id)?.key) ||
+      key
+    );
+  }
   editOverride(t: Tab, key: string, value: string) {
     if (t.saving || t.item.kind === "request" || !key.trim()) return;
     const draft = this.privateDrafts.get(t) ?? {
@@ -754,7 +761,9 @@ export class Client {
     };
     if (value) {
       const saved = this.library.personal.find(
-        (p) => p.environment === draft.target && p.key === key,
+        (p) =>
+          p.environment === draft.target &&
+          p.key === this.savedVariableKey(t, key),
       );
       const revision = draft.changes.get(key)?.revision ?? saved?.revision ?? 0;
       draft.changes.set(key, { key, value, revision });
@@ -771,6 +780,16 @@ export class Client {
     const item = { ...t.item, ...changes };
     const draft = this.privateDrafts.get(t)?.changes;
     if (draft?.size && changes.settings) {
+      for (const old of t.item.settings.variables) {
+        const change = draft.get(old.key);
+        const next =
+          old.secureId &&
+          item.settings.variables.find((v) => v.secureId === old.secureId);
+        if (change && next && next.key !== old.key && !draft.has(next.key)) {
+          draft.delete(old.key);
+          draft.set(next.key, { ...change, key: next.key });
+        }
+      }
       const names = new Set(item.settings.variables.map((v) => v.key));
       for (const key of draft.keys()) if (!names.has(key)) draft.delete(key);
       if (!draft.size) this.privateDrafts.delete(t);
@@ -835,7 +854,7 @@ export class Client {
       Reflect.deleteProperty(settings, "book");
     this.edit(t, { settings });
   }
-  // Stage against the reviewed snapshot. No server writes or per-request fetches.
+  // Stage against the reviewed snapshot. Only newly opened secure scopes need values.
   async stagePublication(
     items: Unit[],
     version: number,
@@ -857,7 +876,11 @@ export class Client {
       Reflect.deleteProperty(item, "position");
       Reflect.deleteProperty(item, "oauth");
       const prior = find(item.id);
-      const tab = prior ?? makeTab(item, false);
+      const editorItem =
+        !prior && item.settings.variables.some((v) => v.secure)
+          ? await this.call<Item>("/items/" + item.id)
+          : item;
+      const tab = prior ?? makeTab(editorItem, false);
       pending.push({ tab, prior, item, book, before: tab.item });
     }
     try {
@@ -882,7 +905,7 @@ export class Client {
           (guard && tab.running) ||
           tab.conflict ||
           (tab.item.id && revisions.get(item.id) !== item.revision) ||
-          !equal({ ...tab.item, id: item.id }, item),
+          !equal({ ...publicationItem(tab.item), id: item.id }, item),
       )
     ) {
       for (const { prior, tab } of pending) if (!prior) clearFiles(this, tab);

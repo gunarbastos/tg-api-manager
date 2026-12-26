@@ -121,6 +121,17 @@ case "$action" in
  doctor) docker compose version;dc config -q;docker image inspect "$(cat IMAGE)" --format '{{.Id}}';df -h .;dc ps;dc exec -T api node dist/api/apps/api/src/healthcheck.js;;
  logs) dc logs --tail 150;;
  setup-key) dc exec -T api cat /var/lib/tgam/setup-key;;
+ workspace-export)
+ [[ ${2:-} =~ ^[0-9a-f-]{36}$ ]] || die "Supply the workspace UUID"
+ key
+ dest="backups/workspace-$2-$(date -u +%Y%m%dT%H%M%SZ).enc"
+ private node dist/api/apps/api/src/production.js workspace-export "$2" < "$scratch/password" > "$scratch/archive"
+ mv "$scratch/archive" "$dest"
+ echo "$dest";;
+ workspace-import)
+ [[ -f ${2:-} && -f ${3:-} ]] || die "Supply the encrypted workspace and a verified JSON account map"
+ key
+ cat "$scratch/password" "$2" | private node dist/api/apps/api/src/production.js workspace-import "$(cat "$3")";;
  recover-admin)
  read -rp "Administrator username " username
  confirm "Clear second factor and revoke sessions for $username?"
@@ -168,5 +179,5 @@ case "$action" in
   cp -a "previous/$item" .
  done
  restore previous/pre-upgrade.enc;;
- *) echo "Usage: ./tgam init|configure|start|stop|restart|status|logs|setup-key|doctor|recover-admin|backup [--plain]|restore FILE|upgrade ARCHIVE|rollback";;
+ *) echo "Usage: ./tgam init|configure|start|stop|restart|status|logs|setup-key|doctor|recover-admin|workspace-export UUID|workspace-import FILE MAP|backup [--plain]|restore FILE|upgrade ARCHIVE|rollback";;
 esac

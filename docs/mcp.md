@@ -71,6 +71,17 @@ A local file is bound by the user to a request slot. Missing bindings stop the s
 
 Use `read_response` for a JSON pointer in the preview or a bounded text, hex or base64 byte range (up to 24 KiB). Check its source. Only a completed retained download with Original content yields original bytes. Large results return JSON text pages. Continue with `read_page` and `nextOffset` in UTF-16 units. Narrow very large selections. The session retains up to four paged results, six proposals and twenty runs. Reconfiguring access or ending the session invalidates handles.
 
+## Secure variables
+
+Enable the relevant tool, shared variable edits and item updates. Each call takes `workspace`, the saved scope’s `id`, `revision` and variable `key`. Successful calls return the ID and new revision.
+
+- `create_secure_variable` creates a shared variable with an optional initial value.
+- `secure_variable` protects the existing value without returning it.
+- `set_secure_variable` accepts `value`. Omit it to enter the value privately in Desktop. A replacement requires human review, including in Full access. Agent-supplied values may remain in the agent transcript.
+- `undo_secure_variable` only reverses a conversion by this MCP session at its unchanged revision. Assisted asks before making a populated value readable again. Full access proceeds without prompting. Observer cannot write.
+
+There is no read tool for protected values. Scripts can read shared secure variables, copy them elsewhere and send them to a target. Review script and execution permissions accordingly.
+
 ## Language preferences
 
 Use `get_language_preferences` without a workspace to read the signed-in account's supported, configured and effective languages. Use `preferredContentLanguage` as a hint for descriptions and documentation unless the user specifies another language. The conversation language is up to the user and agent.

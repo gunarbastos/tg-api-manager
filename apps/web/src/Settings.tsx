@@ -39,6 +39,7 @@ const warningLabels: Record<WarningKey, string> = {
   warnFileChange: "Sending a file that has changed since approval",
   warnDestination: "Sending a file to a different destination",
   warnExample: "Overwriting a saved example",
+  warnPlaintext: "Converting a secure variable to regular storage",
   warnPublish: "Publishing a personal environment to the workspace",
   warnSharedAuth: "Replacing shared authorization",
   warnDiscard: "Discarding unsaved changes",

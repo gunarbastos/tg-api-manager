@@ -58,7 +58,12 @@ interface Personal {
   value: string;
   revision: number;
 }
-function associated(w: string, user: string, env: string | null, key: string) {
+export function associated(
+  w: string,
+  user: string,
+  env: string | null,
+  key: string,
+) {
   return Buffer.from(
     JSON.stringify([w, user, env?.toLowerCase() ?? null, key]),
   );
@@ -154,4 +159,44 @@ export function openPersonal(master: Buffer, aad: Buffer, sealed: Buffer) {
     decipher.update(sealed.subarray(12, -16)),
     decipher.final(),
   ]).toString("utf8");
+}
+
+export async function renameOverrides(
+  db: PoolClient,
+  master: Buffer,
+  w: string,
+  environment: string | null,
+  from: string,
+  to: string,
+  keepOriginal: boolean,
+) {
+  const { rows } = await db.query<{
+    id: string;
+    user_id: string;
+    environment: string | null;
+    sealed: Buffer;
+  }>(
+    "SELECT id,user_id,environment,sealed FROM personal_values WHERE workspace_id=$1 AND key=$2 AND ($3::uuid IS NULL OR environment=$3) FOR UPDATE",
+    [w, from, environment],
+  );
+  for (const row of rows) {
+    const { user_id: user, environment: env } = row;
+    const value = openPersonal(
+      master,
+      associated(w, user, env, from),
+      row.sealed,
+    );
+    const sealed = sealPersonal(master, associated(w, user, env, to), value);
+    const result = await db.query(
+      "INSERT INTO personal_values(workspace_id,user_id,environment,key,sealed,revision) SELECT workspace_id,user_id,environment,$2,$3,revision FROM personal_values WHERE id=$1 ON CONFLICT DO NOTHING",
+      [row.id, to, sealed],
+    );
+    if (!result.rowCount)
+      throw new Problem(
+        "A personal override already exists for the new name.",
+        409,
+      );
+    if (!keepOriginal)
+      await db.query("DELETE FROM personal_values WHERE id=$1", [row.id]);
+  }
 }

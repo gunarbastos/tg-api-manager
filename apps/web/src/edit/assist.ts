@@ -60,7 +60,11 @@ export function variables(c: Client, t: Tab, language = locale()) {
           scope: e.kind,
           label: labelText(e.kind, language) + " · " + e.name,
           id: e.id,
-          value: e.personal ? tr("Private", language) : f.value.slice(0, 256),
+          value: e.personal
+            ? tr("Private", language)
+            : f.secure
+              ? tr("Secure", language)
+              : f.value.slice(0, 256),
           disabled: !f.enabled,
         });
   }

@@ -1,3 +1,7 @@
+import { transaction } from "../database/transaction.js";
+import { exportWorkspace, importWorkspace } from "../workspace-transfer.js";
+import { readValues } from "../personal.js";
+import { detail } from "../library.js";
 import { blankOAuth } from "../../../../common/api/oauth.js";
 import { provider } from "../oauth-fixture.js";
 import type {
@@ -1439,6 +1443,42 @@ void test("OAuth code, device, service grants, personal storage and concurrent r
   assert.equal(ref.statusCode, 200, ref.body);
   item.settings.auth.key = ref.json<{ id: string }>().id;
   item.request.base = "{{provider}}/protected/query";
+  // A shared secure credential is the fallback, followed by a user override.
+  // An explicitly supplied OAuth token still takes precedence over both.
+  const sharedEnv = await save(
+    newItem("environment", null, "Credential precedence"),
+  );
+  sharedEnv.settings.variables = [
+    { ...field("sample", "shared-default"), secure: true },
+  ];
+  await save(sharedEnv);
+  const selected = { environment: sharedEnv.id };
+  const useToken = async (expected: string, explicit?: string) => {
+    const stamp = (await op("status", selected)).json<OAuthStatus>().stamp;
+    const obtained = await op("get", {
+      ...selected,
+      stamp,
+      manualToken: explicit,
+    });
+    assert.equal(obtained.statusCode, 200, obtained.body);
+    assert.equal(
+      (await op("reveal", { ...selected, stamp })).json<OAuthStatus>().access,
+      expected,
+    );
+  };
+  await useToken("shared-default");
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { ...selected, key: "sample", value: "private-override", revision: 0 },
+        alice,
+      )
+    ).statusCode,
+    204,
+  );
+  await useToken("private-override");
+  await useToken("oauth-explicit", "oauth-explicit");
   const personal = local.json<Item>();
   personal.settings.variables = [field("sample", idToken)];
   const updated = await post(path + "/personal-environments", personal, alice);
@@ -2725,4 +2765,314 @@ void test("Swagger dismissals are private, versioned and expire after another me
   await save({ ...req, settings: before });
   assert.deepEqual((await load(alice)).dismissed, []);
   assert.equal((await post(url, mark, alice)).statusCode, 409);
+});
+
+void test("Vault protects conversions, script writes, private renames, moves, copies and import undo", async (t) => {
+  const {
+    db,
+    path,
+    alice,
+    bob,
+    charlie,
+    get,
+    post,
+    save,
+    library,
+    login,
+    version,
+  } = await sharedFixture(t);
+  const token = randomUUID(),
+    own = randomUUID(),
+    other = randomUUID();
+  const source = newItem("environment", null, "Secure scope");
+  source.settings.variables = [{ ...field("sample", token), raw: token }];
+  let item = await save(source);
+  const url = path + "/items/" + item.id;
+  const read = async (cookie = alice) => (await get(url, cookie)).json<Item>();
+  const base = { ...item, position: 0 };
+  const imported = await post(
+    path + "/exchange",
+    {
+      label: "before",
+      version: await version(),
+      changes: [base],
+      links: [{ id: item.id, base, uid: randomUUID(), source: "fixture" }],
+      remove: [],
+    },
+    alice,
+  );
+  assert.equal(imported.statusCode, 200, imported.body);
+  item = await read();
+  const first = item.settings.variables[0];
+  assert.ok(first);
+  first.secure = true;
+  item = await save(item);
+  const inspect = async () => {
+    const rows = await db.query(
+      "SELECT settings AS data FROM rest_items UNION ALL SELECT snapshot FROM import_log UNION ALL SELECT base FROM import_links",
+    );
+    for (const text of [
+      JSON.stringify(rows.rows),
+      JSON.stringify(await library()),
+      (await get(path + "/exchange", bob)).body,
+    ]) {
+      for (const value of [token, own, other]) assert.ok(!text.includes(value));
+    }
+  };
+  await inspect();
+  assert.equal(
+    (await read(await login("bob"))).settings.variables[0]?.value,
+    token,
+  );
+  assert.equal((await get(url, charlie)).statusCode, 404);
+  const placeholder = (await library()).entries.find((e) => e.id === item.id)
+    ?.settings.variables[0];
+  assert.ok(
+    placeholder?.secure &&
+      placeholder.hasValue &&
+      !placeholder.value &&
+      !("sealed" in placeholder),
+  );
+  const copy = await save({
+    ...item,
+    id: "",
+    revision: 0,
+    name: "Secure copy",
+  });
+  assert.equal(copy.settings.variables[0]?.value, token);
+  assert.notEqual(copy.settings.variables[0].secureId, placeholder.secureId);
+  for (const [user, value] of [
+    [alice, own],
+    [bob, other],
+  ] as const)
+    assert.equal(
+      (
+        await post(
+          path + "/personal",
+          { environment: item.id, key: "sample", value, revision: 0 },
+          user,
+        )
+      ).statusCode,
+      204,
+    );
+  const scope = await save(newItem("collection", null, "Destination"));
+  const saved = item.settings.variables[0];
+  assert.ok(saved);
+  saved.key = "renamed";
+  item = await save({ ...item, parent: scope.id });
+  assert.equal(item.settings.variables[0]?.value, token);
+  for (const user of [alice, bob]) {
+    const vars = (await library(user)).personal;
+    assert.ok(
+      vars.some((v) => v.environment === item.id && v.key === "renamed"),
+    );
+    assert.ok(!vars.some((v) => v.environment === copy.id));
+  }
+  const before = item.settings.variables[0];
+  assert.ok(before);
+  const changes = await post(
+    path + "/variables",
+    [{ id: item.id, key: "renamed", before, after: field("renamed", other) }],
+    alice,
+  );
+  assert.equal(changes.statusCode, 204, changes.body);
+  item = await read();
+  assert.equal(item.settings.variables[0]?.value, other);
+  assert.equal(item.settings.variables[0].secure, true);
+  const snap = (await get(path + "/exchange", bob)).json<
+    import("../../../../common/api/interchange.js").Snapshot
+  >();
+  const unit = snap.items.find((e) => e.id === item.id);
+  assert.ok(unit);
+  unit.name = "Imported name";
+  const plan = {
+    label: "after",
+    version: snap.version,
+    changes: [unit],
+    links: [],
+    remove: [],
+  };
+  const apply = await post(path + "/exchange", plan, alice);
+  assert.equal(apply.statusCode, 200, apply.body);
+  assert.equal((await read()).settings.variables[0]?.value, other);
+  await inspect();
+  const log = (await get(path + "/imports", alice))
+    .json<{ id: string }[]>()
+    .find((x) => x.id);
+  assert.ok(log);
+  const undo = await post(path + "/imports/" + log.id + "/undo", {}, alice);
+  assert.equal(undo.statusCode, 200, undo.body);
+  await inspect();
+  const restored = await read();
+  const row = restored.settings.variables[0];
+  assert.ok(row?.secure && row.value === other);
+  row.secure = false;
+  assert.equal((await save(restored)).settings.variables[0]?.value, other);
+  assert.ok(JSON.stringify(await library()).includes(other));
+});
+
+void test("Desktop secure operations are write-only and undo binds the unchanged conversion", async (t) => {
+  const { app, dir, alice, path, save, db, get } = await sharedFixture(t);
+  const password = (await readFile(join(dir, "fixture-users"), "utf8")).match(
+    /^alice (\S+)/m,
+  )?.[1];
+  const login = await app.inject({
+    url: "/auth/login",
+    method: "POST",
+    headers: { "x-tgam-desktop": "1" },
+    payload: { username: "alice", password },
+  });
+  const token = login.headers["x-tgam-session"];
+  assert.ok(typeof token === "string");
+  const headers = {
+    "x-tgam-desktop": "1",
+    "x-tgam-automation": "mcp",
+    authorization: "Bearer " + token,
+  };
+  const source = newItem("collection", null, "MCP secrets");
+  const secret = randomUUID();
+  source.settings.variables = [field("sample", secret)];
+  const { id, revision } = await save(source);
+  const op = async (
+    action: string,
+    rev: number,
+    key = "sample",
+    options: object = {},
+    status = 200,
+  ) => {
+    const result = await app.inject({
+      method: "POST",
+      url: path + "/secure-variable",
+      headers,
+      payload: { action, id, key, revision: rev, ...options },
+    });
+    assert.equal(result.statusCode, status, result.body);
+    assert.ok(!result.body.includes(secret));
+    return result.json<{ revision: number; receipt: string }>();
+  };
+  const converted = await op("secure_variable", revision);
+  assert.ok(converted.receipt);
+  const url = path + "/items/" + id;
+  const masked = await app.inject({ url, headers });
+  assert.equal(masked.statusCode, 200);
+  assert.ok(!masked.body.includes(secret));
+  const draft = masked.json<Item>();
+  draft.settings.variables = [field("sample", "")];
+  assert.equal(
+    (
+      await app.inject({
+        url: path + "/items",
+        method: "POST",
+        headers,
+        payload: draft,
+      })
+    ).statusCode,
+    400,
+  );
+  await op("undo_secure_variable", converted.revision, "sample", {}, 409);
+  const undo = await op("undo_secure_variable", converted.revision, "sample", {
+    receipt: converted.receipt,
+  });
+  assert.ok((await get(url, alice)).body.includes(secret));
+  const second = await op("secure_variable", undo.revision);
+  const created = await op("create_secure_variable", second.revision, "empty");
+  const set = await op("set_secure_variable", created.revision, "empty", {
+    value: secret,
+  });
+  for (const key of ["sample", "empty"])
+    await op(
+      "undo_secure_variable",
+      set.revision,
+      key,
+      { receipt: second.receipt },
+      409,
+    );
+  assert.ok(
+    !JSON.stringify(
+      (await db.query("SELECT * FROM mcp_changes")).rows,
+    ).includes(secret),
+  );
+});
+
+void test("encrypted workspace transfer rebinds shared and personal values to a different installation", async (t) => {
+  const source = await sharedFixture(t);
+  const target = await members(t);
+  const { alice, bob, save, path, post } = source;
+  const workspace = path.split("/")[2];
+  assert.ok(workspace);
+  const token = randomUUID(),
+    mine = randomUUID();
+  const env = newItem("environment", null, "Transfer");
+  env.settings.variables = [{ ...field("sample", token), secure: true }];
+  const item = await save(env);
+  assert.equal(
+    (
+      await post(
+        path + "/personal",
+        { key: "sample", value: mine, environment: item.id, revision: 0 },
+        bob,
+      )
+    ).statusCode,
+    204,
+  );
+  const env2 = { ...env, personal: true, name: "Personal transfer" };
+  const privateItem = await post(path + "/personal-environments", env2, alice);
+  assert.equal(privateItem.statusCode, 200);
+  const master = await readFile(join(source.dir, "personal.key"));
+  const dest = await readFile(join(target.dir, "personal.key"));
+  assert.ok(!dest.equals(master));
+  const password = Buffer.from(randomUUID());
+  const archive = await transaction(source.db, (db) =>
+    exportWorkspace(db, master, workspace, password),
+  );
+  assert.ok(
+    !archive.includes(token) &&
+      !archive.includes(mine) &&
+      !archive.includes(master),
+  );
+  await target.db.query(
+    "UPDATE workspaces SET name='Existing shared workspace' WHERE name='Shared Workspace'",
+  );
+  const accounts = async (pool: pg.Pool) =>
+    new Map(
+      (
+        await pool.query<{ id: string; username: string }>(
+          "SELECT id,username FROM users",
+        )
+      ).rows.map((row) => [row.username, row.id]),
+    );
+  const from = await accounts(source.db),
+    to = await accounts(target.db);
+  const a = to.get("alice"),
+    b = to.get("bob");
+  assert.ok(a && b);
+  const mapping = {
+    [String(from.get("alice"))]: a,
+    [String(from.get("bob"))]: b,
+  };
+  const restore = (map: Record<string, string>, key = password) =>
+    transaction(target.db, (db) =>
+      importWorkspace(db, dest, archive, key, map),
+    );
+  await assert.rejects(restore(mapping, Buffer.from(randomUUID())));
+  await assert.rejects(restore({}));
+  await assert.rejects(restore({ ...mapping, [String(from.get("bob"))]: a }));
+  assert.equal(await restore(mapping), workspace);
+  await assert.rejects(restore(mapping));
+  await transaction(target.db, async (db) => {
+    const restored = await detail(db, workspace, item.id, dest);
+    assert.equal(restored.settings.variables[0]?.value, token);
+    assert.deepEqual(await readValues(db, dest, workspace, a, item.id), []);
+    assert.deepEqual(await readValues(db, dest, workspace, b, item.id), [
+      field("sample", mine),
+    ]);
+    await assert.rejects(detail(db, workspace, item.id, master));
+  });
+  const url = path + "/items/" + privateItem.json<Item>().id;
+  assert.equal(
+    (await target.get(url, target.alice)).json<Item>().settings.variables[0]
+      ?.value,
+    token,
+  );
+  assert.equal((await target.get(url, target.bob)).statusCode, 404);
 });

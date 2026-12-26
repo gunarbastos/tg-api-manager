@@ -1,5 +1,50 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "Clear on save": ["Limpar ao salvar", "保存時に消去"],
+  "New value": ["Novo valor", "新しい値"],
+  "This personal environment stays encrypted. Publishing a regular value will store the shared copy in plaintext.":
+    [
+      "Este ambiente pessoal permanece criptografado. Ao publicar um valor comum, a cópia compartilhada será salva em texto simples.",
+      "この個人環境は暗号化されたままです。通常の値を公開すると、共有コピーは平文で保存されます。",
+    ],
+  "Create a shared secure variable on a saved scope. Omit value to leave it empty.":
+    [
+      "Crie uma variável segura compartilhada em um escopo salvo. Omita value para deixá-la vazia.",
+      "保存済みのスコープに共有の保護された変数を作成します。value を省略すると空になります。",
+    ],
+  "Convert a regular variable on a saved scope without returning its value.": [
+    "Converta uma variável comum em um escopo salvo sem retornar seu valor.",
+    "保存済みのスコープの通常の変数を、値を返さずに変換します。",
+  ],
+  "Set a secure variable. Omit value for private entry inside TGAM. Replacement requires review.":
+    [
+      "Defina uma variável segura. Omita value para digitá-la em particular no TGAM. Substituições exigem revisão.",
+      "保護された変数を設定します。TGAM で非公開の値を入力するには value を省略してください。置き換えには確認が必要です。",
+    ],
+  "Undo only this session’s unchanged MCP conversion using the revision it returned. The variable becomes readable.":
+    [
+      "Use a revisão retornada para desfazer uma conversão feita pelo MCP nesta sessão, sem alterações posteriores. A variável ficará legível.",
+      "このセッションで MCP が変換し、その後変更されていない変数を、返されたリビジョンで元に戻します。値が読み取り可能になります。",
+    ],
+  Secure: ["Segura", "保護"],
+  "Set secure variable": ["Definir variável segura", "保護された変数を設定"],
+  "Replace saved value": ["Substituir valor salvo", "保存された値を置き換える"],
+  "The value will be stored in plaintext and readable by MCP.": [
+    "O valor será armazenado em texto simples e poderá ser lido pelo MCP.",
+    "値は平文で保存され、MCP から読み取れるようになります。",
+  ],
+  "Convert to regular variable?": [
+    "Converter em variável comum?",
+    "通常の変数に変換しますか？",
+  ],
+  "Saving will store this value in plaintext.": [
+    "Ao salvar, este valor será armazenado em texto simples.",
+    "保存すると、この値は平文で記録されます。",
+  ],
+  "Converting a secure variable to regular storage": [
+    "Converter uma variável segura em comum",
+    "保護された変数を通常の変数に変換するとき",
+  ],
   "Credential variables": ["Variáveis de credenciais", "認証情報の変数"],
   "Use shared variable references only. Personal credentials take precedence.":
     [

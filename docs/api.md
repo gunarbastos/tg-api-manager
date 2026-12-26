@@ -88,6 +88,8 @@ folders can contain requests and up to 32 levels of folders. Moving retains
 the ID. Duplicate by saving a fresh copy of the saved item. The workspace
 variables item has the workspace ID and cannot be created or removed manually.
 
+Set `secure: true` on a variable to protect its value. Keep its returned `secureId` on rename. Workspace polls and exchange snapshots use `value: ""` with `hasValue` indicating presence. Read the full definition with `GET /items/:id` before editing. A saved empty string explicitly clears the value. A script run loads each relevant shared scope with `POST /script-variables` and its `id` and `revision`. Desktop automation uses `POST /secure-variable` with the four actions in [MCP](mcp.md). The Desktop runtime retains a conversion receipt for undo and only returns the item ID and revision to the agent.
+
 An environment's parent is null for workspace scope, otherwise a collection or folder ID. Use the workspace ID or a collection or folder ID for `scope`. A selection can reference one local or ancestor environment. Null explicitly disables the environment. Send `inherit: true` with null to clear a selection on a collection or folder without local environments. `GET ?settings=1` returns the current user's `choices` keyed by scope ID, including on unchanged polls. Changing them leaves the shared version unchanged.
 
 With `settings=1`, the caller also receives their personal environment entries (keys and enabled flags only), `unassigned` metadata and a `personalStamp`. Echo the stamp with `since` for conditional polls. Use `GET /items/:id` for the owner’s full assigned definition. Personal operations require current membership and leave the shared version unchanged except when publishing.

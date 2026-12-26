@@ -360,6 +360,10 @@ test("operations preserve per-item drafts, inheritance and unrelated edits", asy
     request: { method: "GET" },
     revision: 1,
     settings: {
+      variables:
+        i === 1
+          ? [{ key: "id", value: "protected-preview", secure: true }]
+          : [],
       book: {
         publish: { included: i !== 1, ...(i === 0 ? { prefix: "/v1" } : {}) },
       },
@@ -378,6 +382,12 @@ test("operations preserve per-item drafts, inheritance and unrelated edits", asy
     "1",
   );
   assert.equal(result[1].blocked, "");
+  assert.ok(
+    !JSON.stringify(overlay(snapshot, publicationDrafts(c, "1"))).includes(
+      "protected-preview",
+    ),
+  );
+  assert.equal(folder.item.settings.variables[0].value, "protected-preview");
   assert.equal(result[1].prefix, "/v1");
   assert.equal(items[1].settings.book.publish.included, false);
   assert.deepEqual(c.publicationSaves(root), [folder]);

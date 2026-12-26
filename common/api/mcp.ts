@@ -105,6 +105,34 @@ const list = [
     "id! revision!",
     true,
   ],
+  [
+    "Editing",
+    "create_secure_variable",
+    "Create a shared secure variable on a saved scope. Omit value to leave it empty.",
+    "id! revision! key! value",
+    true,
+  ],
+  [
+    "Editing",
+    "secure_variable",
+    "Convert a regular variable on a saved scope without returning its value.",
+    "id! revision! key!",
+    true,
+  ],
+  [
+    "Editing",
+    "set_secure_variable",
+    "Set a secure variable. Omit value for private entry inside TGAM. Replacement requires review.",
+    "id! revision! key! value",
+    true,
+  ],
+  [
+    "Editing",
+    "undo_secure_variable",
+    "Undo only this session’s unchanged MCP conversion using the revision it returned. The variable becomes readable.",
+    "id! revision! key!",
+    true,
+  ],
   ["Discovery", "list_changes", "Shared MCP change history.", "", false],
   [
     "Editing",
@@ -520,7 +548,16 @@ export function fields(
   const before = old?.settings,
     after = item.settings;
   if (!equal(before?.scripts, after.scripts)) need(a, "scripts");
-  if (!equal(before?.variables ?? [], after.variables)) need(a, "variables");
+  if (!equal(before?.variables ?? [], after.variables)) {
+    need(a, "variables");
+    if (
+      !equal(
+        before?.variables.filter((v) => v.secure) ?? [],
+        after.variables.filter((v) => v.secure),
+      )
+    )
+      throw Error("Use the secure variable tools.");
+  }
   if (
     !equal(before?.book?.docs, after.book?.docs) ||
     !equal(before?.book?.assets, after.book?.assets) ||

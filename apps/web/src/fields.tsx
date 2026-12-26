@@ -1,6 +1,6 @@
 import { tr, labelText, formatNumber } from "./i18n";
 import { account } from "./account-preferences";
-import { copyText } from "./feedback";
+import { copyText, decide } from "./feedback";
 import { Template } from "./edit/Template";
 import { Description } from "./edit/Markdown";
 import { shortcut } from "./edit/options";
@@ -31,6 +31,8 @@ export function Rows({
   change,
   params = false,
   variables = false,
+  savedVariables = [],
+  personalEnvironment = false,
   personal,
 }: {
   reorder?: boolean;
@@ -38,8 +40,30 @@ export function Rows({
   change: (rows: Field[]) => void;
   params?: boolean;
   variables?: boolean;
+  savedVariables?: Field[];
+  personalEnvironment?: boolean;
   personal?: (key: string) => ReactNode;
 }) {
+  const [revealed, reveal] = useState<string | null>(null);
+  function secureInput(row: Field) {
+    const saved = savedVariables.find((v) =>
+      v.secureId ? v.secureId === row.secureId : v.key === row.key,
+    );
+    const changed = !!row.value && saved?.value !== row.value;
+    const state = row.value
+      ? changed
+        ? tr("New value")
+        : tr("Saved")
+      : saved?.value
+        ? tr("Clear on save")
+        : tr("Empty");
+    return {
+      "aria-description": state,
+      title: state,
+      "data-new-value": changed || undefined,
+      placeholder: state,
+    };
+  }
   const update = (i: number, patch: Partial<Field>) => {
     change(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   };
@@ -77,17 +101,88 @@ export function Rows({
               <small>{tr("Suppressed")}</small>
             ) : (
               <div className="value-cell">
-                <Template
-                  aria-label={tr("Value") + " " + String(i + 1)}
-                  placeholder={r.bare ? tr("Bare flag") : tr("Value")}
-                  value={r.value}
-                  onChange={(e) => {
-                    update(i, {
-                      value: e.target.value,
-                      ...(params ? { bare: false } : {}),
-                    });
-                  }}
-                />
+                {variables && (
+                  <button
+                    className="icon secure-toggle"
+                    aria-pressed={!!r.secure}
+                    aria-label={tr("Secure") + " " + String(i + 1)}
+                    title={tr("Secure")}
+                    onClick={() => {
+                      void (async () => {
+                        if (
+                          r.secure &&
+                          account.warnPlaintext &&
+                          !(await decide({
+                            title: tr("Convert to regular variable?"),
+                            message: personalEnvironment
+                              ? tr(
+                                  "This personal environment stays encrypted. Publishing a regular value will store the shared copy in plaintext.",
+                                )
+                              : tr(
+                                  "Saving will store this value in plaintext.",
+                                ),
+                            accept: tr("Convert"),
+                            optOut: "warnPlaintext",
+                          }))
+                        )
+                          return;
+                        reveal(null);
+                        update(i, {
+                          secure: !r.secure,
+                          secureId: r.secureId ?? crypto.randomUUID(),
+                        });
+                      })();
+                    }}
+                  >
+                    <Icon name="shield" />
+                  </button>
+                )}
+                {variables && r.secure ? (
+                  <>
+                    <input
+                      type={revealed === r.secureId ? "text" : "password"}
+                      aria-label={tr("Value") + " " + String(i + 1)}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      maxLength={65536}
+                      {...secureInput(r)}
+                      value={r.value}
+                      onChange={(e) => {
+                        update(i, { value: e.target.value });
+                      }}
+                    />
+                    <button
+                      className="icon"
+                      title={
+                        revealed === r.secureId ? tr("Hide") : tr("Reveal")
+                      }
+                      aria-label={
+                        (revealed === r.secureId ? tr("Hide") : tr("Reveal")) +
+                        " " +
+                        String(i + 1)
+                      }
+                      onClick={() => {
+                        reveal(
+                          revealed === r.secureId ? null : (r.secureId ?? null),
+                        );
+                      }}
+                    >
+                      <Icon name={revealed === r.secureId ? "eyeOff" : "eye"} />
+                    </button>
+                  </>
+                ) : (
+                  <Template
+                    aria-label={tr("Value") + " " + String(i + 1)}
+                    placeholder={r.bare ? tr("Bare flag") : tr("Value")}
+                    value={r.value}
+                    onChange={(e) => {
+                      update(i, {
+                        value: e.target.value,
+                        ...(params ? { bare: false } : {}),
+                      });
+                    }}
+                  />
+                )}
                 {params && !r.value && (
                   <button
                     className="mini"

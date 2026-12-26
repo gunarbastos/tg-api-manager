@@ -1,3 +1,4 @@
+import { prepareVariables } from "./vault.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
@@ -82,6 +83,7 @@ export async function addPersonal(
     item.settings.variables = item.settings.variables.map((v) => ({
       ...field(v.key),
       enabled: v.enabled,
+      ...(v.secure ? { secure: true } : {}),
     }));
     library.entries.push({
       id: item.id,
@@ -135,6 +137,13 @@ export async function savePersonal(c: Context, master: Buffer, item: Item) {
   const scope = item.parent ?? c.w;
   await destination(c, scope);
   const id = item.id.toLowerCase() || randomUUID();
+  await prepareVariables(
+    c.db,
+    c.w,
+    master,
+    item,
+    item.id ? await personalDetail(c, master, id) : undefined,
+  );
   const sealed = sealPersonal(
     master,
     aad(c, id),
@@ -198,8 +207,9 @@ export async function publish(
   item.settings.variables = source.settings.variables.map((v) => ({
     ...field(v.key, keys.has(v.key) ? v.value : ""),
     enabled: v.enabled,
+    ...(v.secure ? { secure: true } : {}),
   }));
-  const result = await save(c.db, c.w, c.user, item);
+  const result = await save(c.db, c.w, c.user, item, master);
   if (!input.keep) await removePersonal(c, input);
   return result;
 }

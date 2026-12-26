@@ -1,3 +1,4 @@
+import { pack } from "./vault.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -10,6 +11,8 @@ export async function commitVariables(
   db: PoolClient,
   w: string,
   changes: Change[],
+  master?: Buffer,
+  automated = false,
 ) {
   if (
     !Array.isArray(changes) ||
@@ -27,10 +30,13 @@ export async function commitVariables(
     throw new Problem("Invalid variable changes.");
   for (const id of new Set(changes.map((c) => c.id))) {
     if (!uuid.test(id)) throw new Problem("Invalid variable owner.");
-    const item = await detail(db, w, id);
+    const item = await detail(db, w, id, master);
     if (item.kind === "request") throw new Problem("Invalid variable scope.");
     let changed = false;
     const rows = item.settings.variables;
+    const protectedRows = new Map(
+      rows.filter((v) => v.secure).map((v) => [v.key, v.secureId]),
+    );
     for (const c of changes.filter((c) => c.id === id)) {
       if (
         typeof c.key !== "string" ||
@@ -40,6 +46,8 @@ export async function commitVariables(
       const index = rows.findIndex((f) => f.key === c.key);
       const now = rows[index] ?? null;
       if (isDeepStrictEqual(now, c.after)) continue;
+      if (automated && protectedRows.has(c.key))
+        throw new Problem("Use the secure variable tools.");
       if (!isDeepStrictEqual(now, c.before))
         throw new Problem(
           "Variable changed in " +
@@ -56,6 +64,16 @@ export async function commitVariables(
     }
     if (changed) {
       validate(item);
+      for (const row of rows) {
+        const secureId = protectedRows.get(row.key);
+        if (secureId) {
+          row.secure = true;
+          row.secureId = secureId;
+          delete row.raw;
+        } else if (row.secure || "sealed" in row)
+          throw new Problem("Invalid variable.");
+      }
+      item.settings.variables = pack(rows, w, id, master);
       await db.query(
         "UPDATE rest_items SET settings=$3,revision=revision+1 WHERE workspace_id=$1 AND id=$2",
         [w, id, item.settings],

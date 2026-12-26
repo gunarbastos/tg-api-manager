@@ -41,6 +41,11 @@ export function safe(x: unknown, depth = 0): unknown {
       ["Basic", "Bearer token", "API key"].includes(row.mode));
   return Object.fromEntries(
     Object.entries(row).map(([k, v]) => {
+      if (
+        (row.secure || row.secureId) &&
+        ["value", "raw", "sealed", "syncValue", "initialValue"].includes(k)
+      )
+        return [k, masked];
       const hide =
         (secret && ["value", "raw", "syncValue", "initialValue"].includes(k)) ||
         (sensitive.test(k) &&

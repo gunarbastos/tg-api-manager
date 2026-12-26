@@ -1,3 +1,4 @@
+import { secureChange } from "./secure-change.js";
 import { dismiss, dismissed, expireDismissals } from "./swagger-dismissals.js";
 import {
   addPersonal,
@@ -63,6 +64,7 @@ import {
   type Item,
   type Move,
   type Execution,
+  type SecureChange,
 } from "../../../common/api/rest.js";
 import { prepare, PreparationError } from "../../../common/api/prepare.js";
 
@@ -92,8 +94,13 @@ export function restRoutes(
     c: Omit<Context, "rights">,
     req: FastifyRequest,
     environment: string | null,
+    parent?: string | null,
   ) {
-    const tree = await entries(c.db, c.w);
+    const tree = await entries(
+      c.db,
+      c.w,
+      parent === undefined ? undefined : { master, parent, environment },
+    );
     if (!automated(req)) await appendSelected(c, master, tree, environment);
     return tree;
   }
@@ -319,12 +326,31 @@ export function restRoutes(
       return workers.phase(session, w, req.body, abort.signal);
     },
   );
+  app.post<{ Params: Params; Body: SecureChange }>(
+    path + "/secure-variable",
+    async (req) => {
+      if (!automated(req) || !desktop(req)) unavailable();
+      return scoped(req, "write", (c) => secureChange(c, master, req.body));
+    },
+  );
+  app.post<{ Params: Params; Body: { id: string; revision: number } | null }>(
+    path + "/script-variables",
+    async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return scoped(req, "read", async ({ db, w }) => {
+        if (!req.body) unavailable();
+        const item = await detail(db, w, req.body.id, master);
+        if (item.revision !== req.body.revision) conflict();
+        return item.settings.variables;
+      });
+    },
+  );
   app.post<{ Params: Params; Body: Change[] }>(
     path + "/variables",
     large,
     async (req, reply) => {
       await scoped(req, "write", async ({ db, w }) => {
-        await commitVariables(db, w, req.body);
+        await commitVariables(db, w, req.body, master, automated(req));
       });
       return reply.code(204).send();
     },
@@ -365,7 +391,16 @@ export function restRoutes(
                   input.environment,
                   false,
                   origin,
-                  await userTree(c, req, input.environment),
+                  await userTree(c, req, input.environment, input.item.parent),
+                  automated(req)
+                    ? []
+                    : await readValues(
+                        c.db,
+                        master,
+                        c.w,
+                        c.user,
+                        input.environment,
+                      ),
                 )
               ).plan,
             ) === fingerprint(plan),
@@ -389,7 +424,12 @@ export function restRoutes(
     path + "/oauth",
     large,
     async (req, reply) => {
-      if (!req.body) throw new Problem("Invalid OAuth operation.");
+      if (
+        !req.body ||
+        !Object.hasOwn(req.body, "item") ||
+        Object.is(req.body.item, null)
+      )
+        throw new Problem("Invalid OAuth operation.");
       const abort = new AbortController();
       reply.raw.once("close", () => {
         if (!reply.raw.writableEnded) abort.abort();
@@ -404,7 +444,10 @@ export function restRoutes(
           payload.environment,
           native,
           origin,
-          await userTree(c, req, payload.environment),
+          await userTree(c, req, payload.environment, payload.item.parent),
+          automated(req) && payload.withoutPersonal !== false
+            ? []
+            : await readValues(c.db, master, c.w, c.user, payload.environment),
         ),
       );
       if (native) return plan;
@@ -563,7 +606,7 @@ export function restRoutes(
       "read",
       async (c) =>
         (!automated(req) && (await personalDetail(c, master, req.params.id))) ||
-        detail(c.db, c.w, req.params.id),
+        detail(c.db, c.w, req.params.id, automated(req) ? undefined : master),
     ),
   );
   app.post<{
@@ -606,9 +649,9 @@ export function restRoutes(
           const item = definition
             ? definition.personal
               ? await savePersonal(c, master, definition)
-              : await save(db, w, user, definition)
+              : await save(db, w, user, definition, master)
             : ((own ? await personalDetail(c, master, source.id) : undefined) ??
-              (await detail(db, w, source.id)));
+              (await detail(db, w, source.id, master)));
           if (!item || !allowed(item.kind)) unavailable();
           if (!definition && item.revision !== source.revision) conflict();
           const keys = new Set(item.settings.variables.map((v) => v.key));
@@ -680,7 +723,9 @@ export function restRoutes(
     path + "/items",
     { bodyLimit: 32 * 1024 * 1024 },
     async (req) =>
-      scoped(req, "write", ({ db, w, user }) => save(db, w, user, req.body)),
+      scoped(req, "write", ({ db, w, user }) =>
+        save(db, w, user, req.body, master, automated(req)),
+      ),
   );
   app.post<{ Params: Params; Body: Move | null }>(
     path + "/items/:id/move",
@@ -785,7 +830,12 @@ export function restRoutes(
             if (verify !== undefined && typeof verify !== "boolean")
               throw new Problem("Invalid TLS setting.");
             validate(item, true);
-            const tree = await userTree({ db, w, user }, req, environment);
+            const tree = await userTree(
+              { db, w, user },
+              req,
+              environment,
+              item.parent,
+            );
             if (
               item.kind !== "request" ||
               (item.id &&
@@ -827,6 +877,11 @@ export function restRoutes(
                   ];
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
+              for (const entry of [...parents, env])
+                for (const row of entry?.settings.variables ?? [])
+                  if (row.secure && row.value) sensitive.add(row.value);
+              for (const row of script?.shared ?? [])
+                if (row.secure && row.value) sensitive.add(row.value);
               return {
                 ...(effective([...parents, item]).auth?.config.mode ===
                 "OAuth 2.0"
@@ -839,6 +894,7 @@ export function restRoutes(
                         native,
                         origin,
                         tree,
+                        personal,
                       ),
                     }
                   : {}),
@@ -846,8 +902,11 @@ export function restRoutes(
                 ...prepare(
                   item,
                   script?.hooks ? [] : parents,
-                  script?.shared ??
-                    (env?.personal ? [] : (env?.settings.variables ?? [])),
+                  script?.hooks
+                    ? script.shared
+                    : env?.personal
+                      ? []
+                      : (env?.settings.variables ?? []),
                   script ? [...personal, ...script.temporary] : personal,
                   script?.literal,
                   (key, value) => {

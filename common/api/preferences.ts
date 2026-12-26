@@ -44,6 +44,7 @@ export const warningDefaults = {
   warnDestination: true,
   warnExample: true,
   warnPublish: true,
+  warnPlaintext: true,
   warnSharedAuth: true,
   warnDiscard: true,
 };

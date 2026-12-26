@@ -179,6 +179,7 @@ export async function resolveOAuth(
   native: boolean,
   base: URL,
   tree?: Entry[],
+  personal: Field[] = [],
 ) {
   validate(item, true);
   tree ??= await entries(db, w);
@@ -222,13 +223,18 @@ export async function resolveOAuth(
     });
   // Never expand a private request override into browser URLs or provider metadata.
   const values = new Map<string, string>();
+  const secure = new Set<string>();
   for (const source of [
     tree.find((e) => e.kind === "workspace"),
     ...chain,
     env,
   ])
     for (const f of source?.settings.variables ?? [])
-      if (f.enabled) values.set(f.key, f.value);
+      if (f.enabled) {
+        values.set(f.key, f.value);
+        if (f.secure) secure.add(f.key);
+        else secure.delete(f.key);
+      }
   let budget = 131072;
   function sub(s: string) {
     const result = s.replace(/\{\{([^{}]+)\}\}/g, (_, key: string) => {
@@ -294,12 +300,15 @@ export async function resolveOAuth(
     tokenHeaders: pairs(c.tokenHeaders),
     callback: "",
   };
-  // Keep private overrides on their execution host. These references can
-  // only use values already present in the shared or selected environment.
+  // Apply personal values only to credential references after scope resolution.
   for (const key of credentialKeysFor(c.grant)) {
     const ref = c.credentialRefs[key];
     if (!ref) continue;
-    const value = values.get(ref.slice(2, -2).trim());
+    const name = ref.slice(2, -2).trim();
+    const value =
+      (secure.has(name)
+        ? personal.findLast((v) => v.key === name && v.enabled)?.value
+        : undefined) ?? values.get(name);
     if (value) {
       budget -= value.length;
       if (budget < 0) throw new Problem("OAuth configuration too large.");

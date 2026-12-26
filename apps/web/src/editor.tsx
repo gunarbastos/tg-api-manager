@@ -136,8 +136,9 @@ export function Editor({
           pathName(entries, target.id)
         : "Unavailable environment";
   const override = (key: string) => {
+    const savedKey = c.savedVariableKey(t, key);
     const saved = c.library.personal.some(
-      (p) => p.environment === environment && p.key === key,
+      (p) => p.environment === environment && p.key === savedKey,
     );
     const inherited =
       !saved &&
@@ -726,8 +727,11 @@ export function Editor({
                     </button>
                   </div>
                   <Rows
+                    key={t.key}
                     personal={override}
                     rows={s.variables}
+                    savedVariables={t.saved?.settings.variables ?? []}
+                    personalEnvironment={!!item.personal}
                     variables
                     change={(variables) => {
                       settings({ variables });

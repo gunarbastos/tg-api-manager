@@ -270,3 +270,43 @@ export function invalid(message: string, selector: string) {
     element.scrollIntoView({ block: "nearest" });
   });
 }
+
+// This input never becomes part of the MCP command, review text or reply.
+export function privateEntry(scope: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<string>((resolve, reject) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "feedback-dialog";
+    const heading = document.createElement("h2");
+    heading.textContent = tr("Set secure variable");
+    const label = document.createElement("label");
+    label.textContent = scope;
+    const input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "new-password";
+    input.maxLength = 65536;
+    label.append(input);
+    const actions = document.createElement("footer");
+    const cancel = () => {
+      dialog.close();
+    };
+    actions.append(
+      button(tr("Cancel"), cancel),
+      button(tr("Save"), () => {
+        dialog.close("save");
+      }),
+    );
+    dialog.append(heading, label, actions);
+    document.body.append(dialog);
+    dialog.onclose = () => {
+      signal.removeEventListener("abort", cancel);
+      if (!signal.aborted && dialog.returnValue === "save")
+        resolve(input.value);
+      else reject(Error("Cancelled."));
+      input.value = "";
+      dialog.remove();
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    dialog.showModal();
+  });
+}

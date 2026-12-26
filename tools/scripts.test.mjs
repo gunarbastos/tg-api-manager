@@ -325,3 +325,22 @@ test("binary and multipart operations stay in the guest, typed bytes and truncat
   const [hex] = run('tgam.request.body.setHex("00 ff")');
   assert.equal(hex.request.payload.hex, "00ff");
 });
+
+test("existing scripts read and update a variable across conversion", () => {
+  for (const secure of [false, true]) {
+    const [pre, post] = run(
+      'tgam.assert(tgam.variables.get("sample")==="before");tgam.workspace.set("sample","after");',
+      'tgam.assert(tgam.workspace.get("sample")==="after");',
+      (p) => {
+        p.parents[0].settings.variables.push({
+          ...field("sample", "before"),
+          secure,
+        });
+      },
+    );
+    assert.equal(pre.failure, undefined);
+    assert.equal(post.failure, undefined);
+    assert.equal(post.changes[0].after.secure, secure);
+    assert.equal(post.changes[0].after.value, "after");
+  }
+});

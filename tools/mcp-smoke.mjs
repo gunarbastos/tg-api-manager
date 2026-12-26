@@ -6,7 +6,7 @@ import { readEnvironment } from "./lib/config.mjs";
 const file = process.argv[2];
 if (
   !file?.endsWith(".smoke/mcp-session.json") ||
-  !["test", "observer", "limits", "original"].includes(
+  !["test", "assisted", "observer", "limits", "original"].includes(
     process.env.TGAM_MCP_TEST,
   )
 )
@@ -65,6 +65,16 @@ try {
     tools.some((t) => t.name === "set_language_preferences"),
     process.env.TGAM_MCP_TEST !== "observer",
   );
+  for (const method of [
+    "create_secure_variable",
+    "secure_variable",
+    "set_secure_variable",
+    "undo_secure_variable",
+  ])
+    assert.equal(
+      tools.some((t) => t.name === method),
+      process.env.TGAM_MCP_TEST !== "observer",
+    );
   if (process.env.TGAM_MCP_TEST === "test") {
     const before = await call("get_language_preferences");
     assert.deepEqual(before.supported, ["en-US", "pt-BR", "ja-JP"]);
@@ -119,6 +129,27 @@ try {
     assert.equal(bytes.total, 8388608);
     assert.equal(bytes.data, "ab".repeat(8));
     console.log("TGAM MCP original range across the preview limit passed.");
+  } else if (process.env.TGAM_MCP_TEST === "assisted") {
+    workspace = (await call("list_workspaces")).find(
+      (w) => w.name === "Shared Workspace",
+    ).id;
+    const { id, revision } = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const converted = await call("secure_variable", {
+      id,
+      revision,
+      key: "token",
+    });
+    await call("undo_secure_variable", { ...converted, key: "token" }, true);
+    const changed = await call("undo_secure_variable", {
+      ...converted,
+      key: "token",
+    });
+    assert.equal(changed.revision, revision + 2);
+    console.log(
+      "TGAM MCP Assisted conversion and populated undo rejection and approval passed.",
+    );
   } else if (process.env.TGAM_MCP_TEST === "observer") {
     assert.ok(!tools.some((t) => t.name === "send_request"));
     assert.ok(!tools.some((t) => t.name === "stage_swagger_setup"));
@@ -157,6 +188,62 @@ try {
       true,
     );
     await call("read_file", { path: "/etc/hosts" }, true);
+    const env = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const regular = { id: env.id, key: "token", revision: env.revision };
+    const secured = await call("secure_variable", regular);
+    assert.deepEqual(Object.keys(secured).sort(), ["id", "revision"]);
+    const undone = await call("undo_secure_variable", {
+      ...secured,
+      key: "token",
+    });
+    const scoped = { ...undone, key: "qa-" + Date.now() };
+    const added = await call("create_secure_variable", scoped);
+    const args = { ...added, key: scoped.key };
+    await call("undo_secure_variable", args, true);
+    const direct = await call("set_secure_variable", {
+      ...args,
+      value: "qa-stored-value",
+    });
+    const get = async () =>
+      JSON.stringify(await call("get_item", { id: env.id }));
+    assert.ok(!(await get()).includes("qa-stored-value"));
+    const entered = await call("set_secure_variable", {
+      ...direct,
+      key: args.key,
+    });
+    assert.ok(!(await get()).includes("only-entered-in-tgam"));
+    const reviewed = await call("set_secure_variable", {
+      ...entered,
+      key: args.key,
+      value: "reviewed-test",
+    });
+    await call(
+      "set_secure_variable",
+      { ...entered, key: args.key, value: "stale" },
+      true,
+    );
+    await call(
+      "preview_changes",
+      {
+        version: (await call("list_items")).version,
+        changes: [
+          { op: "update", ...reviewed, patch: { settings: { variables: [] } } },
+        ],
+      },
+      true,
+    );
+    const protectedDraft = await call("create_draft", { id: env.id });
+    assert.ok(
+      !JSON.stringify(
+        await call("get_draft", { draft: protectedDraft.draft }),
+      ).includes("reviewed-test"),
+    );
+    await call("discard_draft", {
+      draft: protectedDraft.draft,
+      revision: protectedDraft.revision,
+    });
     const list = await call("list_items", { search: "Search inventory" });
     const { id, revision, parent } = list.items[0];
     const saved = await call("get_item", { id });

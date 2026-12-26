@@ -347,6 +347,8 @@ fn route(method: &str, path: &str) -> bool {
                     | "environment"
                     | "scripts"
                     | "variables"
+                    | "script-variables"
+                    | "secure-variable"
                     | "execute"
                     | "oauth"
                     | "oauth-config"
@@ -442,7 +444,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         method: method.into(),
         address: format!("{url}/api{}", path.replace("/execute", "/prepare")),
         body: if oauth_action {
-            json!({"item":body["item"],"environment":body["environment"]}).to_string()
+            json!({"item":body["item"],"environment":body["environment"],"withoutPersonal":body["withoutPersonal"]}).to_string()
         } else if execution {
             let mut filtered = body.clone();
             if let Some(map) = filtered.as_object_mut() {

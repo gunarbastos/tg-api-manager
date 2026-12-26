@@ -647,6 +647,7 @@
       font-family: system-ui, sans-serif;
       font-size: 11px;
     }
+    input[data-new-value],
     .private-cell:not(:placeholder-shown) {
       color: var(--ui-link);
     }
@@ -680,6 +681,21 @@
   .pair input:focus {
     outline-color: var(--ui-accent);
     background: var(--ui-inset);
+  }
+  .value-cell {
+    min-width: 0;
+    input {
+      min-width: 0;
+      flex: 1;
+    }
+    .icon {
+      flex: none;
+      width: 24px;
+    }
+    .secure-toggle[aria-pressed="true"] {
+      color: var(--ui-accent);
+      background: var(--ui-inset);
+    }
   }
   .pair .mini {
     font-size: 11px;

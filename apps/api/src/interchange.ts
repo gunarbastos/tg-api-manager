@@ -1,3 +1,4 @@
+import { unpack } from "./vault.js";
 import type { PoolClient } from "pg";
 import type { OAuth } from "../../../common/api/oauth.js";
 import { newItem, type Item } from "../../../common/api/rest.js";
@@ -25,12 +26,18 @@ interface Context {
   user: string;
   rights: { version: number; owner: boolean };
 }
-export async function snapshot({ db, w, rights }: Context): Promise<Snapshot> {
+export async function snapshot(
+  { db, w, rights }: Context,
+  internal = false,
+): Promise<Snapshot> {
   const rows = await db.query<Unit>(
     `SELECT id,parent,name,kind,description,revision,settings,position,
  (json_build_object('base',base,'paths',path_values,'method',method,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END) AS request FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
     [w],
   );
+  if (!internal)
+    for (const item of rows.rows)
+      item.settings.variables = unpack(item.settings.variables, w, item.id);
   const configs = await db.query<{ o: OAuth }>(
     `SELECT definition || jsonb_build_object('id',id,'revision',revision,'name',name) AS o FROM oauth_configurations WHERE workspace_id=$1 ORDER BY id`,
     [w],
@@ -105,6 +112,38 @@ async function write(
       invalid("Invalid import target.");
     if (!undo && (prev?.revision ?? 0) !== i.revision) conflict();
     if (i.kind !== "oauth") validate(i as Item);
+    if (!undo && i.kind !== "oauth") {
+      // Interchange receives placeholders. Carry protected values through
+      // unrelated edits without accepting ciphertext or a downgrade.
+      const protectedRows =
+        prev?.settings.variables.filter((v) => v.secure) ?? [];
+      const variables = i.settings.variables;
+      if (
+        variables.some(
+          (v) =>
+            "sealed" in v ||
+            (v.secure &&
+              (v.value !== "" ||
+                !protectedRows.some(
+                  (old) => old.secureId === v.secureId && old.key === v.key,
+                ))),
+        ) ||
+        protectedRows.some(
+          (old) =>
+            !variables.some(
+              (v) =>
+                v.secure && v.secureId === old.secureId && v.key === old.key,
+            ),
+        )
+      )
+        invalid("Edit secure variables in the variable editor.");
+      i.settings.variables = variables.map((v) =>
+        v.secure
+          ? (protectedRows.find((old) => old.secureId === v.secureId) ??
+            conflict())
+          : v,
+      );
+    }
     next.set(i.id, i);
   }
   for (const i of next.values()) {
@@ -191,6 +230,13 @@ async function write(
   }
   for (const l of links) {
     if (
+      !undo &&
+      l.base?.settings.variables.some(
+        (v) => v.secure && (v.value || "sealed" in v),
+      )
+    )
+      invalid("Cannot import secure values.");
+    if (
       !uuid.test(l.id) ||
       !isText(l.uid, 1024) ||
       !l.uid ||
@@ -226,7 +272,7 @@ export async function applyImport(c: Context, plan: ImportPlan | null) {
     plan.links.length > 10000
   )
     invalid("Invalid import plan.");
-  const previous = await snapshot(c);
+  const previous = await snapshot(c, true);
   const ids = new Set([...plan.changes.map((i) => i.id), ...plan.remove]);
   const touched = new Set(plan.links.map((l) => l.id));
   const reverse = {
@@ -270,7 +316,7 @@ export async function undoImport(c: Context, id: string) {
     "DELETE FROM import_links WHERE workspace_id=$1 AND id=ANY($2::uuid[])",
     [c.w, log.snapshot.unlink],
   );
-  await write(c, await snapshot(c), log.snapshot, true);
+  await write(c, await snapshot(c, true), log.snapshot, true);
   await c.db.query(
     "UPDATE import_log SET undone=true,snapshot=NULL WHERE id=$1",
     [id],
