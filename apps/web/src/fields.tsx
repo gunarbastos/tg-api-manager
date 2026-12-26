@@ -1,6 +1,9 @@
 import { Policy } from "./Destinations";
 import { Modal } from "./controls";
 import { Visualizations, visualizations } from "./visualizer";
+import { inspectParts } from "../../../common/api/soap-mime";
+import { inspectSoap } from "../../../common/api/soap";
+import { SoapBody, startSoap } from "./SoapBody";
 import { GraphqlBody } from "./GraphqlBody";
 import { resultText } from "./script-results";
 import { tr, labelText, formatNumber } from "./i18n";
@@ -28,7 +31,12 @@ import {
   type Entry,
   type Result,
 } from "../../../common/api/rest";
-import { effective, editUrl, urlText } from "../../../common/api/prepare";
+import {
+  effective,
+  editUrl,
+  urlText,
+  soapHeaders,
+} from "../../../common/api/prepare";
 import { Icon, PaneIcon } from "./icons";
 
 export function Rows({
@@ -329,6 +337,11 @@ export function Headers({
   const local = item.settings.headers;
   const inherited = effective(parents).headers;
   const { headers, auth } = effective([...parents, item]);
+  const automatic = soapHeaders(d, (key) =>
+    [...parents, item].some((x) =>
+      x.settings.headers.some((h) => h.enabled && h.key.toLowerCase() === key),
+    ),
+  ).map(([key, value]) => ({ row: field(key, value), source: "SOAP" }));
   const a = auth?.config;
   const generated =
     a && a.mode !== "No Auth" && !(a.mode === "API key" && a.query)
@@ -352,7 +365,7 @@ export function Headers({
           <span>{tr("Source")}</span>
           <span />
         </div>
-        {headers
+        {[...headers, ...automatic]
           .filter(
             (h) =>
               h.row.key.toLowerCase() !== generated.toLowerCase() &&
@@ -373,7 +386,7 @@ export function Headers({
                     onClick={() => {
                       set([
                         ...local,
-                        ...inherited
+                        ...[...inherited, ...automatic]
                           .filter(
                             (h) =>
                               h.row.key.toLowerCase() === row.key.toLowerCase(),
@@ -630,6 +643,9 @@ export function Body({
             const mode = e.target.value as Definition["mode"];
             change({
               mode,
+              ...(mode === "SOAP"
+                ? startSoap(d, !!context && !context.t.item.id)
+                : {}),
               ...(mode === "JSON" &&
               d.stripComments === undefined &&
               (!context?.t.item.id || d.mode !== "JSON")
@@ -641,15 +657,17 @@ export function Body({
             });
           }}
         >
-          {bodyModes.map((mode) => (
-            <option key={mode} value={mode}>
-              {mode === "Multipart"
-                ? "multipart/form-data"
-                : mode === "Form"
-                  ? "x-www-form-urlencoded"
-                  : labelText(mode)}
-            </option>
-          ))}
+          {bodyModes
+            .filter((mode) => (mode === "SOAP") === (d.mode === "SOAP"))
+            .map((mode) => (
+              <option key={mode} value={mode}>
+                {mode === "Multipart"
+                  ? "multipart/form-data"
+                  : mode === "Form"
+                    ? "x-www-form-urlencoded"
+                    : labelText(mode)}
+              </option>
+            ))}
         </select>
         {d.mode === "JSON" && (
           <label className="check">
@@ -671,6 +689,8 @@ export function Body({
           change={change}
           context={context}
         />
+      ) : d.mode === "SOAP" ? (
+        <SoapBody d={d} change={change} id={editorId} />
       ) : d.mode === "GraphQL" ? (
         <GraphqlBody
           body={d.body}
@@ -723,15 +743,34 @@ export function ResponseView({
     () => (show ? { ...masked, ...masked.inspection, unmasked: true } : masked),
     [masked, show],
   );
+  const parts = useMemo(
+    () =>
+      result.soapRequest && !result.truncated && !result.incomplete
+        ? inspectParts(result)
+        : undefined,
+    [result],
+  );
+  const soap = useMemo(() => {
+    if (!result.soapRequest || result.truncated || result.incomplete) return;
+    try {
+      return inspectSoap(parts?.body ?? result.body);
+    } catch {
+      return null;
+    }
+  }, [result, parts]);
+  const sent = result.soapRequest ? result.trace?.at(-1)?.preview : undefined;
   const language = useMemo(
     () =>
-      responseLanguage(
-        result.headers.find(([k]) => k.toLowerCase() === "content-type")?.[1] ??
-          "",
-        result.body,
-        result.raw !== undefined,
-      ),
-    [result],
+      soap
+        ? "XML"
+        : responseLanguage(
+            result.headers.find(
+              ([k]) => k.toLowerCase() === "content-type",
+            )?.[1] ?? "",
+            result.body,
+            result.raw !== undefined,
+          ),
+    [result, soap],
   );
   const views = visualizations(report);
   const [choice, select] = useState<{ result: Result; tab: string }>();
@@ -745,16 +784,26 @@ export function ResponseView({
   const hex = tab === "Hex" || (tab === "Body" && language === "Hex");
   const text = useMemo(
     () =>
-      tab === "Sent request"
-        ? JSON.stringify(result.trace, null, 2)
-        : hex && result.raw
-          ? fromBase64(result.raw)
-          : tab === "Headers"
-            ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
-            : tab === "Body" && (language === "JSON" || !language)
-              ? (formatJson(result.body) ?? result.body)
-              : result.body,
-    [tab, result, language, hex],
+      tab === "Sent envelope"
+        ? (sent ?? "")
+        : tab === "SOAP attachments"
+          ? JSON.stringify(parts?.attachments, null, 2)
+          : tab === "Body" && parts
+            ? parts.body
+            : tab === "SOAP diagnostics"
+              ? (result.soapDiagnostics?.join("\n") ?? "")
+              : tab === "SOAP Fault"
+                ? JSON.stringify(soap?.fault, null, 2)
+                : tab === "Sent request"
+                  ? JSON.stringify(result.trace, null, 2)
+                  : hex && result.raw
+                    ? fromBase64(result.raw)
+                    : tab === "Headers"
+                      ? result.headers.map(([k, v]) => k + ": " + v).join("\n")
+                      : tab === "Body" && (language === "JSON" || !language)
+                        ? (formatJson(result.body) ?? result.body)
+                        : result.body,
+    [tab, result, language, hex, sent, soap, parts],
   );
   return (
     <section className="response">
@@ -771,6 +820,11 @@ export function ResponseView({
           }
         >
           HTTP {result.status}
+          {soap?.fault && (
+            <span className="bad">
+              {" · " + tr("SOAP Fault") + " " + soap.fault.code}
+            </span>
+          )}
           {result.authentication && (
             <span>{" · " + result.authentication}</span>
           )}
@@ -834,7 +888,15 @@ export function ResponseView({
         </span>
       </div>
       <div className="tabs">
-        {["Body", "Raw", "Headers"].map((label) => (
+        {[
+          "Body",
+          ...(soap?.fault ? ["SOAP Fault"] : []),
+          ...(parts?.attachments.length ? ["SOAP attachments"] : []),
+          ...(result.soapDiagnostics?.length ? ["SOAP diagnostics"] : []),
+          "Raw",
+          "Headers",
+          ...(sent !== undefined ? ["Sent envelope"] : []),
+        ].map((label) => (
           <button
             key={label}
             aria-pressed={tab === label}
@@ -921,6 +983,9 @@ export function ResponseView({
           )}
         </span>
       </div>
+      {soap === null && result.body && (
+        <small>{tr("No readable SOAP envelope in this response.")}</small>
+      )}
       {tab === "Visualize" ? (
         <Visualizations entries={views} />
       ) : report && tab === "Scripts" ? (
@@ -935,13 +1000,15 @@ export function ResponseView({
           lang={
             tab === "Headers"
               ? "HTTP"
-              : tab === "Sent request"
-                ? "JSON"
-                : hex
-                  ? "Hex"
-                  : tab === "Raw"
-                    ? "Text"
-                    : (language ?? "Text")
+              : tab === "Sent envelope"
+                ? "XML"
+                : tab === "Sent request" || tab === "SOAP Fault"
+                  ? "JSON"
+                  : hex
+                    ? "Hex"
+                    : tab === "Raw"
+                      ? "Text"
+                      : (language ?? "Text")
           }
         />
       )}

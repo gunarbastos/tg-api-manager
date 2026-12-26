@@ -1,3 +1,4 @@
+import { envelope } from "../../../common/api/soap.js";
 import { editingLab } from "./editing-lab.js";
 import { emptyPayload, part } from "../../../common/api/payload.js";
 import { samples } from "./payload-lab.js";
@@ -92,6 +93,56 @@ export async function examples(db: PoolClient, w: string, user: string) {
     await save(db, w, user, test);
   }
   const base = "http://127.0.0.1:" + (process.env.TGAM_ECHO_PORT ?? "9081");
+  const soap = newItem("collection", null, "SOAP Lab");
+  soap.settings.protocol = "SOAP";
+  soap.settings.variables = [
+    field("soapUrl", base + "/soap"),
+    field("operation", "Lookup"),
+    field("product", "42"),
+  ];
+  const service = await save(db, w, user, soap);
+  for (const [name, version, product] of [
+    ["SOAP lookup", "1.2", "{{product}}"],
+    ["SOAP Basic", "1.1", "42"],
+    ["SOAP client fault", "1.1", "missing"],
+    ["SOAP fault on 200", "1.2", "missing"],
+    ["SOAP malformed", "1.2", ""],
+  ] as const) {
+    const item = newItem("request", service.id, name);
+    const auth = name === "SOAP Basic";
+    if (auth)
+      item.settings.auth = {
+        mode: "Basic",
+        key: "demo",
+        value: "lab",
+        query: false,
+      };
+    item.request = {
+      ...item.request,
+      method: "POST",
+      mode: "SOAP",
+      soap: { version, action: "urn:{{operation}}" },
+      base: "{{soapUrl}}" + (auth ? "/auth" : ""),
+      body: product
+        ? envelope(
+            version,
+            `    <Lookup xmlns="urn:tgam:lab"><id>${product}</id></Lookup>`,
+          )
+        : "<broken>",
+    };
+    if (product)
+      item.settings.scripts = {
+        pre: exampleScript(
+          'tgam.request.headers.set("X-Lab", tgam.execution.location);',
+        ),
+        post: exampleScript(`tgam.test("SOAP result", () => {
+  tgam.assert(!tgam.error, "Transport failed");
+  const { fault } = tgam.xml.soap(tgam.response.body);
+  ${product === "missing" ? 'tgam.expect(fault?.reason).toBe("Unknown product");' : "tgam.expect(fault).toBe(null);"}
+});`),
+      };
+    await save(db, w, user, item);
+  }
   const inventoryLab = newItem("collection", null, "MCP Lab");
   inventoryLab.settings.variables = [field("inventory", base + "/inventory")];
   inventoryLab.settings.headers = [field("Content-Type", "application/json")];

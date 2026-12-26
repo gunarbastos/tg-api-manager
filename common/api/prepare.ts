@@ -1,5 +1,7 @@
 import {
   field,
+  messageFields,
+  type MessageSecurity,
   signed,
   type SignedMode,
   type Field,
@@ -112,13 +114,38 @@ export function effective(chain: (Entry | Item)[]) {
   }
   return { headers, auth };
 }
+export function soapHeaders(
+  d: Definition,
+  overridden: (key: string) => boolean,
+  resolve = (s: string) => s,
+) {
+  const generated: [string, string][] = [];
+  if (d.mode !== "SOAP" || !d.soap) return generated;
+  const { version, action } = d.soap;
+  if (!overridden("content-type")) {
+    const value = version === "1.2" ? resolve(action) : "";
+    generated.push([
+      "Content-Type",
+      version === "1.1"
+        ? "text/xml; charset=utf-8"
+        : "application/soap+xml; charset=utf-8" +
+          (value ? '; action="' + quote(value) + '"' : ""),
+    ]);
+  }
+  if (version === "1.1" && !overridden("soapaction"))
+    generated.push(["SOAPAction", '"' + quote(resolve(action)) + '"']);
+  return generated;
+}
 export class PreparationError extends Error {}
-import { buildPayload } from "./payload.js";
+import { buildPayload, quote } from "./payload.js";
 interface Signing {
   mode: SignedMode;
   options: Record<string, unknown>;
 }
 export interface Prepared {
+  messageSecurity?: MessageSecurity;
+  messageAction?: string;
+  soapAuto?: boolean;
   fileAuth?: {
     mode: "aws" | "digest" | "hawk" | "edgegrid";
     algorithm: string;
@@ -233,6 +260,20 @@ export function prepare(
     )
   )
     pairs.push(["Content-Type", "application/json"]);
+  const beforeSoap = pairs.length;
+  pairs.push(
+    ...soapHeaders(
+      d,
+      (key) =>
+        pairs.some(([name]) => name.toLowerCase() === key) ||
+        [...parents, item].some((e) =>
+          e.settings.headers.some(
+            (h) => h.enabled && h.suppress && h.key.toLowerCase() === key,
+          ),
+        ),
+      substitute,
+    ),
+  );
   const a = auth?.config;
   const extra: Pick<Prepared, "signing"> = {};
   if (a && signed(a.mode)) {
@@ -337,7 +378,36 @@ export function prepare(
     }
     body = literal ? text : substitute(text);
   }
-  return { ...extra, address, method: d.method, headers: pairs, body };
+  const result: Prepared = {
+    ...extra,
+    address,
+    method: d.method,
+    headers: pairs,
+    body,
+  };
+  if (d.mode === "SOAP") {
+    if (d.soap?.attachments?.length)
+      result.soapAuto = pairs
+        .slice(beforeSoap)
+        .some(([k]) => k === "Content-Type");
+    if (d.soap?.addressing) result.messageAction = substitute(d.soap.action);
+    const policy = [...parents, item].findLast(
+      (x) => x.settings.messageSecurity,
+    )?.settings.messageSecurity;
+    if (policy?.mode === "Enabled") {
+      const resolved = { ...policy };
+      for (const field of messageFields) {
+        const template = policy[field];
+        if (template) {
+          const value = substitute(template);
+          resolved[field] = value;
+          if (field !== "username") credentialUsed?.(value);
+        }
+      }
+      result.messageSecurity = resolved;
+    }
+  }
+  return result;
 }
 
 // Only values referenced by the active template belong in the preparation call.
@@ -355,6 +425,20 @@ export function referencedTemporary(
   }
   const d = item.request;
   scan(d.base);
+  if (d.mode === "SOAP") {
+    if (d.soap?.addressing) scan(d.soap.action);
+    const policy = [...parents, item].findLast(
+      (x) => x.settings.messageSecurity,
+    )?.settings.messageSecurity;
+    if (policy?.mode === "Enabled")
+      for (const field of messageFields) scan(policy[field] ?? "");
+  }
+  for (const [, value] of soapHeaders(d, (key) =>
+    [...parents, item].some((x) =>
+      x.settings.headers.some((h) => h.enabled && h.key.toLowerCase() === key),
+    ),
+  ))
+    scan(value);
   for (const path of d.paths ?? []) scan(path.value);
   for (const row of d.params) if (row.enabled) scan(encoded(row));
   const { headers, auth } = effective([...parents, item]);

@@ -263,6 +263,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     let key = format!("{workspace}:{id}");
     let seconds = body["seconds"].as_u64().unwrap_or(0);
     let mut pre = body["start"].is_object();
+    let transmit = body["transmit"].is_string();
     let resume = body["resume"].is_object();
     let mut worker = {
         let mut lock = state.lock().unwrap();
@@ -275,7 +276,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
         {
             return Err(EXPIRED.into());
         }
-        if !resume && !pre && !body["end"].is_object() {
+        if !transmit && !resume && !pre && !body["end"].is_object() {
             s.scripts.remove(&key);
             return Ok(json!({"status":200,"data":{}}));
         }
@@ -310,7 +311,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
         }
         Instant::now() + Duration::from_secs(seconds)
     };
-    if !pre && !resume {
+    if !pre && !resume && !transmit {
         let capture = worker.capture.take().ok_or("No script transfer.")?;
         if let Some(stream) = capture.stream {
             stream.finish(&mut worker)?;
@@ -328,7 +329,9 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             return Err("Script response unavailable.".into());
         }
     }
-    let input = if resume {
+    let input = if transmit {
+        json!({"transmit":body["transmit"]}).to_string()
+    } else if resume {
         body["resume"]["result"].to_string()
     } else {
         body[if pre { "start" } else { "end" }].to_string()
@@ -365,6 +368,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
                     "database" | "attachment" => {
                         crate::connections::host(&context, &label_id, &ws, op, payload, &bindings)
                     }
+                    "validateSoap" => validate_soap(payload),
                     "crypto" => crate::script_crypto::operate(payload),
                     "codec" => crate::script_codec::operate(payload),
                     "requests" | "oauth" | "personalCrypto" | "jar" | "events" => {
@@ -431,7 +435,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             .collect();
     }
     let repeat = !pre && !worker.retried && value["retry"] == true;
-    if (pre || repeat || worker.pending.is_some())
+    if (transmit || pre || repeat || worker.pending.is_some())
         && value.get("failure").is_none()
         && value.get("skipped").is_none()
     {
@@ -454,6 +458,129 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     Ok(json!({"status":200,"data":value}))
 }
 
+pub fn restore_transmission(value: &str, slots: &Value) -> Result<String> {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some((part, tail)) = rest.split_once("__TGAM_") {
+        out.push_str(part);
+        if let Some(token) = tail.get(..38).filter(|s| s.ends_with("__"))
+            && let Some(secret) = slots[format!("__TGAM_{token}")].as_str()
+        {
+            out.push_str(secret);
+            rest = &tail[38..];
+        } else {
+            out.push_str("__TGAM_");
+            rest = tail;
+        }
+        if out.len() > 4 << 20 {
+            return Err("Pre-transmission output too large.".into());
+        }
+    }
+    out.push_str(rest);
+    if out.len() > 4 << 20 {
+        return Err("Pre-transmission output too large.".into());
+    }
+    Ok(out)
+}
+
+fn xml_job(action: &str, xml: &str, args: &[&str]) -> Result<String> {
+    if xml.contains('\0') || args.iter().any(|v| v.contains('\0')) {
+        return Err("Invalid XML input.".into());
+    }
+    let mut child = Command::new(std::env::current_exe().map_err(|_| EXPIRED)?)
+        .arg("--xml")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| EXPIRED)?;
+    let mut stdin = child.stdin.take().ok_or(EXPIRED)?;
+    let mut stdout = child.stdout.take().ok_or(EXPIRED)?;
+    let input = format!("{action}\0{xml}\0{}", args.join("\0"));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        if stdin.write_all(input.as_bytes()).is_err() {
+            return;
+        }
+        drop(stdin);
+        if std::io::Read::read_to_string(&mut std::io::Read::take(&mut stdout, 4 << 20), &mut out)
+            .is_ok()
+            && out.len() < 4 << 20
+        {
+            let _ = tx.send(out);
+        }
+    });
+    let reply = rx.recv_timeout(Duration::from_secs(5));
+    if reply.is_err() {
+        let _ = child.kill();
+    }
+    if !child.wait().is_ok_and(|s| s.success()) {
+        return Err("XML processing failed.".into());
+    }
+    reply.map_err(|_| "XML processing failed.".to_owned())
+}
+pub fn validate_soap(value: &Value) -> Result<Value> {
+    let args = value["schemas"]
+        .as_array()
+        .ok_or("Missing schemas")?
+        .iter()
+        .map(|s| s.as_str().ok_or("Invalid schema"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let source = text(value, "source");
+    if args.is_empty()
+        || args.len() > 128
+        || source.len() + args.iter().map(|s| s.len()).sum::<usize>() > 4 << 20
+    {
+        return Err("Invalid XML input.".into());
+    }
+    xml_job("envelope", source, &args).map(Value::String)
+}
+
+fn inspect_soap(
+    response: &mut crate::transport::Response,
+    body: &Value,
+    prepared: &Value,
+) -> Vec<Value> {
+    let mut checks = prepared["soapDiagnostics"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if response.incomplete || response.truncated || body["item"]["request"]["mode"] != "SOAP" {
+        return checks;
+    }
+    if let Some(key) = prepared["soapDecrypt"].as_str().filter(|v| !v.is_empty()) {
+        match xml_job("decrypt", &response.body, &[key]) {
+            Ok(xml) => {
+                response.body = xml;
+                checks.push(json!("Response decrypted"));
+            }
+            Err(_) => checks.push(json!("Response decryption failed")),
+        }
+    }
+    if let Some(key) = prepared["soapVerify"].as_str().filter(|v| !v.is_empty()) {
+        checks.push(json!(
+            xml_job("verify", &response.body, &[key])
+                .unwrap_or_else(|_| "Signature verification failed".to_owned())
+        ));
+    }
+    if let Some(schemas) = body["item"]["request"]["soap"]["contract"]["schemas"]
+        .as_array()
+        .filter(|s| !s.is_empty())
+    {
+        let args = schemas.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+        let result = xml_job("envelope", &response.body, &args)
+            .unwrap_or_else(|_| "Unable to validate the SOAP message.".to_owned());
+        if !result.is_empty() {
+            checks.push(json!(format!(
+                "Response · {}",
+                result.chars().take(4096).collect::<String>()
+            )));
+        }
+    }
+    checks
+}
 fn mask_response(res: &mut crate::transport::Response, secret: &str, replacement: &str) {
     if res.body.contains(secret) {
         res.raw = None;
@@ -510,6 +637,7 @@ pub fn transfer(
     if body["item"]["settings"]["decompress"] == true {
         crate::script_codec::preview(&mut res);
     }
+    let mut checks = inspect_soap(&mut res, body, prepared);
     let mut trace = std::mem::take(&mut res.trace);
     // Interactive scripts receive the original transfer independently of display settings.
     let inspection = (body["inspectSecrets"] == true && !body["automation"].is_object() && protect && oauth.is_empty())
@@ -544,6 +672,9 @@ pub fn transfer(
     }
     if let Some(slot) = capture {
         let mut captured = json!(res);
+        if !checks.is_empty() {
+            captured["soapDiagnostics"] = json!(checks);
+        }
         captured["transfers"] = json!(res.transfers);
         let download = if script_mask { None } else { source };
         slot.data
@@ -594,6 +725,11 @@ pub fn transfer(
         {
             continue;
         }
+        for line in &mut checks {
+            if let Some(text) = line.as_str() {
+                *line = json!(text.replace(secret, replacement));
+            }
+        }
         mask_response(&mut res, secret, replacement);
     }
     if body["script"]["hooks"] != true {
@@ -613,6 +749,9 @@ pub fn transfer(
     }
     res.trace = trace;
     let mut result = json!(res);
+    if !checks.is_empty() {
+        result["soapDiagnostics"] = json!(checks);
+    }
     if let Some(mut original) = inspection {
         if original["raw"].is_null() {
             original.as_object_mut().unwrap().remove("raw");

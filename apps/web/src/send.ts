@@ -1,3 +1,5 @@
+import { inspectParts } from "../../../common/api/soap-mime";
+import { soapFaultReason } from "../../../common/api/soap";
 import { account } from "./account-preferences";
 import { cookieScope } from "./target-jar";
 import { beginConsole } from "./workspace-console";
@@ -124,6 +126,7 @@ async function run(
       body: t.alternative.body,
       form: t.alternative.form,
       ...(t.alternative.payload ? { payload: t.alternative.payload } : {}),
+      ...(t.alternative.soap ? { soap: t.alternative.soap } : {}),
     };
   t.sent = structuredClone(item);
   if (item.request.mode === "JSON" && item.request.stripComments) {
@@ -247,6 +250,11 @@ async function run(
     return URL.parse(base)?.hostname ?? "";
   }
   const verify = tlsPolicy(displayedPolicy, parents, initialVerify).verify;
+  function scriptScope<T extends { settings: Item["settings"] }>(scope: T) {
+    const settings = { ...scope.settings };
+    delete settings.messageSecurity;
+    return { ...scope, settings };
+  }
   const program: Program = {
     live: true,
     ...(parent
@@ -272,7 +280,7 @@ async function run(
         }
       : {}),
     id,
-    item: { ...item, settings: { ...item.settings, book: {} } },
+    item: scriptScope({ ...item, settings: { ...item.settings, book: {} } }),
     location: localExecution() ? "desktop" : "server",
     parents,
     environment: env?.personal ? null : env,
@@ -310,18 +318,25 @@ async function run(
     !item.request.body;
   item = { ...item, settings: { ...item.settings } };
   delete item.settings.book;
+  if (item.request.mode === "SOAP") {
+    const policy = [...parents, item].findLast(
+      (p) => p.settings.messageSecurity,
+    )?.settings.messageSecurity;
+    if (policy) item.settings.messageSecurity = policy;
+  }
   const scripted =
     !skip &&
-    (["pre", "post"] as const).some((k) =>
-      scriptChain([...parents, item], k).some((s) => s.active),
-    );
+    (item.request.mode === "SOAP"
+      ? (["pre", "transmit", "post"] as const)
+      : (["pre", "post"] as const)
+    ).some((k) => scriptChain([...parents, item], k).some((s) => s.active));
   if (scripted && c.automation && !c.automation.scripts)
     throw Error(
       "Script execution disabled. Explicitly skip scripts or request access.",
     );
   const seconds = snapshot.tls.scriptTimeout ?? 5;
   function update() {
-    if (scripted) c.patch(t, { report: { ...report } });
+    if (scripted || report.verdict) c.patch(t, { report: { ...report } });
   }
   const logger = parent
     ? parent.logger.child(item.id || null, item.name, env?.name ?? null)
@@ -428,6 +443,10 @@ async function run(
         status,
         bytes,
         responses,
+        ...(result.soapDiagnostics
+          ? { soapDiagnostics: result.soapDiagnostics }
+          : {}),
+        ...(result.soapRequest ? { soapRequest: true } : {}),
         ...(statusText ? { statusText } : {}),
         ...(url ? { url } : {}),
         ...(raw !== undefined ? { raw } : {}),
@@ -785,7 +804,13 @@ async function run(
     if (scripted) {
       program.packages = await syncPackages(c, program, signal);
       cleanup = true;
-      const pre = await phase({ id, seconds, start: program });
+      // Hydration above may replace a whole variable list. Strip message
+      // credentials only after that snapshot is complete.
+      const pre = await phase({
+        id,
+        seconds,
+        start: { ...program, parents: program.parents.map(scriptScope) },
+      });
       if (pre.skipped !== undefined) {
         if (
           Object.is(pre.skipped, null) ||
@@ -824,6 +849,9 @@ async function run(
       request.script = {
         id,
         hooks: true,
+        transmit:
+          pre.request.mode === "SOAP" &&
+          scriptChain([...parents, item], "transmit").some((s) => s.active),
         version: snapshot.version,
         ...(pre.personalChanges
           ? { personalChanges: pre.personalChanges }
@@ -1024,6 +1052,15 @@ async function run(
         attempt,
       });
       if (response) {
+        if (request.item.request.mode === "SOAP") {
+          response.soapRequest = true;
+          if (!scripted && !response.truncated && !response.incomplete) {
+            const reason = soapFaultReason(
+              inspectParts(response)?.body ?? response.body,
+            );
+            if (reason) report.verdict = { status: "failure", reason };
+          }
+        }
         if (response.cookieUpdates) {
           cookies.capture(response.cookieUpdates);
           delete response.cookieUpdates;

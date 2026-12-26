@@ -1,3 +1,4 @@
+import { xmlJob } from "./soap-message.js";
 import { cryptoOperation } from "./script-crypto.js";
 import { codec } from "./script-codec.js";
 import { nextTick } from "./script-clock.js";
@@ -165,7 +166,7 @@ export function scriptWorkers() {
     w: string,
     input: PhaseInput | null,
     signal: AbortSignal,
-    frame?: { stream: string; data: string },
+    frame?: { stream: string; data: string } | { transmit: string },
   ) {
     if (!input || !uuid.test(input.id)) throw new Problem("Invalid execution.");
     const key = session + ":" + w + ":" + input.id;
@@ -311,6 +312,22 @@ export function scriptWorkers() {
                   length: number;
                 };
                 return await active.read(range.offset, range.length);
+              }
+              if (call.op === "validateSoap") {
+                const data = call.payload as {
+                  source: string;
+                  schemas: string[];
+                };
+                if (
+                  typeof data.source !== "string" ||
+                  !Array.isArray(data.schemas) ||
+                  !data.schemas.length ||
+                  data.schemas.length > 128 ||
+                  !data.schemas.every((v) => typeof v === "string") ||
+                  data.source.length + data.schemas.join("").length > 4194304
+                )
+                  throw Error("Invalid SOAP validation input.");
+                return await xmlJob("envelope", data.source, ...data.schemas);
               }
               if (call.op === "crypto") return cryptoOperation(call.payload);
               if (call.op === "codec") return codec(call.payload);

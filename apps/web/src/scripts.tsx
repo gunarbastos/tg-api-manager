@@ -14,6 +14,7 @@ import {
 } from "../../../common/api/scripts";
 import {
   lineage,
+  isSoap,
   type Entry,
   type Hook,
   type Phase,
@@ -131,7 +132,10 @@ export function Scripts({
   return (
     <>
       <div className="tabs script-tabs">
-        {(["pre", "post"] as const).map((p) => (
+        {(isSoap(item)
+          ? (["pre", "transmit", "post"] as const)
+          : (["pre", "post"] as const)
+        ).map((p) => (
           <button
             key={p}
             aria-pressed={!libraries && phase === p}
@@ -140,7 +144,11 @@ export function Scripts({
               select(p);
             }}
           >
-            {p === "pre" ? tr("Pre-request") : tr("Post-response")}
+            {p === "transmit"
+              ? tr("Pre-transmission")
+              : p === "pre"
+                ? tr("Pre-request")
+                : tr("Post-response")}
           </button>
         ))}
         <button
@@ -252,9 +260,11 @@ export function Scripts({
             key={phase}
             id={"script:" + phase}
             label={
-              phase === "pre"
-                ? tr("Pre-request script")
-                : tr("Post-response script")
+              phase === "transmit"
+                ? tr("Pre-transmission")
+                : phase === "pre"
+                  ? tr("Pre-request script")
+                  : tr("Post-response script")
             }
             value={current.code}
             set={(code) => {
@@ -359,7 +369,12 @@ export function ReportView({ report }: { report: Report }) {
       {events.map((e, i) => (
         <div className={"script-event " + e.kind} key={i}>
           <small>
-            {e.phase === "pre" ? tr("Pre") : tr("Post")} · {e.source} ·{" "}
+            {e.phase === "transmit"
+              ? tr("Pre-transmission")
+              : e.phase === "pre"
+                ? tr("Pre")
+                : tr("Post")}{" "}
+            · {e.source} ·{" "}
             {e.result
               ? tr("Attempt") + " " + String(e.attempt)
               : labelText(e.kind)}

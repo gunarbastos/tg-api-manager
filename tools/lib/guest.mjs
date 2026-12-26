@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { field, newItem } from "../../dist/api/common/api/rest.js";
 const hook = (code) => ({ code, enabled: true, inheritance: {} });
-export function run(pre, post = "", setup = () => {}, second) {
+export function run(pre, post = "", setup = () => {}, second, transmit) {
   const item = newItem("request", null, "Example");
   item.request.base = "{{base}}/products";
   item.request.method = "QUERY";
@@ -40,6 +40,7 @@ export function run(pre, post = "", setup = () => {}, second) {
     input:
       JSON.stringify(input) +
       "\n" +
+      (transmit ? JSON.stringify({ transmit }) + "\n" : "") +
       JSON.stringify(end) +
       "\n" +
       (second ? JSON.stringify(second) + "\n" : ""),

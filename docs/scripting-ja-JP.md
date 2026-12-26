@@ -34,7 +34,7 @@ tgam.session.set("productId", data.id);
 
 各スクリプトは `tgam` と `console` を使い、厳格モードで実行されます。トップレベルの `return` はその本体の実行を終了します。宣言はスクリプト内だけで有効です。1 回の送信で両フェーズが同じインタープリターを使います。値や関数の共有には `tgam.run` を使います。返された Promise、非同期テスト、タイマーの完了後に次のスクリプトが始まります。未処理の拒否はフェーズを中断します。ネットワーク、パッケージ、ブラウザー、Node、Tauri、ファイル、プロセス、OS 環境には直接アクセスできません。
 
-`tgam.execution`は読み取り専用です。`id`は送信処理を識別するための識別子です。`phase`は`"pre-request"`または`"post-response"`のいずれかです。`location`はサーバーでは`"server"`、デスクトップまたはローカルコネクターでは`"desktop"`になります。`workspace`、`collection`、`request`、`environment`はそれぞれ名前を表し、それらのIDは`workspaceId`、`collectionId`、`requestId`、`environmentId`です。選択されていない項目や保存されていないリクエストIDは`null`になります。`folders`および`folderIds`は外側から順に並んだ配列です。
+`tgam.execution`は読み取り専用です。`id`は送信処理を識別するための識別子です。`phase`は`"pre-request"`、`"pre-transmission"`（SOAP）、`"post-response"`のいずれかです。`location`はサーバーでは`"server"`、デスクトップまたはローカルコネクターでは`"desktop"`になります。`workspace`、`collection`、`request`、`environment`はそれぞれ名前を表し、それらのIDは`workspaceId`、`collectionId`、`requestId`、`environmentId`です。選択されていない項目や保存されていないリクエストIDは`null`になります。`folders`および`folderIds`は外側から順に並んだ配列です。
 
 ## リクエスト
 
@@ -313,6 +313,12 @@ tgam.result.chart("Duration", {
 **圧縮。** ヘッダーで `Accept-Encoding` を設定します。既定値は identity です。ヘッダー画面または `tgam.request.decompress` でプレビューの展開を有効にできます。不完全、未対応、またはサイズ超過の場合、元のバイト列が保持されます。`tgam.response.encoding()` で宣言とシグネチャを比較し、`decoded(format)` で展開後、`read(format)` で元のデータを取得します。`tgam.compress(format, input, options)` と `tgam.decompress(format, input, options)` は文字列、バイト列、バイト列の配列を受け取ります。形式は `gzip`、`deflate`、`raw`、`br`、`zstd` です。`level` で圧縮レベル、`limit` で出力上限（最大 10 MiB）を指定します。
 
 **日時。** `tgam.date(input, { format, zone, locale, disambiguation, keepLocalTime })` は Moment の値を返します。UTC、固定オフセット、IANA タイムゾーンに対応します。重複する時刻や存在しない時刻には `"earlier"` または `"later"` を指定します。元の値を保持するには計算前に複製します。
+
+**SOAP。** 通信エラーは `tgam.error` で確認します。HTTP 応答に対して `tgam.xml.soap(tgam.response.body)` は `{ version, fault }` を返します。エンベロープが無効な場合は例外が発生します。障害には `code`、`subcodes`、`reason`、`role`、`node`、`detail` が含まれます。障害がなければ `fault` は `null` です。SOAP モードを維持するには `tgam.request.body.setRaw(xml)` を使います。
+
+要素を包むには `tgam.xml.envelope("1.2", xml)`、本文の取得や置換には `tgam.xml.soapBody(source[, replacement])` を使います。送信直前のスクリプトは WS-Security の処理後に実行されます。`tgam.request.body.setRaw(xml)` で変更した XML は再署名されません。応答後は `tgam.response.soapDiagnostics` と `tgam.response.attachments` があれば確認できます。SOAP Fault は HTTP 200 でも失敗となります。想定した障害は `tgam.request.pass("expected fault")` で成功に変更できます。
+
+スキーマ検証には `tgam.xml.validateSoap(source, schemas)` を使います。結果は `{ valid, errors }` です。XSD 文字列の配列を省略すると操作のスキーマが使われます。`await tgam.xml.issueToken("Issue token")` は指定した WS-Trust リクエストをスクリプトなしで送信します。`tgam.xml.requestedToken(source)` で発行された単一のトークンを取得できます。
 
 **スキーマと XML。** `tgam.validate(value, schema, { draft, references })` は `{ valid, kind, errors }` を返します。`"04"`、`"06"`、`"07"`、`"2019-09"`、`"2020-12"` から選び、参照 URI にスキーマを割り当てます。XML には `tgam.xml.parse(source)`、`tgam.xml.query(node, xpath, namespaces)`、`tgam.xml.serialize(node)` を使います。ローカルで明示的に外部参照を取得するには `await tgam.validateAsync(value, schema, options)` または `await tgam.xml.parseAsync(source, options)` に `external: true` を指定します。`files` で URI に読み取り許可済みの添付ファイルを割り当てます。`maxResources` と `maxBytes` で制限します。XML の外部宣言は名前付きエンティティに限ります。サーバーはこれらの関数を通じて外部リソースを取得しません。
 

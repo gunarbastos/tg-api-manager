@@ -929,6 +929,7 @@ function session(
   const chain = [...p.parents, p.item];
   const programs = {
     pre: scriptChain(chain, "pre"),
+    transmit: scriptChain(chain, "transmit"),
     post: scriptChain(chain, "post"),
   };
   const sources = chain.map((item) => ({
@@ -1036,7 +1037,7 @@ function session(
     error: log("error"),
   };
   function edit() {
-    check(phase === "pre", "The request is read-only after Send");
+    check(phase !== "post", "The request is read-only after Send");
   }
   function select(
     mode: Authorization["mode"],
@@ -1687,7 +1688,27 @@ function session(
       return builtin(1).date;
     },
     get xml() {
-      return { ...builtin(2).xml, parseAsync: refs.parseAsync };
+      return {
+        ...builtin(2).xml,
+        parseAsync: refs.parseAsync,
+        validateSoap(
+          source: string,
+          schemas = p.item.request.soap?.contract?.schemas,
+        ) {
+          if (!schemas?.length) throw Error("No schemas supplied.");
+          const report = exchange("validateSoap", {
+            source,
+            schemas,
+          }) as string;
+          return { valid: !report, errors: report ? report.split("\n") : [] };
+        },
+        async issueToken(target: string) {
+          const reply = await nested.send(target, { scripts: false });
+          if (!reply.ok || reply.incomplete || reply.truncated)
+            throw Error("WS-Trust token request failed.");
+          return builtin(2).xml.requestedToken(reply.body);
+        },
+      };
     },
     get validate() {
       return builtin(3).validate;
@@ -1756,7 +1777,11 @@ function session(
         return Math.max(1, attempt);
       },
       get phase() {
-        return phase === "pre" ? "pre-request" : "post-response";
+        return phase === "transmit"
+          ? "pre-transmission"
+          : phase === "pre"
+            ? "pre-request"
+            : "post-response";
       },
     }),
     expect,
@@ -1820,7 +1845,9 @@ function session(
       }
   }
   let streamEvents: EventLine[] = [];
-  return (end?: End | Frame) => {
+  return (input?: End | Frame | { transmit: string }) => {
+    const transmit = input && "transmit" in input ? input.transmit : undefined;
+    const end = input && !("transmit" in input) ? input : undefined;
     if (end && "stream" in end) {
       events = streamEvents;
       try {
@@ -1835,10 +1862,18 @@ function session(
       attempt++;
       retry = false;
       transferred = end.response;
+      const parts =
+        d.mode === "SOAP" &&
+        end.response &&
+        !end.response.truncated &&
+        !end.response.incomplete
+          ? builtin(2).xml.soapParts(end.response)
+          : undefined;
       result = end.response
         ? response(
             {
               ...end.response,
+              ...(parts ?? {}),
               responses: responseIds(p.id, p.item.id, attempt, end.response),
             },
             bodyTools(
@@ -1850,7 +1885,17 @@ function session(
           )
         : null;
       error = freeze(end.error);
-      verdict = { status: result?.ok ? "success" : "failure", reason: "" };
+      const reason =
+        d.mode === "SOAP" &&
+        end.response &&
+        !end.response.truncated &&
+        !end.response.incomplete
+          ? builtin(2).xml.soapFaultReason(parts?.body ?? end.response.body)
+          : "";
+      verdict = {
+        status: result?.ok && !reason ? "success" : "failure",
+        reason,
+      };
     }
     events = streamEvents;
     streamEvents = [];
@@ -1867,6 +1912,11 @@ function session(
         d = copy(template);
         headerRows = copy(templateHeaders);
         resolved();
+      }
+      if (transmit !== undefined) {
+        phase = "transmit";
+        d = { ...template, body: transmit };
+        headerRows = copy(templateHeaders);
       }
       for (const s of programs[phase]) {
         if (!s.active) continue;
@@ -1891,6 +1941,10 @@ function session(
         }
         timers.finish(run(api, console), nested.flush);
         emit("done", String(Date.now() - now) + " ms");
+      }
+      if (transmit !== undefined) {
+        streamEvents.push(...events);
+        return JSON.stringify({ body: d.body });
       }
       if (!end && chosen.mode !== "No Auth" && chosen.mode !== "Inherit") {
         const key = chosen.mode === "API key" ? chosen.key : "Authorization";
@@ -1917,7 +1971,9 @@ function session(
                     (h) =>
                       h.enabled &&
                       h.suppress &&
-                      h.key.toLowerCase() === "content-type",
+                      (h.key.toLowerCase() === "content-type" ||
+                        (d.mode === "SOAP" &&
+                          h.key.toLowerCase() === "soapaction")),
                   ),
                 ),
               ].slice(0, 501),
@@ -1934,7 +1990,7 @@ function session(
       emit("error", failure);
       return JSON.stringify({ events, failure: label + " — " + failure });
     } finally {
-      if (end) {
+      if (end || transmit !== undefined) {
         d = template;
         headerRows = templateHeaders;
       }

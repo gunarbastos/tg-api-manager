@@ -1,3 +1,11 @@
+import {
+  diagnostics,
+  secureMessage,
+  xmlJob,
+  related,
+  transmissionView,
+  restoreTransmission,
+} from "./soap-message.js";
 import { lists, saveList, warning } from "./destinations.js";
 import type { DestinationList, Field } from "../../../common/api/rest.js";
 import { TargetJar } from "../../../common/api/target-cookies.js";
@@ -1047,6 +1055,7 @@ export function restRoutes(
         });
         const sensitive = new Set<string>();
         const protectedValues = new Set<string>();
+        const opaque = new Set<string>();
         let stamp = "";
         const prepared = await scoped(
           req,
@@ -1090,6 +1099,8 @@ export function restRoutes(
                 !Array.isArray(script.shared) ||
                 script.shared.length > 18000 ||
                 typeof script.hooks !== "boolean" ||
+                (script.transmit !== undefined &&
+                  typeof script.transmit !== "boolean") ||
                 typeof script.literal !== "boolean"
               )
                 throw new Problem("Invalid script values.");
@@ -1224,6 +1235,7 @@ export function restRoutes(
                 );
                 if (source?.secure) used.add(source);
                 if (value && (privateValue || source?.secure)) {
+                  opaque.add(value);
                   sensitive.add(value);
                   if (source?.secure || automated(req))
                     protectedValues.add(value);
@@ -1368,6 +1380,49 @@ export function restRoutes(
           },
         );
         if ("unfamiliar" in prepared) return prepared;
+        const soap =
+          req.body?.item.request.mode === "SOAP"
+            ? req.body.item.request.soap
+            : undefined;
+        const checks: string[] = [];
+        const policy = soap
+          ? await secureMessage(prepared, sensitive).catch((err: unknown) => {
+              if (err instanceof Problem) throw err;
+              throw new Problem(
+                "Cannot apply SOAP headers or security to this XML.",
+              );
+            })
+          : undefined;
+        const hookView =
+          soap && req.body?.script?.hooks && req.body.script.transmit === true
+            ? transmissionView(prepared.body, opaque)
+            : undefined;
+        if (soap) {
+          if (policy?.sign) checks.push("Request signed");
+          if (policy?.encrypt) checks.push("Request encrypted");
+          if (hookView && req.body?.script && !native) {
+            const output = (await workers.phase(
+              (await binding(req)) ?? "",
+              req.params.workspace.toLowerCase(),
+              { id: req.body.script.id, seconds: 5 },
+              abort.signal,
+              { transmit: hookView.body },
+            )) as { body?: string; failure?: string };
+            if (typeof output.body !== "string" || output.body.length > 1048576)
+              throw new Problem(
+                output.failure ?? "Invalid pre-transmission output.",
+              );
+            prepared.body = restoreTransmission(output.body, hookView.slots);
+          }
+          if (!policy?.encrypt)
+            checks.push(
+              ...(await diagnostics(prepared.body, soap)).map(
+                (v) => "Request · " + v,
+              ),
+            );
+          related(prepared, soap, prepared.soapAuto === true);
+          delete prepared.soapAuto;
+        }
         signPrepared(prepared, native, sensitive, req.body?.transfer);
         if (req.body) {
           const auth = req.body.item.settings.auth;
@@ -1416,6 +1471,14 @@ export function restRoutes(
                 accessStamp: stamp,
                 protectedValues: [...protectedValues],
                 redact: [...sensitive],
+                ...(soap
+                  ? {
+                      soapDiagnostics: checks,
+                      hookView,
+                      soapVerify: policy?.verify,
+                      soapDecrypt: policy?.decrypt,
+                    }
+                  : {}),
               }
             : prepared;
         }
@@ -1513,6 +1576,30 @@ export function restRoutes(
               : undefined,
           );
           if (req.body?.item.settings.decompress) decodePreview(original);
+          if (soap && !original.truncated && !original.incomplete) {
+            try {
+              if (policy?.decrypt) {
+                original.body = await xmlJob(
+                  "decrypt",
+                  original.body,
+                  policy.decrypt,
+                );
+                checks.push("Response decrypted");
+              }
+              if (policy?.verify)
+                checks.push(
+                  await xmlJob("verify", original.body, policy.verify),
+                );
+            } catch {
+              checks.push("Response security check failed");
+            }
+            checks.push(
+              ...(await diagnostics(original.body, soap)).map(
+                (v) => "Response · " + v,
+              ),
+            );
+            if (checks.length) original.soapDiagnostics = checks;
+          }
           const { trace, transfers, cookieUpdates, ...originalResponse } =
             original;
           if (capture) {
@@ -1568,7 +1655,10 @@ export function restRoutes(
                   ...originalResponse,
                   headers: row.headers,
                   url: row.url,
-                  body: row.preview,
+                  body:
+                    req.body?.item.request.mode === "SOAP"
+                      ? prepared.body
+                      : row.preview,
                 },
                 secrets,
               );

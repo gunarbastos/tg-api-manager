@@ -20,7 +20,7 @@ For updates or a move to another machine see [maintenance and recovery](docs/mai
 
 Create a workspace and collection, open **New**, choose the method and enter a URL. **Send** runs the current draft. **Save** records a named revision. You can send incomplete or deliberately invalid input, compare conflicts and keep private overrides separate from shared definitions.
 
-- Work with REST, HTTP `QUERY` with bodies, inherited headers and authorization, environments, OAuth 2.0, multipart and binary data, original response downloads and local file bindings.
+- Work with REST, [SOAP 1.1 and 1.2](docs/soap-qa.md), HTTP `QUERY` with bodies, inherited headers and authorization, environments, OAuth 2.0, multipart and binary data, original response downloads and local file bindings.
 - Edit Markdown and source, inspect bytes, add scripts and tests, and configure shortcuts. Compare [scripting capabilities across TGAM, Requestly and Postman](docs/scripting-capabilities.md). Read the scripting references in [English](docs/scripting-en-US.md), [Português do Brasil](docs/scripting-pt-BR.md) or [日本語](docs/scripting-ja-JP.md). All three are included offline under `docs/index.html`. Choose the interface language in the top right. Under **Settings → General → Language**, you can select a separate language for the scripting reference and inline help.
 - [Import, merge and export](docs/interchange.md) collections, including Native JSON 1.3, and review audience-specific Swagger UI publications.
 - Optionally enable [local Desktop MCP](docs/mcp.md) for Codex, Claude Code or Antigravity.

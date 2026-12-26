@@ -1,3 +1,5 @@
+import { inspectParts } from "../../../../common/api/soap-mime";
+import { inspectSoap } from "../../../../common/api/soap";
 import { type Args, type Access } from "../../../../common/api/mcp";
 import { native } from "../files";
 import type { Client, Tab } from "../client";
@@ -35,7 +37,29 @@ export function view(a: Access, r: Result | null) {
   if (r.unmasked && a.visibility !== "Original content")
     return { ...metadata, headers: [] };
   if (a.visibility === "Metadata only") return metadata;
+  const parts = r.soapRequest ? inspectParts(r) : undefined;
+  const xml = parts?.body ?? body;
+  let soap;
+  if (r.soapRequest)
+    try {
+      soap = inspectSoap(
+        a.visibility === "Original content" ? xml : cleanBody(xml),
+      );
+    } catch {
+      soap = { malformed: true };
+    }
   const content = {
+    ...(soap
+      ? {
+          soap,
+          soapDiagnostics: r.soapDiagnostics,
+          attachments: parts?.attachments.map((p) => ({
+            id: p.id,
+            type: p.type,
+            size: p.size,
+          })),
+        }
+      : {}),
     status,
     statusText,
     bytes,
@@ -44,7 +68,7 @@ export function view(a: Access, r: Result | null) {
     truncated,
     headers,
     trace,
-    body,
+    body: a.visibility === "Original content" ? body : xml,
   };
   return a.visibility === "Original content" ? content : safe(content);
 }

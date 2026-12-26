@@ -1415,6 +1415,52 @@
   }
 }
 
+.soap-options {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  input {
+    min-width: 120px;
+    flex: 1 1 180px;
+    margin: 0;
+  }
+}
+dialog:has(> .wsdl) {
+  width: min(660px, 94vw);
+  overflow-wrap: anywhere;
+  select {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+  }
+  .line {
+    margin-top: 8px;
+    gap: 8px;
+    input {
+      margin: 0;
+      min-width: 0;
+      flex: 1;
+    }
+  }
+  pre {
+    overflow: auto;
+    max-height: 25vh;
+    padding: 12px;
+    background: var(--ui-inset);
+  }
+}
+.soap-node {
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 0.6rem;
+  margin: 0.4rem 0;
+  legend {
+    padding-inline: 0.4rem;
+    font-weight: 600;
+  }
+}
 input[data-reference="missing"] {
   text-decoration: underline wavy var(--color-warning);
 }

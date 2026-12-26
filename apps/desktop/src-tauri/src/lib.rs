@@ -732,6 +732,40 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
                 );
             }
         }
+        if body["item"]["request"]["mode"] == "SOAP"
+            && body["script"]["hooks"] == true
+            && body["script"]["transmit"] == true
+        {
+            drop(lock);
+            let mut input = data.clone();
+            let preview = data_out["hookView"]["body"]
+                .as_str()
+                .ok_or("SOAP hook requires an updated server.")?;
+            input["body"] = json!({"transmit":preview,"seconds":5,"id":body["script"]["id"]});
+            let output = scripts::phase(d, label, &input, cancel.clone())?;
+            let value = output["data"]["body"]
+                .as_str()
+                .ok_or("Pre-transmission script failed.")?;
+            let value = scripts::restore_transmission(value, &data_out["hookView"]["slots"])?;
+            if value != request.body {
+                if data_out.get("fileAuth").is_some() {
+                    return Err("Cannot change the body after file signing.".into());
+                }
+                if let Some(root) = data_out["payload"]["segments"][0]["text"].as_str() {
+                    let (headers, _) = root.split_once("\r\n\r\n").ok_or("Invalid SOAP root.")?;
+                    data_out["payload"]["segments"][0]["text"] =
+                        json!(format!("{headers}\r\n\r\n{value}\r\n"));
+                }
+                request.body = value.clone();
+                data_out["body"] = json!(value);
+            }
+            lock = d.lock().unwrap();
+        }
+        let Desktop { store, windows } = &mut *lock;
+        let s = windows.get_mut(label).ok_or(EXPIRED)?;
+        if s.server != server || s.user != user {
+            return Err(EXPIRED.into());
+        }
         request.connection = connections::routing(
             &store.db,
             s,
@@ -853,6 +887,14 @@ async fn local(
             return Err(EXPIRED.into());
         }
         match text(&data, "action") {
+            "validate-soap" => {
+                drop(d);
+                return scripts::validate_soap(&data["value"]);
+            }
+            "wsdl" => {
+                drop(d);
+                return transport::wsdl(&data["value"], &Cancel::default());
+            }
             "retry-storage" => {
                 let server = s.server.clone();
                 let user = s.user.clone();

@@ -315,7 +315,7 @@ const list = [
   [
     "Interchange",
     "preview_import",
-    "Parse supplied sources [{name,content}] locally. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
+    "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
     "sources! choices activate parent options",
     false,
   ],
@@ -508,6 +508,8 @@ export function patch<T extends Unit | Item>(item: T, changes: unknown): T {
         "Use Swagger fields on a documentation item without settings.book.",
       );
     const next = patch(item, other);
+    if (next.settings.protocol === "SOAP" || next.request.mode === "SOAP")
+      throw Error("Swagger UI requires a REST collection.");
     const book = editSwagger(next.settings.book, merge(undefined, swagger));
     return { ...next, settings: { ...next.settings, book } };
   }

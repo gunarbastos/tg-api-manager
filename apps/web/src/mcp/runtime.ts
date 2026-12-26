@@ -1,3 +1,4 @@
+import { inheritProtocol } from "../../../../common/api/soap";
 import { privateEntry } from "../feedback";
 import { applyLanguages, languageState, tr, locale } from "../i18n";
 import { account, accountValues } from "../account-preferences";
@@ -533,14 +534,19 @@ export class Runtime {
                       ).toLowerCase(),
                     ),
               )
-              .map(({ kind, id, name, parent, revision, method }) => ({
-                kind,
-                id,
-                name,
-                parent,
-                revision,
-                method,
-              })),
+              .map(
+                ({ kind, id, name, parent, revision, method, settings }) => ({
+                  kind,
+                  ...(["collection", "folder", "request"].includes(kind)
+                    ? { protocol: settings.protocol ?? "REST" }
+                    : {}),
+                  id,
+                  name,
+                  parent,
+                  revision,
+                  method,
+                }),
+              ),
             args,
           ),
           oauth: lib.oauth?.map(({ id, name, revision }) => ({
@@ -954,6 +960,8 @@ export class Runtime {
               kind as Kind,
               typeof args.parent === "string" ? args.parent : null,
             );
+        if (!args.id)
+          inheritProtocol(original, lineage(lib.entries, original.parent));
         const item = patch(original, args.patch);
         fields(a, original, item);
         await c.call("/validate", item);

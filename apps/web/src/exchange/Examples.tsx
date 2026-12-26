@@ -37,7 +37,7 @@ export function Examples({ c, t }: Props) {
     <div className="example-layout">
       {!t.example && (
         <nav aria-label={tr("Request examples")}>
-          {t.fromPublication && (
+          {t.item.request.mode !== "SOAP" && t.fromPublication && (
             <button
               className="mini"
               onClick={() => {
@@ -73,7 +73,7 @@ export function Examples({ c, t }: Props) {
                   </b>
                 )}
                 {x.output && <span>HTTP {x.output.status}</span>}
-                {x.publication !== "None" && (
+                {t.item.request.mode !== "SOAP" && x.publication !== "None" && (
                   <span
                     title={tr("Swagger UI ·") + " " + x.publication}
                     aria-label={tr("Swagger UI ·") + " " + x.publication}
@@ -217,7 +217,9 @@ function ExampleEditor({
             change({ name: ev.target.value });
           }}
         />
-        <ExampleChoice example={e} set={set} />
+        {t.item.request.mode !== "SOAP" && (
+          <ExampleChoice example={e} set={set} />
+        )}
         {(!t.example || (e.input && e.output)) && (
           <button className="icon dots" {...trigger}>
             ···
@@ -362,13 +364,13 @@ function ExampleEditor({
             {tr("Add response")}
           </button>
         )}
-        {e.publication !== "None" && (
+        {t.item.request.mode !== "SOAP" && e.publication !== "None" && (
           <small className="example-source">
             <Icon name="swagger" />
             {labelText(exampleSource(e))}
           </small>
         )}
-        {current !== "Description" && (
+        {t.item.request.mode !== "SOAP" && current !== "Description" && (
           <select
             aria-label={tr("Example version")}
             value={audience}

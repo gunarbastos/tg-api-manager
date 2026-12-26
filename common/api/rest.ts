@@ -14,6 +14,7 @@ export const bodyModes = [
   "GraphQL",
   "Text",
   "XML",
+  "SOAP",
   "Form",
   "Multipart",
   "Binary",
@@ -86,7 +87,7 @@ export interface Authorization {
   value: string;
   query: boolean;
 }
-export type Phase = "pre" | "post";
+export type Phase = "pre" | "post" | "transmit";
 export interface Hook {
   code: string;
   enabled: boolean;
@@ -100,8 +101,26 @@ export interface ScriptLibrary {
   name: string;
   code: string;
 }
+export function isSoap(item: { settings: Settings; request?: Definition }) {
+  return item.settings.protocol === "SOAP" || item.request?.mode === "SOAP";
+}
+export const messageFields = [
+  "username",
+  "password",
+  "token",
+  "sign",
+  "verify",
+  "encrypt",
+  "decrypt",
+] as const;
+export type MessageSecurity = Partial<
+  Record<(typeof messageFields)[number], string>
+> & { mode: "None" | "Enabled"; digest?: boolean; timestamp?: boolean };
 export interface Settings extends DestinationPolicy {
   model?: boolean;
+  messageSecurity?: MessageSecurity;
+  protocol?: "SOAP";
+  soapVersion?: "1.1" | "1.2";
   disableCookies?: boolean;
   decompress?: boolean;
   routing?: { proxy?: string; certificate?: string };
@@ -113,7 +132,32 @@ export interface Settings extends DestinationPolicy {
   headers: Field[];
   auth: Authorization;
 }
+export interface SoapContract {
+  operation: string;
+  service: string;
+  port: string;
+  binding: string;
+  style: string;
+  documentation: string;
+  policies: string[];
+  schemas: string[];
+  baseline: {
+    body: string;
+    address: string;
+    action: string;
+    version: "1.1" | "1.2";
+  };
+}
+export interface SoapSettings {
+  contract?: SoapContract;
+  addressing?: boolean;
+  attachments?: { id: string; type: string; data: string }[];
+  mtom?: boolean;
+  version: "1.1" | "1.2";
+  action: string;
+}
 export interface Definition {
+  soap?: SoapSettings;
   stripComments?: boolean;
   method: Method;
   base: string;
@@ -212,6 +256,7 @@ export interface Execution {
     personalChanges?: import("./script-personal.js").PersonalChange[];
     id: string;
     hooks: boolean;
+    transmit?: boolean;
     nested?: "inline" | "saved";
     version: number;
     shared: Field[];
@@ -260,6 +305,8 @@ export interface TransferSizes {
   incomplete: boolean;
 }
 export interface Result {
+  soapRequest?: boolean;
+  soapDiagnostics?: string[];
   inspection?: Pick<
     Result,
     "body" | "headers" | "statusText" | "trace" | "raw"

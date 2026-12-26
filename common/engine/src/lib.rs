@@ -1,3 +1,4 @@
+pub mod message;
 // One disposable process per Send. Only the bundled engine is a Wasm module.
 // Input from a workspace is always source text, never bytecode or Wasm.
 use std::{

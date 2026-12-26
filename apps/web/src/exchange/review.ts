@@ -81,6 +81,16 @@ export function scan(items: Unit[]) {
           });
         };
         if (
+          path.includes("messageSecurity") &&
+          ["password", "token", "sign", "encrypt", "decrypt"].includes(k)
+        )
+          add(k, v, 0);
+        else if (
+          k === "body" &&
+          /<(?:[\w.-]+:)?(?:Password|BinarySecurityToken|Assertion)\b/i.test(v)
+        )
+          add("Check body manually", v, 0, true);
+        else if (
           k === "value" &&
           (sensitive.test(str(o.key)) ||
             ["Basic", "Bearer token", "API key"].includes(str(o.mode)) ||

@@ -59,6 +59,8 @@ Example input for `preview_changes` after reading the workspace and request. Sub
 
 Patches merge object fields and replace arrays in order. Omit unchanged and masked values. Use `create`, `duplicate` (requests), `move`, `update` or `delete`. Use `alias` on a new parent and `$alias` in later parent references. Check the preview and pass its proposal to `apply_changes` within five minutes. An intervening workspace change requires a new preview. `undo_changes` applies only to the latest eligible batch at the current version. Draft edits have separate one-step undo. Saving a draft is explicit. Review conflicts in TGAM and preserve newer work.
 
+For SOAP, pass the WSDL and XSD text to `preview_import` in `sources` as `{name, content}` pairs. Supply the documents locally. The tool never asks TGAM's server to download metadata. Select a SOAP collection for generated requests. A SOAP Fault can fail the verdict independently of HTTP status. Use TGAM Native JSON for a round trip.
+
 Use `preview_import` with inline source content and review conflicts before applying. `export_definitions` returns a masked representation or a base64 documentation ZIP. Review the export's warnings and audience before distribution. Masked exports are unsuitable as lossless backups.
 
 Omit `format` or pass `TGAM Native JSON` to `export_definitions` for the current native format. Files include `"format": "TGAM"` and `"version": "1.3"`. `preview_import` detects versions 1.0 through 1.3 automatically.

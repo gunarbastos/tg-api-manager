@@ -1,3 +1,4 @@
+import { SoapImport, SoapOptions, SoapSecurity } from "./SoapBody";
 import { CookieManager } from "./CookieManager";
 import { Routing } from "./Connections";
 import { notice, tr, labelText } from "./i18n";
@@ -20,6 +21,7 @@ import { tlsPolicy } from "../../../common/api/rest";
 import { Split, type Preferences } from "./split";
 import type { Mode } from "./layout";
 import {
+  isSoap,
   lineage,
   type Item,
   type Entry,
@@ -66,7 +68,7 @@ export function Destination({
   change,
 }: {
   entries: Entry[];
-  item: Pick<Item, "id" | "kind">;
+  item: Entry | Item;
   value: string | null;
   change: (id: string | null) => void;
 }) {
@@ -89,7 +91,9 @@ export function Destination({
       {entries
         .filter(
           (e) =>
-            ["folder", "collection"].includes(e.kind) && !excluded.has(e.id),
+            ["folder", "collection"].includes(e.kind) &&
+            !excluded.has(e.id) &&
+            (item.kind === "environment" || isSoap(item) === isSoap(e)),
         )
         .map((e) => (
           <option key={e.id} value={e.id}>
@@ -116,7 +120,8 @@ export function Editor({
   const request = item.kind === "request",
     workspace = item.kind === "workspace",
     container = ["collection", "folder"].includes(item.kind);
-  const root = request || container ? rootOf(c, item) : "";
+  const soap = isSoap(item);
+  const root = !soap && (request || container) ? rootOf(c, item) : "";
   const review = useLiveFindings(
     c,
     t,
@@ -303,7 +308,11 @@ export function Editor({
           <Code
             label={tr("Historical request")}
             lang={
-              ["Form", "Multipart", "Binary"].includes(d.mode) ? "JSON" : d.mode
+              ["Form", "Multipart", "Binary"].includes(d.mode)
+                ? "JSON"
+                : d.mode === "SOAP"
+                  ? "XML"
+                  : d.mode
             }
             value={
               d.mode === "Form"
@@ -336,7 +345,8 @@ export function Editor({
       : ["Variables"];
   if (item.kind !== "environment") tabs.push("Scripts");
   if (request) tabs.push("Examples");
-  if (item.kind !== "environment") tabs.push("Docs", "Swagger UI");
+  if (item.kind !== "environment")
+    tabs.push("Docs", soap ? "SOAP" : "Swagger UI");
   return (
     <div className="editor" data-tab-id={t.key}>
       {t.filePrompt && (
@@ -501,6 +511,27 @@ export function Editor({
       <fieldset disabled={t.saving}>
         {t.editing && !workspace && (
           <div className="metadata">
+            {item.kind === "collection" && !item.id && (
+              <label>
+                {tr("Collection type")}
+                <select
+                  value={s.protocol ?? "REST"}
+                  onChange={(e) => {
+                    const next = { ...s };
+                    if (e.target.value === "SOAP") next.protocol = "SOAP";
+                    else {
+                      delete next.protocol;
+                      delete next.soapVersion;
+                    }
+                    c.edit(t, { settings: next });
+                    if (["SOAP", "Swagger UI"].includes(t.pane)) pane("Docs");
+                  }}
+                >
+                  <option>{"REST"}</option>
+                  <option>{"SOAP"}</option>
+                </select>
+              </label>
+            )}
             <label>
               {tr("Name")}
               <input
@@ -619,8 +650,35 @@ export function Editor({
                 ))}
               </div>
               <Alternatives c={c} t={t} parents={parents} />
-              {t.pane === "Swagger UI" && review.field}
-              {(t.pane === "Docs" || t.pane === "Swagger UI") && (
+              {soap &&
+                t.pane === "SOAP" &&
+                (request ? (
+                  <SoapOptions d={d} change={change} />
+                ) : (
+                  <>
+                    <SoapImport c={c} item={item} />
+                    <label>
+                      {tr("SOAP version")}
+                      <select
+                        value={s.soapVersion ?? ""}
+                        onChange={(e) => {
+                          const next = { ...s };
+                          const version = e.target.value;
+                          if (version === "1.1" || version === "1.2")
+                            next.soapVersion = version;
+                          else delete next.soapVersion;
+                          c.edit(t, { settings: next });
+                        }}
+                      >
+                        <option value="">{tr("Inherit")}</option>
+                        <option>1.1</option>
+                        <option>1.2</option>
+                      </select>
+                    </label>
+                  </>
+                ))}
+              {!soap && t.pane === "Swagger UI" && review.field}
+              {(t.pane === "Docs" || (!soap && t.pane === "Swagger UI")) && (
                 <Documentation key={t.pane} c={c} t={t} parents={parents} />
               )}
               {t.pane === "Examples" && <Examples c={c} t={t} />}
@@ -689,6 +747,14 @@ export function Editor({
                   t={t}
                   parents={parents}
                   change={settings}
+                />
+              )}
+              {soap && t.pane === "Authorization" && (
+                <SoapSecurity
+                  s={s}
+                  change={(settings) => {
+                    c.edit(t, { settings });
+                  }}
                 />
               )}
               {t.pane === "Authorization" && item.kind === "request" && (

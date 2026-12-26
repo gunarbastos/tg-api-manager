@@ -34,7 +34,7 @@ Both phases run **workspace → collection → outer to inner folders → reques
 
 Each source runs in strict mode with `tgam` and `console`. A top-level `return` ends its body. Declarations are private. One interpreter spans a Send. Use `tgam.run` to share values and functions across sources. TGAM drains promise jobs and waits for returned promises, async tests and timers before starting the next source. Unhandled rejections fail the phase. Scripts have no direct network, package, browser, Node, Tauri, file, process or environment access.
 
-`tgam.execution` is read-only. `id` identifies the Send. `phase` is `"pre-request"` or `"post-response"`. `location` is `"server"` in Server mode and `"desktop"` on Desktop or the Local Connector. `workspace`, `collection`, `request` and `environment` give names. Their IDs are `workspaceId`, `collectionId`, `requestId` and `environmentId`. Missing selections and an unsaved request ID are null. `folders` and `folderIds` are outer-first arrays.
+`tgam.execution` is read-only. `id` identifies the Send. `phase` is `"pre-request"`, `"pre-transmission"` (SOAP) or `"post-response"`. `location` is `"server"` in Server mode and `"desktop"` on Desktop or the Local Connector. `workspace`, `collection`, `request` and `environment` give names. Their IDs are `workspaceId`, `collectionId`, `requestId` and `environmentId`. Missing selections and an unsaved request ID are null. `folders` and `folderIds` are outer-first arrays.
 
 ## Request
 
@@ -322,6 +322,12 @@ After Send, `tgam.response.range(offset, length, format)` reads downloaded bytes
 **Compression.** Set `Accept-Encoding` as a header. The default is identity. Enable preview decoding in Headers or set `tgam.request.decompress`. An incomplete, unsupported or oversized compressed preview retains its original bytes. Use `tgam.response.encoding()` to compare declarations and signatures, `decoded(format)` for expanded data and `read(format)` for the original bytes. `tgam.compress(format, input, options)` and `tgam.decompress(format, input, options)` accept text, bytes or arrays of byte chunks. Formats are `gzip`, `deflate`, `raw`, `br` and `zstd`. Use `level` for compression and `limit` for output bytes, up to 10 MiB.
 
 **Dates.** `tgam.date(input, { format, zone, locale, disambiguation, keepLocalTime })` returns a Moment value. Use UTC, a fixed offset or an IANA zone. Ambiguous or skipped wall times require `"earlier"` or `"later"`. Clone a value before arithmetic to keep the original.
+
+**SOAP.** Check `tgam.error` for transport failures. For an HTTP response, `tgam.xml.soap(tgam.response.body)` returns `{ version, fault }` or throws for invalid envelopes. A fault has `code`, `subcodes`, `reason`, `role`, `node` and `detail`. Otherwise `fault` is `null`. Use `tgam.request.body.setRaw(xml)` to keep SOAP mode.
+
+Use `tgam.xml.envelope("1.2", xml)` to wrap an element and `tgam.xml.soapBody(source[, replacement])` to read or replace the body contents. A pre-transmission script runs after WS-Security. Changes made with `tgam.request.body.setRaw(xml)` go out without another XML signature. In post-response scripts inspect `tgam.response.soapDiagnostics` and `tgam.response.attachments` when present. A SOAP Fault fails the default verdict even on HTTP 200. Use `tgam.request.pass("expected fault")` to override it.
+
+Use `tgam.xml.validateSoap(source, schemas)` for a `{ valid, errors }` report. Omit the array of XSD strings to use the operation's schemas. `await tgam.xml.issueToken("Issue token")` sends the named WS-Trust request without its scripts. `tgam.xml.requestedToken(source)` extracts the single issued token.
 
 **Schema and XML.** `tgam.validate(value, schema, { draft, references })` returns `{ valid, kind, errors }`. Specify `"04"`, `"06"`, `"07"`, `"2019-09"` or `"2020-12"`. Map reference URIs to schemas in the options. Use `tgam.xml.parse(source)`, `tgam.xml.query(node, xpath, namespaces)` and `tgam.xml.serialize(node)` for XML. For explicit local retrieval use `await tgam.validateAsync(value, schema, options)` or `await tgam.xml.parseAsync(source, options)` with `external: true`. Map a URI to a selected readable attachment slot in `files`. Set `maxResources` and `maxBytes` to bound resolution. External XML declarations are limited to named entities. Server never fetches external resources through these helpers.
 

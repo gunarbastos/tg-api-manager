@@ -1,3 +1,4 @@
+import { isSoap } from "../../../common/api/rest.js";
 import { personalDetail, savePersonal } from "./personal-environments.js";
 import {
   associated,
@@ -43,7 +44,7 @@ export async function snapshot(
 ): Promise<Snapshot> {
   const rows = await db.query<Unit>(
     `SELECT id,parent,name,kind,description,revision,settings,position,
- (json_build_object('base',base,'paths',path_values,'method',method,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END) AS request FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
+ (json_build_object('base',base,'paths',path_values,'method',method,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END || CASE WHEN soap IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('soap',soap) END) AS request FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
     [w],
   );
   if (!internal)
@@ -193,6 +194,8 @@ async function write(
       invalid("Invalid import target.");
     if (!undo && (prev?.revision ?? 0) !== i.revision) conflict();
     if (i.kind !== "oauth") validate(i as Item);
+    if (prev && isSoap(prev) !== isSoap(i))
+      invalid("Cannot change the saved protocol.");
     if (!undo && i.kind !== "oauth") {
       const previous = prev?.settings.variables ?? [];
       const decisions = new Map(edits.get(i.id)?.map((e) => [e.key, e]));
@@ -255,6 +258,8 @@ async function write(
         invalid("Include or relocate the parent of " + i.name);
       if (p.kind === "folder" && ++depth > 32)
         invalid("Folder cycle or more than 32 levels for " + i.name);
+      if (i.kind !== "environment" && isSoap(i) !== isSoap(p))
+        invalid("Select a collection with the same protocol.");
       id = p.parent;
     }
     const a = i.settings.auth;
@@ -292,10 +297,10 @@ async function write(
   // One statement keeps sibling order and permits child-before-parent files.
   if (items.length) {
     const result = await db.query(
-      `INSERT INTO rest_items(workspace_id,id,parent,kind,name,description,creator,revision,position,settings,method,base,fragment,params,mode,body,form,path_values,payload,strip_comments)
- SELECT $1,x.id,x.parent,x.kind,btrim(x.name),x.description,$2,$4,x.position,x.settings,x.request->>'method',x.request->>'base',x.request->>'fragment',x.request->'params',x.request->>'mode',x.request->>'body',x.request->'form',coalesce(x.request->'paths','[]'::jsonb),x.request->'payload',(x.request->>'stripComments')::boolean
+      `INSERT INTO rest_items(workspace_id,id,parent,kind,name,description,creator,revision,position,settings,method,base,fragment,params,mode,body,form,path_values,payload,strip_comments,soap)
+ SELECT $1,x.id,x.parent,x.kind,btrim(x.name),x.description,$2,$4,x.position,x.settings,x.request->>'method',x.request->>'base',x.request->>'fragment',x.request->'params',x.request->>'mode',x.request->>'body',x.request->'form',coalesce(x.request->'paths','[]'::jsonb),x.request->'payload',(x.request->>'stripComments')::boolean,x.request->'soap'
  FROM jsonb_to_recordset($3) AS x(id uuid,parent uuid,kind text,name text,description text,position integer,settings jsonb,request jsonb)
- ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent=excluded.parent,description=excluded.description,position=excluded.position,settings=excluded.settings,method=excluded.method,base=excluded.base,fragment=excluded.fragment,params=excluded.params,mode=excluded.mode,body=excluded.body,form=excluded.form,path_values=excluded.path_values,payload=excluded.payload,strip_comments=excluded.strip_comments,revision=rest_items.revision+1
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent=excluded.parent,description=excluded.description,position=excluded.position,settings=excluded.settings,method=excluded.method,base=excluded.base,fragment=excluded.fragment,params=excluded.params,mode=excluded.mode,body=excluded.body,form=excluded.form,path_values=excluded.path_values,payload=excluded.payload,strip_comments=excluded.strip_comments,soap=excluded.soap,revision=rest_items.revision+1
  WHERE rest_items.workspace_id=$1`,
       [w, user, JSON.stringify(items), rights.version + 1],
     );

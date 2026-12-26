@@ -71,7 +71,7 @@ Detailed designs and approval to implement later tasks remain separate.
 ## Planned work outside the mandatory 1.0 scope
 
 - **Post-1.0 legacy migration.** Review the manual administrator selection and host-assisted migration of installations that predate packaged backups. Improve the guided transition without assigning privileges automatically.
-- **5 — SOAP.** Envelopes, WSDL-assisted workflows, authentication and tests.
+- **5 — SOAP.** [SOAP requests and QA](soap-qa.md) covers envelopes, WSDL-assisted workflows, authentication and tests (#29).
 - **6 — Automation.** Chained and conditional plans, then isolated stress
   execution. Consider example-based regression testing and iteration data.
 - **8 — Visual modeling.** Research and validate the API-diagram concept

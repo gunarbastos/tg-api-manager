@@ -3323,6 +3323,201 @@ void test("personal snippets, shared snippets and package revisions are scoped a
   assert.equal((await packages({ action: "list" }, charlie)).statusCode, 404);
 });
 
+void test("SOAP definitions persist and send with inherited auth, action, complete trace and unchanged XML", async (t) => {
+  const { alice, save, get, post, path, version } = await sharedFixture(t);
+  const server = echoService().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const before = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  t.after(() => {
+    server.close();
+    if (before) process.env.TGAM_PRIVATE_TARGETS = before;
+    else delete process.env.TGAM_PRIVATE_TARGETS;
+  });
+  const root = newItem("collection", null, "SOAP stack");
+  root.settings.protocol = "SOAP";
+  root.settings.auth = {
+    mode: "Basic",
+    key: "demo",
+    value: "lab",
+    query: false,
+  };
+  root.settings.variables = [field("action", "urn:Lookup")];
+  const group = newItem("folder", (await save(root)).id, "Group");
+  group.settings.protocol = "SOAP";
+  const folder = await save(group);
+  const item = newItem("request", folder.id, "Query by ID");
+  const origin = "http://" + authority;
+  const source =
+    '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>' +
+    " ".repeat(9000) +
+    '<Lookup xmlns="urn:tgam:lab"><id>missing</id></Lookup></s:Body></s:Envelope>';
+  item.request = {
+    ...item.request,
+    base: origin + "/soap/auth",
+    method: "POST",
+    mode: "SOAP",
+    soap: { version: "1.1", action: "{{action}}" },
+    body: source,
+  };
+  const id = (await save(item)).id;
+  const saved = (await get(path + "/items/" + id, alice)).json<Item>();
+  assert.deepEqual(saved.request.soap, item.request.soap);
+  const rest = await save(newItem("collection", null, "REST stack"));
+  for (const invalid of [
+    { ...saved, parent: rest.id },
+    { ...folder, parent: rest.id },
+    newItem("request", folder.id, "Wrong protocol"),
+    { ...rest, settings: { ...rest.settings, protocol: "SOAP" } },
+  ]) {
+    const rejected = await post(path + "/items", invalid, alice);
+    assert.equal(rejected.statusCode, 400);
+    assert.match(rejected.body, /protocol/);
+  }
+  async function send() {
+    const res = await post(
+      path + "/execute",
+      {
+        item: saved,
+        environment: null,
+        timeout: 4,
+        transfer: { id: randomUUID(), files: {}, origin },
+      },
+      alice,
+    );
+    assert.equal(res.statusCode, 200, res.body.slice(0, 200));
+    return res.json<Result>();
+  }
+  const fault = await send();
+  assert.equal(fault.status, 500);
+  assert.match(fault.body, /Unknown product/);
+  // The credential also occurs in the namespace. Only the trace is masked.
+  assert.equal(
+    fault.trace?.[0]?.preview,
+    source.replace("urn:tgam:lab", "urn:tgam:*"),
+  );
+  assert.equal(saved.request.body, source);
+  assert.doesNotMatch(JSON.stringify(fault.trace), /ZGVtbzpsYWI/);
+  // Capture the actual bytes. Verification must fail after an intentional
+  // post-signing edit and succeed if we undo just that edit.
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { xmlJob } = await import("../soap-message.js");
+  const keys = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const hookId = randomUUID();
+  const hooked = structuredClone(saved);
+  hooked.settings.auth = root.settings.auth;
+  hooked.request.soap = { version: "1.1", action: "urn:Lookup" };
+  hooked.settings.scripts = {
+    transmit: {
+      enabled: true,
+      inheritance: {},
+      code: 'tgam.assert(tgam.request.body.raw.includes("SignatureValue")); tgam.request.body.setRaw(tgam.request.body.raw.replace(">missing<",">42<"));',
+    },
+  };
+  const beforeSend = await post(
+    path + "/scripts",
+    {
+      id: hookId,
+      seconds: 5,
+      start: {
+        id: hookId,
+        item: hooked,
+        parents: [],
+        environment: null,
+        personal: [],
+        session: [],
+        oauth: [],
+        timeout: 5,
+        verify: true,
+      },
+    },
+    alice,
+  );
+  assert.equal(beforeSend.statusCode, 200);
+  const signed: Buffer[] = [];
+  server.once("request", (req) => {
+    req.on("data", (chunk: Buffer) => {
+      signed.push(chunk);
+    });
+  });
+  hooked.settings.messageSecurity = { mode: "Enabled", sign: keys.privateKey };
+  const secured = await post(
+    path + "/execute",
+    {
+      item: hooked,
+      environment: null,
+      timeout: 5,
+      script: {
+        id: hookId,
+        hooks: true,
+        transmit: true,
+        version: await version(),
+        shared: [],
+        temporary: [],
+        literal: false,
+      },
+    },
+    alice,
+  );
+  assert.equal(secured.statusCode, 200, secured.body.slice(0, 150));
+  assert.equal(secured.json<Result>().status, 200);
+  const sent = Buffer.concat(signed).toString();
+  assert.match(sent, />42</);
+  await assert.rejects(xmlJob("verify", sent, keys.publicKey));
+  assert.equal(
+    await xmlJob("verify", sent.replace(">42<", ">missing<"), keys.publicKey),
+    "Signature verified",
+  );
+  const finished = await post(
+    path + "/scripts",
+    { id: hookId, seconds: 5, end: { error: null } },
+    alice,
+  );
+  assert.equal(
+    finished.json<{ verdict: { status: string } }>().verdict.status,
+    "success",
+  );
+  const wire: Buffer[] = [];
+  let mime = "";
+  server.once("request", (req) => {
+    mime = req.headers["content-type"] ?? "";
+    req.on("data", (chunk: Buffer) => {
+      wire.push(chunk);
+    });
+  });
+  const original = saved.request.soap;
+  saved.request.soap = {
+    version: "1.2",
+    action: "urn:Lookup",
+    mtom: true,
+    attachments: [
+      { id: "file", type: "application/octet-stream", data: "AP8=" },
+    ],
+  };
+  await send();
+  const bytes = Buffer.concat(wire);
+  assert.match(mime, /multipart\/related/);
+  assert.ok(mime.includes("urn:Lookup"));
+  assert.ok(bytes.includes(Buffer.from([0, 255])));
+  assert.ok(bytes.includes(source));
+  assert.ok(bytes.includes("Content-ID: <file>"));
+  assert.ok(original);
+  saved.request.soap = original;
+  saved.request.body = "<broken>";
+  assert.equal((await send()).status, 400);
+  saved.settings.auth.mode = "No Auth";
+  assert.equal((await send()).status, 401);
+  delete saved.request.soap;
+  assert.equal((await post(path + "/items", saved, alice)).statusCode, 400);
+});
+
 void test("Vault destinations use the final origin, scoped identities and personal choices", async (t) => {
   const { alice, bob, charlie, post, path, save, list, db, version } =
     await sharedFixture(t);

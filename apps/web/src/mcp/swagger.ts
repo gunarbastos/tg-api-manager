@@ -83,6 +83,8 @@ export async function swaggerContext(
     throw Error("Supply an API, folder or request id or draft.");
   const api = hierarchy(items, target).find((u) => u.kind === "collection");
   if (!api) throw Error("Item has no API.");
+  if (api.settings.protocol === "SOAP")
+    throw Error("Swagger UI requires a REST collection.");
   const root = api.id;
   const drafts = draft && client ? publicationDrafts(client, root) : [];
   const keys = drafts.map((t) =>

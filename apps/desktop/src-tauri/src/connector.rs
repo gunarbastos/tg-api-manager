@@ -223,6 +223,7 @@ fn invoke(state: &State, label: &str, action: &str, data: &Value) -> Result<Valu
         session.tasks.insert(key.into(), cancel.clone());
     }
     let result = match action {
+        "wsdl" => transport::wsdl(&data["value"], &cancel),
         "connections" => crate::connections::action(state, label, data),
         "payload" if text(&data["value"], "op") != "path" => payload::action(state, label, data),
         "call"

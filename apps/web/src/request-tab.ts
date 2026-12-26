@@ -21,7 +21,9 @@ export function makeTab(item: Item, modified: boolean): Tab {
       item.kind === "request"
         ? requestPane(item.request.method)
         : item.kind === "collection" || item.kind === "folder"
-          ? account.containerTab
+          ? account.containerTab === "Swagger UI" && item.settings.protocol
+            ? "SOAP"
+            : account.containerTab
           : "Variables",
     timeout: account.timeout,
     verify: undefined,

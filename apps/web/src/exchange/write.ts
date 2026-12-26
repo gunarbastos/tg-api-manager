@@ -13,8 +13,13 @@ import { stringify } from "yaml";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop, platform } from "../platform";
 import { pack } from "../../../../common/api/merge";
-import { effective, urlText } from "../../../../common/api/prepare";
 import {
+  effective,
+  soapHeaders,
+  urlText,
+} from "../../../../common/api/prepare";
+import {
+  field,
   type Definition,
   type Field,
   type Settings,
@@ -159,6 +164,10 @@ export function selectItems(
         ...settings.headers.filter((h) => !h.enabled),
       ];
       if (e.auth) settings.auth = e.auth.config;
+      const policy = chain.findLast((i) => i.settings.messageSecurity)?.settings
+        .messageSecurity;
+      if (policy && u.request.mode === "SOAP")
+        settings.messageSecurity = policy;
     }
     if (u.kind === "environment" && u.parent && opts.format !== nativeFormat)
       warn(
@@ -247,6 +256,15 @@ function mapped(fields: Field[], rq: boolean) {
 }
 function req(d: Definition, headers: Field[], rq: boolean, media = "") {
   const special = external(d, rq);
+  if (d.mode === "SOAP") {
+    const automatic = soapHeaders(d, (key) =>
+      headers.some((h) => h.enabled && h.key.toLowerCase() === key),
+    );
+    headers = [
+      ...headers,
+      ...automatic.map(([key, value]) => field(key, value)),
+    ];
+  }
   const raw = urlText(d),
     query = mapped(d.params, rq),
     header = mapped(
@@ -256,7 +274,7 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
     form = mapped(d.form, rq);
   const language = ["GraphQL", "JSON"].includes(d.mode)
     ? "json"
-    : d.mode === "XML"
+    : d.mode === "XML" || d.mode === "SOAP"
       ? "xml"
       : "text";
   if (rq)
@@ -481,7 +499,30 @@ function foreign(
     }
     if (d.mode === "Multipart" || d.mode === "Binary")
       issues.push(u.name + " · Local files and original source omitted.");
-    const payload = req(d, s.headers, rq, book?.media);
+    let headers = s.headers;
+    if (d.mode === "SOAP") {
+      issues.push(
+        u.name +
+          " · SOAP exported as raw XML with HTTP headers. Schema metadata, message security and SOAP attachments are omitted.",
+      );
+      // Carry the nearest explicit SOAP overrides through formats without inheritance.
+      const chain = hierarchy(items, u).reverse();
+      for (const key of ["content-type", "soapaction"]) {
+        const owner = chain.find((x) =>
+          x.settings.headers.some(
+            (h) => h.enabled && h.key.toLowerCase() === key,
+          ),
+        );
+        if (owner && owner.id !== u.id)
+          headers = [
+            ...headers,
+            ...owner.settings.headers.filter(
+              (h) => h.enabled && h.key.toLowerCase() === key,
+            ),
+          ];
+      }
+    }
+    const payload = req(d, headers, rq, book?.media);
     if (rq) {
       if (book?.examples?.length) issues.push(u.name + " · examples omitted.");
       return {

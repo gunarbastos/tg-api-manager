@@ -6,3 +6,5 @@ publish = false
 
 [dependencies]
 wasmi = { version = "=2.0.6", default-features = false, features = ["std", "stable", "validate", "portable-dispatch"] }
+xsd-schema = { version = "=0.4.1", features = ["xsd11"] }
+bergshamra = { version = "=0.12.3", default-features = false, features = ["rustcrypto", "legacy-algorithms"] }

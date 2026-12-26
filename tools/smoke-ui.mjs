@@ -1116,6 +1116,121 @@ export async function smoke({
       if (result.executionHost !== expected) throw Error("Wrong lab transport");
       return result;
     };
+    for (const [name, status, fault] of [
+      ["SOAP lookup", 200, false],
+      ["SOAP Basic", 200, false],
+      ["SOAP client fault", 500, true],
+      ["SOAP fault on 200", 200, true],
+      ["SOAP malformed", 400, false],
+    ]) {
+      await openLab(name);
+      await click('[data-pane="Body"]');
+      await wait(() => el('[aria-label="SOAP envelope"]'), "SOAP editor");
+      if (
+        el('[data-pane="Swagger UI"]') ||
+        el(".editor .preview-api") ||
+        !el('[data-pane="SOAP"]')
+      )
+        throw Error("Unexpected SOAP documentation controls");
+      if (name === "SOAP lookup") {
+        button("Body XML").click();
+        await wait(() => el('[aria-label="Body XML"]'), "Body XML view");
+        button("Form").click();
+        await wait(() => el(".soap-form"), "SOAP form");
+        button("Full XML").click();
+        await wait(() => el('[aria-label="SOAP envelope"]'), "Full XML view");
+      }
+      const send = button("Send");
+      send.click();
+      await wait(
+        () => !send.isConnected && button("Send") && button("Sent envelope"),
+        name,
+      );
+      if (
+        !el(".response-summary").textContent.includes("HTTP " + status) ||
+        !!button("SOAP Fault") !== fault
+      )
+        throw Error(name + " status or fault");
+      if (fault) {
+        button("SOAP Fault").click();
+        await wait(
+          () => response()?.textContent.includes("Unknown product"),
+          "fault reason",
+        );
+      } else if (
+        status === 200 &&
+        !response()?.textContent.includes('host="' + expected + '"')
+      )
+        throw Error("Wrong SOAP transport");
+      button("Sent envelope").click();
+      await wait(
+        () =>
+          response()?.textContent.includes(
+            status === 400 ? "<broken>" : fault ? ">missing<" : ">42<",
+          ),
+        "sent SOAP XML",
+      );
+      if (name === "SOAP malformed") {
+        const choose = (select, value) => {
+          select.value = value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        const wsdl = `<definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:t="urn:tgam:lab" xmlns:x="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:tgam:lab" xmlns:s="http://schemas.xmlsoap.org/wsdl/soap12/">
+        <types><x:schema targetNamespace="urn:tgam:lab" elementFormDefault="qualified"><x:element name="Lookup"><x:complexType><x:sequence><x:element name="id" type="x:string"/></x:sequence></x:complexType></x:element></x:schema></types>
+        <message name="Query"><part name="parameters" element="t:Lookup"/></message>
+        <portType name="Store"><operation name="Lookup"><input message="t:Query"/></operation></portType>
+        <binding name="StoreBinding" type="t:Store"><s:binding transport="http://schemas.xmlsoap.org/soap/http"/><operation name="Lookup"><s:operation soapAction="urn:Lookup"/><input><s:body use="literal"/></input></operation></binding>
+        <service name="Products"><port name="First" binding="t:StoreBinding"><s:address location="http://example.invalid/"/></port><port name="SOAP12" binding="t:StoreBinding"><s:address location="http://${data.headers.host}/soap"/></port></service></definitions>`;
+        button("From WSDL").click();
+        const paste = await wait(() => el(".wsdl textarea"), "WSDL source");
+        Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          "value",
+        ).set.call(paste, wsdl);
+        paste.dispatchEvent(new Event("input", { bubbles: true }));
+        (
+          await wait(
+            () =>
+              button("Read WSDL")?.disabled === false && button("Read WSDL"),
+            "read WSDL",
+          )
+        ).click();
+        await wait(
+          () => el(".wsdl pre")?.textContent.includes("m1:Lookup"),
+          "WSDL operation preview",
+        );
+        choose(document.querySelectorAll(".wsdl select")[1], "1");
+        await wait(
+          () =>
+            el(".wsdl pre")?.textContent.includes("2003/05/soap-envelope") &&
+            !button("Replace URL and envelope")?.disabled,
+          "SOAP 1.2 port",
+        );
+        button("Replace URL and envelope").click();
+        await wait(
+          () =>
+            !el(".wsdl") &&
+            el('[aria-label="HTTP method"]').value === "POST" &&
+            el('[aria-label="SOAP action"]').value === "urn:Lookup",
+          "apply WSDL",
+        );
+        button("Validate XML").click();
+        await wait(
+          () => el(".soap-validation")?.textContent === "No schema errors.",
+          "local XSD validation",
+        );
+        button("Send").click();
+        await wait(
+          () =>
+            button("Send") &&
+            response()?.textContent.includes('host="' + expected + '"'),
+          "generated SOAP response",
+        );
+      }
+      await click('[aria-label="Close ' + name + '"]');
+      if (name === "SOAP malformed")
+        (await wait(() => button("Discard"), "discard SOAP draft")).click();
+    }
     const comment = await runLab("Commented QUERY");
     if (
       comment.method !== "QUERY" ||

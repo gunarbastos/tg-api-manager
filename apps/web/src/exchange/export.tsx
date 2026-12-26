@@ -89,6 +89,14 @@ export function ExportFlow({
     [snapshot, c.library.entries],
   );
   const [loaded, store] = useState<Snapshot>();
+  const soap = items.some(
+    (u) =>
+      u.id === mode.id &&
+      (u.settings.protocol === "SOAP" || u.request.mode === "SOAP"),
+  );
+  const available = soap
+    ? formats.filter((f) => !f.startsWith("OpenAPI") && f !== "Swagger UI ZIP")
+    : formats;
   const tree = useMemo(() => exportTree(items), [items]);
   const [picked, mark] = useState(() => {
     if (!mode.id)
@@ -121,7 +129,11 @@ export function ExportFlow({
   });
   const [settings, configure] = useState<ExportOptions>({
     ...initial,
-    format: mode.view === "ZIP" ? "Swagger UI ZIP" : account.format,
+    format: soap
+      ? nativeFormat
+      : mode.view === "ZIP"
+        ? "Swagger UI ZIP"
+        : account.format,
   });
   const selected = useMemo(() => {
     if (!settings.omit.includes("OAuth")) return picked;
@@ -465,7 +477,7 @@ export function ExportFlow({
             {mode.view === "Export" ? (
               <label>
                 {tr("Format")}
-                {select(settings.format, formats, (v) => {
+                {select(settings.format, available, (v) => {
                   const format = v as ExportOptions["format"];
                   const publishing =
                     format.startsWith("OpenAPI") || format === "Swagger UI ZIP";

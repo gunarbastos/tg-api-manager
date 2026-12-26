@@ -5,6 +5,8 @@ import { validPayload } from "../../../common/api/payload.js";
 import { validTree } from "../../../common/api/interchange.js";
 import type { PoolClient } from "pg";
 import {
+  isSoap,
+  messageFields,
   methods,
   newItem,
   bodyModes,
@@ -181,6 +183,26 @@ function validBook(b: unknown) {
   return true;
 }
 
+function validContract(c: unknown) {
+  if (!record(c) || !record(c.baseline)) return false;
+  const b = c.baseline;
+  return (
+    ["operation", "service", "port", "binding", "style", "documentation"].every(
+      (k) => isText(c[k], 32768),
+    ) &&
+    [c.policies, c.schemas].every(
+      (v) =>
+        Array.isArray(v) &&
+        v.length <= 128 &&
+        v.every((x) => isText(x, 1048576)),
+    ) &&
+    isText(b.body, 1048576) &&
+    isText(b.address, 32768) &&
+    isText(b.action, 32768) &&
+    (b.version === "1.1" || b.version === "1.2") &&
+    JSON.stringify(c).length <= 2097152
+  );
+}
 export function validate(
   item:
     | (Omit<Item, "settings" | "request"> & {
@@ -211,6 +233,39 @@ export function validate(
   const { settings: s, request: d } = item;
   if (s?.book !== undefined && !validBook(s.book))
     throw new Problem("Invalid documentation, examples or schema.");
+  if (
+    s?.protocol !== undefined &&
+    (!Object.is(s.protocol, "SOAP") ||
+      !["folder", "collection"].includes(item.kind))
+  )
+    throw new Problem("Invalid collection protocol.");
+  if (
+    s?.soapVersion !== undefined &&
+    (!s.protocol || !["1.1", "1.2"].includes(s.soapVersion))
+  )
+    throw new Problem("Invalid SOAP version.");
+  if (
+    (s?.protocol || d?.mode === "SOAP") &&
+    (s?.book?.publish ||
+      s?.book?.examples?.some(
+        (e) => e.publication !== "None" || e.publicInput || e.publicOutput,
+      ))
+  )
+    throw new Problem("Swagger UI requires a REST collection.");
+  const security = s?.messageSecurity;
+  if (
+    security !== undefined &&
+    (!record(security) ||
+      !["Enabled", "None"].includes(security.mode) ||
+      Object.entries(security).some(([k, v]) =>
+        k === "mode"
+          ? false
+          : ["digest", "timestamp"].includes(k)
+            ? typeof v !== "boolean"
+            : !messageFields.some((field) => field === k) || !isText(v, 65536),
+      ))
+  )
+    throw new Problem("Invalid message security.");
   const a = s?.auth;
   if (
     !s ||
@@ -230,6 +285,37 @@ export function validate(
     !d ||
     !methods.includes(d.method) ||
     !bodyModes.includes(d.mode) ||
+    (d.mode === "SOAP" && !d.soap) ||
+    (d.soap !== undefined &&
+      (!record(d.soap) ||
+        !["1.1", "1.2"].includes(d.soap.version) ||
+        !isText(d.soap.action, 32768) ||
+        [d.soap.addressing, d.soap.mtom].some(
+          (v) => v !== undefined && typeof v !== "boolean",
+        ) ||
+        (d.soap.attachments !== undefined &&
+          (!Array.isArray(d.soap.attachments) ||
+            d.soap.attachments.length > 64 ||
+            d.soap.attachments.some(
+              (a) =>
+                !record(a) ||
+                !isText(a.id, 256) ||
+                !isText(a.type, 256) ||
+                !isText(a.data, 2097152),
+            ) ||
+            JSON.stringify(d.soap.attachments).length > 4194304)) ||
+        (d.soap.contract !== undefined && !validContract(d.soap.contract)) ||
+        Object.keys(d.soap).some(
+          (k) =>
+            ![
+              "version",
+              "action",
+              "contract",
+              "addressing",
+              "attachments",
+              "mtom",
+            ].includes(k),
+        ))) ||
     !isText(d.base, 32768) ||
     !isText(d.fragment, 32768) ||
     !validRows(d.params) ||
@@ -284,7 +370,7 @@ export function validate(
       throw new Problem("Invalid script location.");
     for (const [phase, hook] of Object.entries(s.scripts)) {
       if (
-        !["pre", "post"].includes(phase) ||
+        !["pre", "post", "transmit"].includes(phase) ||
         Object.is(hook, null) ||
         !isText(hook.code, 131072) ||
         typeof hook.enabled !== "boolean" ||
@@ -368,7 +454,7 @@ export async function entries(
        COALESCE(settings #>> '{auth,mode}'='OAuth 2.0' AND settings #>> '{auth,key}'<>'',false) AS "oauthBound",
        (SELECT json_agg(json_build_object('id',e->>'id','name',e->>'name',
          'status',e#>'{output,status}','hasInput',e ? 'input')) FROM jsonb_array_elements(settings#>'{book,examples}') e) AS "exampleNames",
-       CASE WHEN kind='request' THEN $2::jsonb ELSE settings #- '{book,assets}' END AS settings
+       CASE WHEN kind='request' THEN $2::jsonb || CASE WHEN mode='SOAP' THEN '{"protocol":"SOAP"}'::jsonb ELSE '{}'::jsonb END ELSE settings #- '{book,assets}' END AS settings
        FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
       [w, newItem("request").settings],
     )
@@ -402,7 +488,7 @@ export async function detail(
   const {
     rows: [row],
   } = await db.query<Item>(
-    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END || CASE WHEN soap IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('soap',soap) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
     [w, id],
   );
   if (!row) unavailable();
@@ -444,11 +530,7 @@ function height(tree: Entry[], id: string): number {
     .filter((e) => e.parent === id && e.kind === "folder")
     .reduce((h, e) => Math.max(h, 1 + height(tree, e.id)), 1);
 }
-function destination(
-  tree: Entry[],
-  item: Pick<Item, "kind" | "id">,
-  parent: string | null,
-) {
+function destination(tree: Entry[], item: Item | Entry, parent: string | null) {
   if (item.kind === "environment" && parent === null) return;
   if (["collection", "workspace"].includes(item.kind)) {
     if (parent !== null) throw new Problem("Invalid destination.");
@@ -462,6 +544,12 @@ function destination(
   )
     unavailable();
   const path = lineage(tree, parent);
+  if (
+    item.kind !== "environment" &&
+    path[0] &&
+    isSoap(path[0]) !== isSoap(item)
+  )
+    throw new Problem("Select a collection with the same protocol.");
   if (path.some((e) => e.id === item.id))
     throw new Problem("Cannot move a folder into itself.");
   if (item.kind === "folder" && path.length - 1 + height(tree, item.id) > 32)
@@ -494,6 +582,8 @@ export async function save(
   if (old && old.revision !== item.revision) conflict();
   if ((old && old.kind !== item.kind) || (!old && item.kind === "workspace"))
     throw new Problem("Invalid item type.");
+  if (old && isSoap(old) !== isSoap(item))
+    throw new Problem("Cannot change the saved protocol.");
   destination(tree, item, item.parent);
   const siblings = tree.filter((e) => e.parent === item.parent);
   const pos = old && item.parent === old.parent ? null : siblings.length;
@@ -548,16 +638,17 @@ export async function save(
     JSON.stringify(d.paths ?? []),
     d.payload ?? null,
     d.stripComments ?? null,
+    d.soap ?? null,
   ];
   const {
     rows: [row],
   } = old
     ? await db.query<{ id: string }>(
-        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,strip_comments=$16,revision=revision+1 WHERE workspace_id=$1 AND id=$17 RETURNING id`,
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,strip_comments=$16,soap=$17,revision=revision+1 WHERE workspace_id=$1 AND id=$18 RETURNING id`,
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,creator,kind,id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,soap,creator,kind,id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
         [...fields, user, item.kind, id],
       );
   if (!row) unavailable();

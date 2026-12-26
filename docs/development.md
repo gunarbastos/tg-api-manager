@@ -171,6 +171,8 @@ should see an echoed credential.
 
 ## Tauri desktop
 
+For browser XSD validation, install the Rust target with `rustup target add wasm32-unknown-unknown`. Compose builds it in a separate stage.
+
 Use Node 26, the locked npm and Cargo trees, stable Rust with the 2024
 edition, and the [platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 Linux x86-64 needs GTK, WebKitGTK 4.1, OpenSSL, D-Bus and an unlocked

@@ -108,6 +108,10 @@ and revisions only. Null environment means all environments for an override
 and no active environment for execution. Use revision zero to create a
 personal override. Refresh without `since` after editing private data.
 
+Create a [SOAP collection](soap-qa.md) with `settings.protocol = "SOAP"`. Its folders carry the same marker. Omit the marker for REST. Mixed destinations and protocol changes on existing items are rejected. The optional `settings.soapVersion` supplies the default for new requests. Configure inherited WS-Security in `settings.messageSecurity`. URL retrieval for WSDL and XSD is client-only.
+
+For a SOAP request, set `request.mode` to `"SOAP"`, place the XML in `request.body` and include `request.soap` with `version` (`"1.1"` or `"1.2"`) and `action` (a string, possibly empty). Generated headers honor explicit HTTP headers and suppression. Optional `contract`, `attachments`, `mtom` and `addressing` fields live under `request.soap`. Each attachment has an `id`, media `type` and base64 `data`. SOAP faults arrive as HTTP responses. A complete response may carry `soapDiagnostics`. With a transfer ID, the trace includes the sent envelope with the usual masking.
+
 Execute accepts unsaved or incomplete drafts, subject to preparation checks.
 The timeout is an integer from 1 to 3600 seconds. Disconnecting cancels the
 outbound operation. Results include elapsed milliseconds, body bytes, ordered

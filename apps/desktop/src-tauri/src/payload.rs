@@ -279,7 +279,12 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
     let d = &body["item"]["request"];
     let mode = text(d, "mode");
     let parts = prepared["payload"]["segments"].as_array();
-    if matches!(mode, "Binary" | "Multipart") != parts.is_some() || parts.is_some_and(Vec::is_empty)
+    let related = mode == "SOAP"
+        && d["soap"]["attachments"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty());
+    if (related || matches!(mode, "Binary" | "Multipart")) != parts.is_some()
+        || parts.is_some_and(Vec::is_empty)
     {
         return Err("Missing or unexpected prepared payload.".into());
     }
@@ -381,7 +386,14 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
     } else {
         let body = text(prepared, "body");
         job.size = body.len() as u64;
-        job.preview = body.chars().take(8192).collect()
+        job.preview = if mode == "SOAP" {
+            body.to_owned()
+        } else {
+            body.chars().take(8192).collect()
+        }
+    }
+    if related {
+        job.preview = text(prepared, "body").to_owned();
     }
     if job.size > limit("TGAM_REQUEST_MIB", 2048) {
         return Err("Request exceeds configured limit.".into());
@@ -545,6 +557,26 @@ pub fn read_attachment(s: &Session, w: &str, p: &Value, bindings: &Value) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multipart_soap_preserves_xml_trace_and_binary_bytes() {
+        let mut session = Session::default();
+        session.workspaces.insert("workspace".into());
+        let input = json!({"item":{"request":{"mode":"SOAP","soap":{"attachments":[{"id":"data"}]}}},"transfer":{"id":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee","files":{}}});
+        let prepared =
+            json!({"body":"<doc/>","payload":{"segments":[{"text":"<doc/>"},{"hex":"00ff"}]}});
+        let shared = prepare(&mut session, "workspace", &input, &prepared).unwrap();
+        let mut job = shared.lock().unwrap();
+        assert_eq!(job.preview, "<doc/>");
+        job.start().unwrap();
+        let mut buf = [0; 8];
+        let mut offset = 0;
+        while offset < buf.len() {
+            let n = job.read(&mut buf[offset..]).unwrap();
+            assert!(n > 0);
+            offset += n;
+        }
+        assert_eq!(buf, b"<doc/>\x00\xff"[..]);
+    }
     #[test]
     fn upload_only_never_grants_a_read_or_upload_listener() {
         let path = std::env::temp_dir().join(id());

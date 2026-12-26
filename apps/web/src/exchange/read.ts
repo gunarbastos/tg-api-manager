@@ -1,3 +1,6 @@
+import { readWsdl } from "../../../../common/api/wsdl";
+import { editUrl } from "../../../../common/api/prepare";
+import { unit, append } from "./data";
 import { portableReferences } from "./vault";
 import { validDatasets, validLibraries } from "../../../../common/api/scripts";
 import { scrubLegacyOAuth } from "./oauth";
@@ -27,6 +30,71 @@ export function read(
     remote: [],
   };
   if (sources.length > 1000) throw Error("Select at most 1,000 files.");
+  if (
+    sources.some(
+      (f) =>
+        /\.wsdl$/i.test(f.name) ||
+        /^\s*(?:<\?xml[^>]*>\s*)?<(?:[\w.-]+:)?(?:description|definitions)\b/.test(
+          f.content,
+        ),
+    )
+  ) {
+    const parsed = readWsdl(sources.map((f) => f.content));
+    b.issues.push(...parsed.warnings);
+    let budget = 8388608;
+    for (const service of parsed.services) {
+      const key = "wsdl:" + service.name;
+      const root = unit(
+        "collection",
+        service.name.split(" · ")[0] ?? service.name,
+        null,
+        key,
+      );
+      root.settings.protocol = "SOAP";
+      append(b, root);
+      for (const port of service.ports) {
+        const base = key + "/" + port.name;
+        if (port.problem) {
+          b.issues.push(port.name + " · " + port.problem);
+          continue;
+        }
+        const folder = unit("folder", port.name, root.id, base);
+        folder.settings.protocol = "SOAP";
+        append(b, folder);
+        for (const op of port.operations) {
+          try {
+            const draft = op.generate();
+            const request = unit(
+              "request",
+              op.name,
+              folder.id,
+              base + "/" + op.name,
+            );
+            request.request = {
+              ...editUrl(request.request, port.address),
+              method: "POST",
+              mode: "SOAP",
+              body: draft.body,
+              soap: draft.soap,
+            };
+            budget -= JSON.stringify(request).length;
+            if (budget < 0)
+              throw Error("WSDL and schemas exceed the import limit.");
+            b.issues.push(...draft.warnings);
+            append(b, request);
+          } catch (e) {
+            if (budget < 0) throw e;
+            b.issues.push(
+              op.name +
+                " · " +
+                (e instanceof Error ? e.message : "Unsupported binding."),
+            );
+          }
+        }
+      }
+    }
+    return b;
+  }
   const docs = new Map<string, unknown>(),
     bad: string[] = [];
   let size = 0;

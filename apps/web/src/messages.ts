@@ -1,5 +1,213 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "No imported operations.": [
+    "Nenhuma operação importada.",
+    "インポートされた操作はありません。",
+  ],
+  "Missing from WSDL": ["Ausente no WSDL", "WSDL にありません"],
+  "Validate XML": ["Validar XML", "XML を検証"],
+  "No schema errors.": [
+    "Nenhum erro de esquema.",
+    "スキーマエラーはありません。",
+  ],
+  "Unable to validate the SOAP message.": [
+    "Não foi possível validar a mensagem SOAP.",
+    "SOAP メッセージを検証できませんでした。",
+  ],
+  "Service documentation": [
+    "Documentação do serviço",
+    "サービスのドキュメント",
+  ],
+  "Attachment contents are saved and shared with the request.": [
+    "Os anexos são salvos e compartilhados com a requisição.",
+    "添付ファイルの内容はリクエストとともに保存・共有されます。",
+  ],
+  "Literal values are saved with this item. Use personal references for private keys and credentials.":
+    [
+      "Valores literais são salvos neste item. Use referências pessoais para chaves privadas e credenciais.",
+      "直接入力した値はこの項目に保存されます。秘密鍵と認証情報には個人用の参照を使用してください。",
+    ],
+  "WSDL URL": ["URL do WSDL", "WSDL の URL"],
+  "WSDL Authorization": ["Autorização do WSDL", "WSDL の認証"],
+  Timestamp: ["Carimbo de data e hora", "タイムスタンプ"],
+  Choice: ["Escolha", "選択肢"],
+  "Pre-transmission": ["Pré-transmissão", "送信直前"],
+  "Message security": ["Segurança da mensagem", "メッセージセキュリティ"],
+  "Signing key (PEM)": ["Chave de assinatura (PEM)", "署名鍵 (PEM)"],
+  "Verification key (PEM)": ["Chave de verificação (PEM)", "検証鍵 (PEM)"],
+  "Encryption key": ["Chave de criptografia", "暗号化鍵"],
+  "Decryption key": ["Chave de descriptografia", "復号鍵"],
+  "SOAP attachments": ["Anexos SOAP", "SOAP 添付ファイル"],
+  "SOAP diagnostics": ["Diagnóstico SOAP", "SOAP 診断"],
+  "Security token XML": [
+    "XML do token de segurança",
+    "セキュリティトークン XML",
+  ],
+  Template: ["Modelo", "テンプレート"],
+  Conflict: ["Conflito", "競合"],
+  "Read URL": ["Ler URL", "URL を読み込む"],
+  "Add reference URL": ["Adicionar URL de referência", "参照 URL を追加"],
+  "Schema defaults": ["Padrões do esquema", "スキーマの既定値"],
+  Placeholders: ["Marcadores", "プレースホルダー"],
+  "Keep local edits": ["Manter edições locais", "ローカルの編集を保持"],
+  "Missing from WSDL. Kept locally.": [
+    "Ausente no WSDL. Mantido localmente.",
+    "WSDL にないためローカルで保持します。",
+  ],
+  "Browser access failed. Use Desktop, Local Connector or files.": [
+    "Falha no navegador. Use o Desktop, Local Connector ou arquivos.",
+    "ブラウザーで取得できません。Desktop、Local Connector またはファイルを使用してください。",
+  ],
+  "Full XML": ["XML completo", "XML 全体"],
+  "Body XML": ["XML do corpo", "本文 XML"],
+  "Edit mixed content in XML.": [
+    "Edite o conteúdo misto em XML.",
+    "混在コンテンツは XML で編集してください。",
+  ],
+  "Body and form views require a readable envelope.": [
+    "As visualizações de corpo e formulário exigem um envelope válido.",
+    "本文とフォームの表示には読み取り可能なエンベロープが必要です。",
+  ],
+  "Collection type": ["Tipo de coleção", "コレクションの種類"],
+  "Select a collection with the same protocol.": [
+    "Selecione uma coleção com o mesmo protocolo.",
+    "同じプロトコルのコレクションを選択してください。",
+  ],
+  "Swagger UI requires a REST collection.": [
+    "O Swagger UI requer uma coleção REST.",
+    "Swagger UI には REST コレクションが必要です。",
+  ],
+  "SOAP envelope": ["Envelope SOAP", "SOAP エンベロープ"],
+  "SOAP action": ["Ação SOAP", "SOAP アクション"],
+  "SOAP version": ["Versão do SOAP", "SOAP バージョン"],
+  "SOAP Fault": ["Falha SOAP", "SOAP Fault"],
+  "Sent envelope": ["Envelope enviado", "送信したエンベロープ"],
+  "No readable SOAP envelope in this response.": [
+    "Esta resposta não contém um envelope SOAP legível.",
+    "応答から SOAP エンベロープを読み取れません。",
+  ],
+  "From WSDL": ["A partir de WSDL", "WSDL から生成"],
+  "The envelope namespace differs from the selected SOAP version.": [
+    "O namespace do envelope difere da versão SOAP selecionada.",
+    "エンベロープの名前空間が選択した SOAP バージョンと異なります。",
+  ],
+  "Update namespace": ["Atualizar namespace", "名前空間を更新"],
+  "Select WSDL and XSD files together. TGAM reads them locally.": [
+    "Selecione os arquivos WSDL e XSD juntos. O TGAM os lê localmente.",
+    "WSDL と XSD ファイルをまとめて選択してください。TGAM はローカルで読み込みます。",
+  ],
+  "Paste WSDL": ["Colar WSDL", "WSDL を貼り付け"],
+  "WSDL and schema files": [
+    "Arquivos WSDL e de esquema",
+    "WSDL とスキーマファイル",
+  ],
+  "Read WSDL": ["Ler WSDL", "WSDL を読み込む"],
+  Service: ["Serviço", "サービス"],
+  Endpoint: ["Endpoint", "エンドポイント"],
+  "Replace URL and envelope": [
+    "Substituir URL e envelope",
+    "URL とエンベロープを置き換え",
+  ],
+  "No service ports found.": [
+    "Nenhuma porta de serviço encontrada.",
+    "サービスのポートがありません。",
+  ],
+  "Malformed XML.": ["XML malformado.", "XML の形式が正しくありません。"],
+  "WSDL and schemas exceed the import limit.": [
+    "O WSDL e os esquemas excedem o limite de importação.",
+    "WSDL とスキーマがインポート上限を超えています。",
+  ],
+  "XML exceeds the inspection limit.": [
+    "O XML excede o limite de análise.",
+    "XML が解析上限を超えています。",
+  ],
+  "DTD and entity declarations are unsupported.": [
+    "Declarações de DTD e entidades não são compatíveis.",
+    "DTD とエンティティ宣言には対応していません。",
+  ],
+  "Expected WSDL 1.1, WSDL 2.0 or XML Schema.": [
+    "Use WSDL 1.1, WSDL 2.0 ou XML Schema.",
+    "WSDL 1.1、WSDL 2.0 または XML Schema を指定してください。",
+  ],
+  "WS-Policy detected. Configure security manually.": [
+    "WS-Policy detectada. Configure a segurança manualmente.",
+    "WS-Policy が検出されました。セキュリティを手動で設定してください。",
+  ],
+  "Only selected files are used. External references are never fetched.": [
+    "Apenas os arquivos selecionados são usados. Referências externas não são buscadas.",
+    "選択したファイルのみを使用します。外部参照は取得しません。",
+  ],
+  "No WSDL 1.1 service found.": [
+    "Nenhum serviço WSDL 1.1 encontrado.",
+    "WSDL 1.1 サービスが見つかりません。",
+  ],
+  "Only SOAP HTTP bindings are supported.": [
+    "Apenas bindings SOAP via HTTP são compatíveis.",
+    "SOAP HTTP バインディングのみ対応しています。",
+  ],
+  "Expected an HTTP or HTTPS endpoint.": [
+    "Use um endpoint HTTP ou HTTPS.",
+    "HTTP または HTTPS のエンドポイントを指定してください。",
+  ],
+  "Only document/literal operations are supported.": [
+    "Apenas operações document/literal são compatíveis.",
+    "document/literal 操作のみ対応しています。",
+  ],
+  "Missing or ambiguous operation input.": [
+    "Entrada da operação ausente ou ambígua.",
+    "操作の入力が見つからないか曖昧です。",
+  ],
+  "WSDL contains a TGAM variable expression.": [
+    "O WSDL contém uma expressão de variável do TGAM.",
+    "WSDL に TGAM の変数式が含まれています。",
+  ],
+  "No binding operations found.": [
+    "Nenhuma operação no binding.",
+    "バインディングに操作がありません。",
+  ],
+  "Unsupported binding.": [
+    "Binding incompatível.",
+    "未対応のバインディングです。",
+  ],
+  "Recursive or oversized schema.": [
+    "Esquema recursivo ou muito grande.",
+    "スキーマが再帰的か大きすぎます。",
+  ],
+  "Invalid schema element name.": [
+    "Nome de elemento de esquema inválido.",
+    "スキーマ要素名が無効です。",
+  ],
+  "Complete attributes and complex content manually.": [
+    "Complete os atributos e o conteúdo complexo manualmente.",
+    "属性と複合コンテンツを手動で補ってください。",
+  ],
+  "Complete nested groups manually.": [
+    "Complete os grupos aninhados manualmente.",
+    "入れ子のグループを手動で補ってください。",
+  ],
+  "Only the first schema choice is shown.": [
+    "Apenas a primeira opção do esquema é exibida.",
+    "スキーマの最初の選択肢のみ表示しています。",
+  ],
+  "Expected an element-based message part.": [
+    "Use uma parte de mensagem baseada em elemento.",
+    "要素に基づくメッセージパートが必要です。",
+  ],
+  "Invalid qualified name": ["Nome qualificado inválido", "無効な修飾名"],
+  "Duplicate definition": ["Definição duplicada", "重複した定義"],
+  "Missing message part": [
+    "Parte de mensagem ausente",
+    "メッセージパートがありません",
+  ],
+  "· SOAP exported as raw XML with HTTP headers.": [
+    "· SOAP exportado como XML bruto com cabeçalhos HTTP.",
+    "· SOAP を HTTP ヘッダー付きの生 XML としてエクスポートしました。",
+  ],
+  "Missing binding": ["binding ausente", "binding がありません"],
+  "Missing portType": ["portType ausente", "portType がありません"],
+  "Missing message": ["message ausente", "message がありません"],
+  "Missing element": ["element ausente", "element がありません"],
+  "Missing complexType": ["complexType ausente", "complexType がありません"],
   Vault: ["Cofre", "Vault"],
   "Variable already exists": ["A variável já existe", "変数が既に存在します"],
   "Retain original responses in Desktop history": [
@@ -3329,10 +3537,10 @@ export const messages = {
     "JSONを解析し、失敗した場合は例外をスローする",
   ],
   "Parse response": ["Analisar resposta", "レスポンスを解析する"],
-  "Parse supplied sources [{name,content}] locally. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.":
+  "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.":
     [
-      "Analise localmente as fontes fornecidas [{name, content}]. O TGAM detecta automaticamente a versão do arquivo nativo. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Revisualize o conteúdo para resolver quaisquer conflitos.",
-      "指定されたソース〔{name, content}〕をローカルで解析します。TGAM Native JSON のバージョンは自動的に検出されます。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。整合性の問題がある場合は、再度レビューを行って解決してください。",
+      "Analise localmente as fontes fornecidas [{name, content}], incluindo o arquivo .wsdl e os XSD de coleções SOAP. O TGAM detecta automaticamente a versão do arquivo nativo. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Revisualize o conteúdo para resolver quaisquer conflitos.",
+      "SOAP コレクションの .wsdl と XSD ファイルを含むソース〔{name, content}〕をローカルで解析します。TGAM Native JSON のバージョンは自動的に検出されます。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。整合性の問題がある場合は、再度レビューを行って解決してください。",
     ],
   "Parsing exceeded 30 seconds. Select fewer files.": [
     "A análise dos arquivos demorou mais de 30 segundos. Selecione menos arquivos.",

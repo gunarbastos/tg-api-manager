@@ -1,3 +1,4 @@
+import { inheritProtocol } from "../../../common/api/soap";
 import { makeTab } from "./request-tab";
 export { makeTab, requestPane } from "./request-tab";
 import { restoreTargetCookies } from "./target-jar";
@@ -87,7 +88,7 @@ export interface Tab {
   conflict: boolean;
   pane: string;
   scriptLibrary?: string | undefined;
-  jump?: { phase: "pre" | "post"; line: number } | undefined;
+  jump?: { phase: "pre" | "post" | "transmit"; line: number } | undefined;
   editing: boolean;
   timeout: number;
   verify: boolean | undefined;
@@ -988,7 +989,9 @@ export class Client {
     });
   }
   create(kind: Kind, parent: string | null = null) {
-    const t = makeTab(newItem(kind, parent), true);
+    const item = newItem(kind, parent);
+    inheritProtocol(item, lineage(this.library.entries, parent));
+    const t = makeTab(item, true);
     this.tabs.push(t);
     this.focus(t);
   }

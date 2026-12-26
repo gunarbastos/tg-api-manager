@@ -14,7 +14,7 @@ export const members: Record<string, string> = {
   "tgam.result":
     "text(name,value) json(name,value) table(name,rows,columns?) chart(name,chart) visualize(name,template,data)",
   "tgam.xml":
-    "parse(source) parseAsync(source,options?) query(node,expression,namespaces?) serialize(node)",
+    "soap(source) validateSoap(source,schemas?) issueToken(target) requestedToken(source) soapParts(response) soapBody(source,replacement?) envelope(version,body,headers?) soapFaultReason(source) parse(source) parseAsync(source,options?) query(node,expression,namespaces?) serialize(node)",
   "tgam.html": "parse(source) fragment(source)",
   "tgam.csv": "parse(text,options?) stringify(rows,options?)",
   "tgam.data":

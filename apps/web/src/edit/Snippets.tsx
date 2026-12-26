@@ -109,6 +109,7 @@ function Manager({
   }, [client]);
   const phases = {
     pre: tr("Pre-request"),
+    transmit: tr("Pre-transmission"),
     post: tr("Post-response"),
     both: tr("Both"),
   };

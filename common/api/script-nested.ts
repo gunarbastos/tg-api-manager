@@ -25,6 +25,7 @@ interface Inline extends Options {
   params?: Field[] | Record<string, string>;
   body?: unknown;
   payload?: Definition["payload"];
+  soap?: Definition["soap"];
   decompress?: boolean;
   mode?: Definition["mode"];
   auth?: Authorization;
@@ -98,6 +99,7 @@ export function nestedRequests<T>(
       if ("url" in src) {
         item.request = editUrl(item.request, src.url);
         item.request.method = src.method ?? "GET";
+        if (src.soap) item.request.soap = src.soap;
         item.request.params.push(...rows(src.params));
         if (src.payload) {
           item.request.mode = src.mode ?? "Multipart";
@@ -133,6 +135,7 @@ export function nestedRequests<T>(
           form,
           paths,
           payload,
+          soap,
           stripComments,
         } = src;
         item.request = {
@@ -145,6 +148,7 @@ export function nestedRequests<T>(
           form,
           ...(paths ? { paths } : {}),
           ...(payload ? { payload } : {}),
+          ...(soap ? { soap } : {}),
           ...(stripComments ? { stripComments } : {}),
         };
         item.description = src.description;

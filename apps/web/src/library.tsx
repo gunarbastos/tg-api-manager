@@ -23,7 +23,7 @@ import {
   type ReactNode,
   type DragEvent,
 } from "react";
-import type { Entry, Item } from "../../../common/api/rest";
+import { isSoap, type Entry, type Item } from "../../../common/api/rest";
 import { pathName, tabLabel, type Client } from "./client";
 import { Destination, Editor } from "./editor";
 import { Icon } from "./icons";
@@ -40,7 +40,11 @@ function ItemIcon({ item }: { item: Entry | Item }) {
     case "environment":
       return <Icon name={item.personal ? "key" : "users"} />;
     case "request": {
-      const method = "method" in item ? item.method : item.request.method;
+      const method = isSoap(item)
+        ? "SOAP"
+        : "method" in item
+          ? item.method
+          : item.request.method;
       return <strong className={method}>{method}</strong>;
     }
     case "workspace":
@@ -749,7 +753,7 @@ function Tree({
                   {tr("Import into…")}
                 </button>
               )}
-              {e.kind === "collection" && (
+              {e.kind === "collection" && !isSoap(e) && (
                 <>
                   <button
                     className="preview-action"
@@ -957,7 +961,7 @@ function Tree({
             <span>{e.name}</span>
             {chosen && <Icon name="check" />}
           </button>
-          {e.kind === "collection" && (
+          {e.kind === "collection" && !isSoap(e) && (
             <button
               className="icon preview-api"
               title={tr("Preview Swagger UI for") + " " + e.name}

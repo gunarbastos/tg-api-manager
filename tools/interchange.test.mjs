@@ -2506,6 +2506,121 @@ test("native round trips scoped library code and omitting scripts removes librar
   assert.equal(restore(JSON.stringify(bad)).items.length, 0);
 });
 
+test("SOAP exports preserve native settings and materialize HTTP headers for raw XML", () => {
+  const collection = {
+    ...newItem("collection", null, "Store"),
+    id: "store",
+    position: 0,
+  };
+  const request = {
+    ...newItem("request", collection.id, "Lookup"),
+    id: "lookup",
+    position: 0,
+  };
+  collection.settings.protocol = "SOAP";
+  Object.assign(request.request, {
+    mode: "SOAP",
+    method: "POST",
+    base: "https://example.org/soap",
+    body: "<env/>",
+    soap: { version: "1.1", action: "urn:Lookup" },
+  });
+  const source = {
+    items: [blank.items[0], collection, request],
+    links: [],
+    version: 1,
+  };
+  const selected = new Set(source.items.map((i) => i.id));
+  const native = generate(source, selected, initial);
+  const loaded = read(
+    [{ name: "soap.tgam.json", content: native.source }],
+    defaults,
+  );
+  assert.deepEqual(
+    loaded.items.find((i) => i.kind === "request").request.soap,
+    request.request.soap,
+  );
+  const postman = () =>
+    generate(source, selected, { ...initial, format: "Postman Collection 2.1" })
+      .data.item[0].request;
+  assert.equal(postman().body.raw, "<env/>");
+  assert.equal(
+    postman().header.find((h) => h.key === "SOAPAction").value,
+    '"urn:Lookup"',
+  );
+  collection.settings.headers.push({
+    key: "soapaction",
+    value: "explicit",
+    enabled: true,
+    description: "",
+  });
+  assert.equal(
+    postman().header.find((h) => h.key === "soapaction").value,
+    "explicit",
+  );
+});
+
+test("WSDL exchange creates SOAP containers with no Swagger publication", async () => {
+  const { sampleWsdl } = await import("../dist/api/apps/api/src/soap-lab.js");
+  const packet = read(
+    [{ name: "sample.wsdl", content: sampleWsdl("http://localhost:8011") }],
+    defaults,
+  );
+  assert.equal(packet.items.filter((i) => i.kind === "request").length, 2);
+  assert.ok(
+    packet.items.every((i) =>
+      i.kind === "request"
+        ? i.request.mode === "SOAP"
+        : i.settings.protocol === "SOAP",
+    ),
+  );
+  const all = new Set(packet.items.map((i) => i.id));
+  const snapshot = { version: 0, items: packet.items, links: [] };
+  assert.throws(
+    () => generate(snapshot, all, { ...initial, format: "Swagger UI ZIP" }),
+    /REST collection/,
+  );
+  const planned = plan(
+    { version: 0, items: [], links: [] },
+    packet,
+    {},
+    new Map(),
+  );
+  assert.equal(planned.rows.filter((r) => r.blocked).length, 0);
+  assert.equal(planned.output.changes.length, 5);
+});
+
+test("browser WSDL retrieval is direct, bounded, credential-isolated and never retried on the API", async (t) => {
+  const { retrieve } = await load("../wsdl-client");
+  const target = "https://example.test/private?wsdl";
+  const { sampleWsdl } = await import("../dist/api/apps/api/src/soap-lab.js");
+  const xml = sampleWsdl("https://example.test").replace(
+    "<types>",
+    '<import namespace="urn:other" location="https://example.test/referenced"/><types>',
+  );
+  const seen = [];
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async (url, options) => {
+    seen.push(String(url));
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.Authorization, "Basic demo");
+    if (seen.length === 2) throw Error("CORS");
+    return new Response(seen.length === 1 ? xml : " ".repeat(2097153));
+  };
+  const source = await retrieve(target, "Basic demo");
+  const parsed = read([{ name: "contract.wsdl", content: source }], defaults);
+  assert.deepEqual(parsed.remote, []);
+  assert.doesNotMatch(JSON.stringify(parsed.items), /referenced|Basic demo/);
+  await assert.rejects(retrieve(target, "Basic demo"), /Browser access failed/);
+  await assert.rejects(retrieve(target, "Basic demo"), /import limit/);
+  await assert.rejects(retrieve("file:///contract.wsdl", ""), /HTTP/);
+  assert.deepEqual(seen, [target, target, target]);
+});
+
 test("Vault exports omit stored values and import mapping pins a chosen definition", async () => {
   const { variableReview } = await load("variableReview");
   const { prepare } = await import("../dist/api/common/api/prepare.js");

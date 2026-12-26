@@ -422,6 +422,8 @@ export function publish(
 ) {
   const collections = items.filter((i) => i.kind === "collection");
   const c = collections[0];
+  if (c?.settings.protocol === "SOAP")
+    throw Error("Swagger UI requires a REST collection.");
   if (!c || collections.length !== 1)
     throw Error("Select exactly one published collection.");
   const root = publication(hierarchy(items, c)),

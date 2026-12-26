@@ -772,6 +772,32 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
     Err("Too many redirects.".into())
 }
 
+// Metadata acquisition never goes through TGAM's API or its session.
+pub fn wsdl(input: &Value, cancel: &Cancel) -> Outcome<Value> {
+    let address = input["url"].as_str().ok_or("Invalid URL.")?.to_owned();
+    let mut headers = vec![];
+    if let Some(auth) = input["authorization"].as_str().filter(|v| !v.is_empty()) {
+        headers.push(("Authorization".to_owned(), auth.to_owned()));
+    }
+    let request = Request {
+        recheck: None,
+        connection: None,
+        cookies: None,
+        negotiate: None,
+        job: None,
+        method: "GET".to_owned(),
+        address,
+        headers,
+        body: String::new(),
+        verify: true,
+    };
+    let response = preview(request, cancel)?;
+    if response.truncated || !(200..300).contains(&response.status) {
+        return Err(format!("WSDL GET failed (HTTP {}).", response.status));
+    }
+    Ok(Value::String(response.body))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -797,6 +823,38 @@ mod tests {
                 ("X-Test".into(), "second".into()),
             ],
         }
+    }
+    #[test]
+    fn wsdl_uses_isolated_authorization_and_stops_at_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/service?wsdl", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut message = vec![];
+            let mut buf = [0; 2048];
+            while !message.windows(4).any(|w| w == b"\r\n\r\n") {
+                let count = connection.read(&mut buf).unwrap();
+                assert_ne!(count, 0);
+                message.extend_from_slice(&buf[..count]);
+            }
+            let received = String::from_utf8(message).unwrap().to_ascii_lowercase();
+            assert!(received.starts_with("get /service?wsdl "));
+            assert!(received.contains("authorization: basic demo"));
+            assert!(!received.contains("cookie:"));
+            connection
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /private\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let input = json!({"url":url,"authorization":"Basic demo"});
+        assert!(
+            wsdl(&input, &Cancel::default())
+                .unwrap_err()
+                .contains("302")
+        );
+        server.join().unwrap();
     }
     #[test]
     fn real_wire_methods() {

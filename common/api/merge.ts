@@ -356,6 +356,13 @@ export function plan(
     )
       row.blocked = "Select the parent or choose a destination.";
     else if (
+      u.parent &&
+      (u.kind === "folder" || u.kind === "request") &&
+      (u.settings.protocol === "SOAP" || u.request.mode === "SOAP") !==
+        (targets.get(u.parent)?.settings.protocol === "SOAP")
+    )
+      row.blocked = "Select a collection with the same protocol.";
+    else if (
       u.settings.auth.mode === "OAuth 2.0" &&
       !targets.has(u.settings.auth.key)
     )

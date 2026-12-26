@@ -1,3 +1,4 @@
+import { soapLab } from "./soap-lab.js";
 import { inventory } from "./inventory-lab.js";
 import { payloadLab } from "./payload-lab.js";
 import { createServer } from "node:http";
@@ -25,6 +26,10 @@ export function echoService(
     });
     req.on("end", () => {
       const path = req.url?.split("?")[0];
+      if (!publicOnly && (path === "/soap" || path === "/soap/auth")) {
+        soapLab(req, res, Buffer.concat(parts).toString("utf8"), executionHost);
+        return;
+      }
       if (
         !publicOnly &&
         path?.startsWith("/inventory/") &&

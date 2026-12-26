@@ -29,3 +29,5 @@ apps/web/public/docs/
 /release/
 
 common/api/validators.js
+
+apps/web/public/xsd.wasm

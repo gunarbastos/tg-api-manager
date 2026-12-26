@@ -289,6 +289,10 @@ export function mask(response: Result, values: string[]) {
       if (response.url)
         response.url = response.url.replaceAll(secret, replacement);
       response.body = response.body.replaceAll(secret, replacement);
+      if (response.soapDiagnostics)
+        response.soapDiagnostics = response.soapDiagnostics.map((line) =>
+          line.replaceAll(secret, replacement),
+        );
       response.headers = response.headers.map(([k, v]) => [
         k.replaceAll(secret, replacement),
         v.replaceAll(secret, replacement),
