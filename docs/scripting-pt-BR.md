@@ -2,6 +2,8 @@
 
 [English](scripting-en-US.md) · [日本語](scripting-ja-JP.md) · [Roteiro de testes](scripting-qa.md) · [Decisões de projeto](scripting-decisions.md)
 
+Para Postman ou Requestly, selecione a tradução de scripts nas opções de exportação para converter o código salvo. Ajuste a cópia de saída na revisão de scripts. Consulte a [matriz de tradução e os exemplos](script-conversion.md).
+
 ## Primeiro envio
 
 Abra uma requisição POST para um serviço de testes sob seu controle que devolva o corpo JSON e um ID. Escolha o modo JSON e adicione este script em **Scripts → Pre-request**.

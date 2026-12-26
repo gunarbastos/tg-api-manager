@@ -23,7 +23,7 @@ have settled designs.
 4. **Interchange and Documentation** — Complete. One functional handoff for
    both clients. This absorbs the original Milestone 7 documentation scope.
    - Import and export [TGAM Native JSON](interchange.md#format-choices), Postman collections
-     2.1, Requestly collections 1.0.0 and both clients' environments.
+     2.1, Requestly collections 1.0.0 and 1.1.0, environments and globals. See [script translation](script-conversion.md).
      Generate and import OpenAPI 3.1 and 3.2 JSON/YAML (default output
      3.2.0). Also read Postman 2.0, OpenAPI 3.0 and Swagger 2.0.
    - Local file handling, reviewed external references, sensitive data review,

@@ -2217,6 +2217,35 @@ void test("account defaults and individual warning choices merge only for the si
     );
   const result = await read(await login("alice"));
   assert.deepEqual(result.preferences, { ...preferences, warnCancel: false });
+  for (const key of ["Postman:w:c", "Requestly:w:c", "Postman:w:d"])
+    assert.equal(
+      (
+        await post(
+          "/settings",
+          { preferences: { scriptTranslation: { [key]: true } } },
+          alice,
+        )
+      ).statusCode,
+      204,
+    );
+  assert.equal(
+    (
+      await post(
+        "/settings",
+        { preferences: { scriptTranslation: { "Postman:w:c": "yes" } } },
+        alice,
+      )
+    ).statusCode,
+    400,
+  );
+  assert.deepEqual((await read(alice)).preferences, {
+    ...(result.preferences as object),
+    scriptTranslation: {
+      "Postman:w:c": true,
+      "Postman:w:d": true,
+      "Requestly:w:c": true,
+    },
+  });
   assert.equal(result.verify, false);
   assert.equal(result.skin, "nord");
   assert.deepEqual(await read(bob), before);

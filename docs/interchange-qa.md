@@ -30,7 +30,7 @@ web origin as a server. Leave the active environment unset initially.
    supplied development OAuth password for the service client in each
    client's personal setup. Request a grant. Export again. Check that the
    password and returned tokens are absent. Export OpenAPI 3.2 as JSON and
-   YAML. Try 3.1 and Requestly with QUERY selected. Both should block.
+   YAML. Try 3.1 and Requestly with QUERY selected. OpenAPI 3.1 should block. Requestly should retain QUERY and warn about execution.
 5. Reanalyze **01-lab.tgam.json**. Expect no duplicate collection. Save a
    different QUERY body locally, then preview **02-changes.tgam.json**.
    The incoming name can merge. Resolve the competing body explicitly.
@@ -62,3 +62,10 @@ Engineering can regenerate the cases after building the API with
 `node --env-file=.env tools/interchange-lab.mjs`. Output goes to
 `dist/interchange-lab`. The QA copy also includes a ready-made Swagger UI
 ZIP. The [usage guide](interchange.md) lists compatibility limits.
+
+## Script export
+
+1. Export **Scripting Lab** as Postman Collection 2.1. In **Options**, leave **Translate scripts** off. Verify that **Output** includes the saved TGAM code. Return to Options and turn translation on. Dismiss the short banner and confirm that Settings can restore it.
+2. In **Review export → Scripts**, filter by warnings and edit the outgoing copy. Keep typing after the first edit. The source and selected hook should stay fixed. Apply **As written** to all, then translate just one hook. Check **Output** and export without accepting individual scripts.
+3. Reopen the same collection. Translation should be on for Postman. A new collection, Bob's account and the Requestly destination should each start with translation off. Confirm that the saved code is unchanged.
+4. Export Requestly 1.1.0 and reimport the file for analysis. Check the collection header, request bodies and script phases. Compare with the Postman file, which carries the effective headers on each request. Cancel the import.

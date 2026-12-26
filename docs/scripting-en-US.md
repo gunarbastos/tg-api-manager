@@ -2,6 +2,8 @@
 
 [Português](scripting-pt-BR.md) · [日本語](scripting-ja-JP.md) · [Try the lab](scripting-qa.md) · [Design review](scripting-decisions.md)
 
+For Postman or Requestly, choose **Translate scripts** in the export options to convert the saved code. You can adjust the outgoing copy in the script review. See the [translation matrix and examples](script-conversion.md).
+
 ## First Send
 
 Open a POST request to a test endpoint you control that echoes a JSON body and returns an ID. Choose JSON body mode. Open **Scripts** and add this pre-request script.

@@ -65,6 +65,8 @@ SOAP ではローカルの WSDL と XSD のテキストを `{name, content}` の
 
 最新のネイティブ形式でエクスポートするには、`format` を省略するか、`TGAM Native JSON` を `export_definitions` に指定します。ファイルには `"format": "TGAM"` と `"version": "1.3"` が含まれます。`preview_import` はバージョン 1.0 から 1.3 までを自動判別します。
 
+Postman と Requestly のコレクションでは、既定で `export_definitions` は保存されたスクリプトをそのまま出力します。変換するには `options.translate=true` を指定します。`options.scriptChoices` では返された `scripts[].key` ごとに `action` を `Translate`、`As written`、`Comment out`、`Omit` から選びます。任意の `code` で今回の出力だけを置き換えられます。ファイルを使う前に警告を確認してください。
+
 管理対象の画像を変更する場合には、文書作成の許可が必要です。管理対象の画像や組み込み済みの画像を含むOpenAPIやSwagger UIのエクスポートについては、TGAMエクスポートダイアログを使用して各画像を確認してください。TGAM Native JSONでは、内部の添付ファイルやコメントアウトされたリクエスト値を含めることができます。コメント機能が有効な未完成のJSONブロックを送信する場合には、事前に明示的な承認が必要です。
 
 `preview_request`は、フックやターゲットI/Oを使用せずに準備されます。`send_request`では、保存されたID、修正内容を含むドラフト、または一時的なリクエストパッチが受け付けられます。このパッチはその実行回限りにのみ効力を発揮します。一時的なドラフト内容や認証設定が優先され、矛盾するパッチは拒否されます。`skipScripts`を明示的に使用してください。HTTPステータス、転送エラー、スクリプトの実行結果をそれぞれ別々に確認してください。処理が遅い場合は`background`、`get_result`、`cancel_request`を使用してください。一部の操作ではブラウザの操作が必要になる場合があります。TGAMの処理が完了する前にタイムアウトが発生する可能性もあります。Codexの登録処理では、ツールのタイムアウト設定が180秒になっています。

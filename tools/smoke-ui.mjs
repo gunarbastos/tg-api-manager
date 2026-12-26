@@ -2359,6 +2359,69 @@ export async function smoke({
         if (vendor === "Requestly") await setEnv("");
       }
     await openLab("Scripting Lab");
+    await click('[aria-label="Actions for Scripting Lab"]');
+    (await wait(() => button("Export…"), "script export menu")).click();
+    const formatPicker = await wait(
+      () => el(".export-options select"),
+      "collection formats",
+    );
+    formatPicker.value = "Postman Collection 2.1";
+    formatPicker.dispatchEvent(new Event("change", { bubbles: true }));
+    const translation = await wait(
+      () =>
+        [...document.querySelectorAll(".export-options details label")]
+          .find((label) => label.textContent.trim() === "Translate scripts")
+          ?.querySelector("input"),
+      "translation inside Options",
+    );
+    const previous = translation.checked;
+    if (!previous) translation.click();
+    await wait(
+      () => translation.checked && !translation.disabled,
+      "translation preference saved",
+    );
+    await click(".export-flow footer .primary:enabled");
+    (
+      await wait(
+        () =>
+          [...document.querySelectorAll(".export-summary button")].find((b) =>
+            b.textContent.startsWith("Scripts"),
+          ),
+        "script export summary",
+      )
+    ).click();
+    const right = ".script-columns > div:nth-child(2) .cm-content";
+    await wait(
+      () => el(right)?.textContent.includes("pm.request."),
+      "translation preview",
+    );
+    replaceCode(el(right), 'console.log("export-only");');
+    await wait(
+      () => el(right)?.textContent.includes("export-only"),
+      "edit outgoing script",
+    );
+    if (
+      el(".script-columns .cm-content").textContent.includes("export-only") ||
+      button("Export file")?.disabled
+    )
+      throw Error("Export edit modified source or blocked export");
+    await click(".script-review .warning-filter button");
+    await wait(
+      () => el(right)?.textContent.includes("pm.request."),
+      "bulk translate",
+    );
+    button("Back").click();
+    const restored = await wait(
+      () =>
+        [...document.querySelectorAll(".export-options details label")]
+          .find((label) => label.textContent.trim() === "Translate scripts")
+          ?.querySelector("input"),
+      "restore translation option",
+    );
+    if (!restored.checked) throw Error("Lost translation setting");
+    if (!previous) restored.click();
+    await click(".export-flow footer button:enabled");
+    await wait(() => !el(".exchange"), "close script export");
     await click('[data-pane="Variables"]');
     const valueField = () => el('.configuration [aria-label="Value 1"]');
     const shield = '.configuration [aria-label="Secure 1"]';

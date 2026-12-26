@@ -56,8 +56,8 @@ export async function output(snapshot: Snapshot, args: Args) {
   );
   const result = generate(safe(snapshot) as Snapshot, selection, {
     ...initial,
-    original: false,
-    ...(args.options as object),
+    translate: false,
+    ...(safe(args.options) as object),
     format,
     yaml: args.yaml === true,
   });
@@ -67,6 +67,19 @@ export async function output(snapshot: Snapshot, args: Args) {
     );
   return {
     issues: result.issues,
+    scripts: safe(
+      result.scriptPreviews.map(
+        ({ key, id, label, phase, action, enabled, warnings }) => ({
+          key,
+          id,
+          label,
+          phase,
+          action,
+          enabled,
+          warnings,
+        }),
+      ),
+    ),
     diagnostics: safe(
       result.diagnostics.filter(
         (d) => d.severity === "error" || !snapshot.dismissed?.includes(d.key),

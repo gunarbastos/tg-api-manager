@@ -27,6 +27,14 @@ Choose **Export file** to name the file in the system save dialog. Canceling
 the picker returns to review. Browsers without a save picker use their
 standard download behavior with a suggested filename.
 
+### Exporting scripts
+
+When exporting a Postman or Requestly collection, **Options → Translate scripts** starts off. TGAM remembers your choice separately for each workspace, collection and destination on your account. A dash indicates different choices across selected collections. Click to set all of them. You can dismiss the short explanation and restore it in Settings under warnings.
+
+With translation off, each enabled script travels as written, including comments and TGAM API calls. A vendor may fail on those calls. With translation on, TGAM translates the saved script even when the request originally came from the destination. **Exclude → Scripts** removes scripts from the file.
+
+Under **Review export → Scripts**, compare the saved script and outgoing copy. Search by item or phase, filter by activation or warnings and use **Apply to matches** for a bulk change. Choose **Translate**, **As written**, **Comment out** or **Omit** for a single source. You can edit the outgoing code. **Reset** restores the Options choice. Check **Output** for the final file, including comments on disabled Requestly scripts and inherited code copied into requests. Export edits last for this review only. Going back to selection or changing sensitive value decisions resets them. **Export file** needs no script acknowledgements.
+
 ## Reviewing an import
 
 The searchable list opens on **Needs review** when any items require a
@@ -60,7 +68,7 @@ ask for confirmation. **Cancel** leaves the workspace untouched.
 | ----------------------- | --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | TGAM Native JSON        | 1.0 through 1.3       | 1.3                         | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
 | Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
-| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Check example and script limitations in the export log.                                                                       |
+| Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0 and 1.1.0             | Collections, environments and globals. QUERY travels with a compatibility warning. 1.1 includes HTTP examples.                                                                       |
 | Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Check types and missing values. Personal overrides are optional.                                                                                 |
 | OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
 | Swagger JSON or YAML    | 2.0                   | —                           | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
@@ -76,12 +84,11 @@ The [Postman 2.1 schema](https://schema.postman.com/collection/json/v2.1.0/draft
 describes collection files. [Requestly documents](https://docs.requestly.com/api-client/import-export)
 JSON collection and environment import and export, plus import of Postman
 and API descriptions. Requestly 1.1.0 bulk and environment imports use `meta.version` and
-`parentId`. HTTP examples are attached to their request as unpublished
-inputs. Review reported losses, name conflicts and query differences.
+`parentId`. HTTP examples are attached to their request with publication off. Review reported losses, name conflicts and query differences.
 Long descriptions move to internal Markdown. File selections remain unbound.
 Review any [script conversion warnings](script-conversion.md). Shared
 environment writes target the selected environment.
-Requestly export continues to use the 1.0.0 records shape.
+Choose **Requestly Collection 1.1.0** for typed HTTP bodies and examples. **Requestly Environment** retains the 1.0.0 layout. **Requestly 1.1.0 Environment** uses the newer envelope. Select the workspace row to export workspace variables separately as **Postman Globals** or **Requestly Globals**.
 
 Choose **TGAM Native JSON** to resume work in TGAM. Every new file includes
 `"format": "TGAM"` and `"version": "1.3"` at the top level. Import detects
@@ -135,9 +142,7 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
   means enabled. Analysis never executes scripts. On Send, inherited scripts
   can run, redirect a request and change shared variables. The converter
   checks syntax and known TGAM members. See the [translation matrix](script-conversion.md)
-  for supported patterns and gaps. Export to the original vendor includes
-  available original sources by default. Check warnings about edits, missing
-  sources and activation in the receiving client.
+  for supported patterns and gaps. Vendor exports use the current saved script. Turn on **Translate scripts** under **Export → Options** for conversion.
 - **Review sensitive values** controls the separate scan for inline credentials. Keep, extract or clear individual occurrences or groups. Turning off review discards those choices. The **Variables** review remains available without this scan.
 - OAuth grants, private client secrets, installation credentials, sessions, TLS preferences, drafts and history stay outside the file. Check literals and captured examples separately.
 
@@ -226,10 +231,10 @@ Imports still use workspace identity, version checks and conflict review.
 Do not infer attachment identity from a matching name, ID or file path.
 A saved revision changed by another client requires fresh file selection.
 
-TGAM tests cover importing its own Postman 2.1 and Requestly 1.0.0 output
+TGAM tests cover importing its own Postman 2.1 and Requestly output
 for simple repeated text and file fields. These are adapter tests. Actual
 vendor execution has not been verified. Postman can also represent a file
-body with an unbound source. Requestly export refuses QUERY and raw binary.
+body with an unbound source. Requestly export keeps QUERY with a warning and refuses raw binary.
 Advanced headers and custom filenames can require Native. Vendor source
 paths in supported file references are reduced to basenames or cleared.
 Legacy raw text can still contain paths or private data. Review it and

@@ -1,3 +1,6 @@
+import { ScriptReview } from "./ScriptReview";
+import { muteWarning, toast } from "../feedback";
+import { api as settingsApi } from "../api";
 import {
   diagnose,
   type Diagnostic,
@@ -38,6 +41,7 @@ type Section =
   | "Documentation review"
   | "Included items"
   | "Sensitive values"
+  | "Scripts"
   | "Images"
   | "Warnings"
   | "Output";
@@ -127,7 +131,7 @@ export function ExportFlow({
     collect(tree);
     return branch;
   });
-  const [settings, configure] = useState<ExportOptions>({
+  const [base, configure] = useState<ExportOptions>({
     ...initial,
     format: soap
       ? nativeFormat
@@ -136,18 +140,59 @@ export function ExportFlow({
         : account.format,
   });
   const selected = useMemo(() => {
-    if (!settings.omit.includes("OAuth")) return picked;
+    if (!base.omit.includes("OAuth")) return picked;
     const next = new Set(picked);
     for (const item of items) if (item.kind === "oauth") next.delete(item.id);
     return next;
-  }, [picked, items, settings.omit]);
+  }, [picked, items, base.omit]);
   const required = useMemo(
     () =>
-      settings.format === nativeFormat
-        ? requiredItems(items, selected, settings)
+      base.format === nativeFormat
+        ? requiredItems(items, selected, base)
         : undefined,
-    [items, selected, settings],
+    [items, selected, base],
   );
+  const vendor = base.format.startsWith("Requestly") ? "Requestly" : "Postman";
+  const vendorCollection = base.format.includes(" Collection ");
+  const translationRoots = useMemo(() => {
+    if (!vendorCollection) return [];
+    const all = requiredItems(items, selected, base);
+    return items
+      .filter(
+        (i) => i.kind === "collection" && (all.has(i.id) || selected.has(i.id)),
+      )
+      .map((i) => i.id);
+  }, [items, selected, base, vendorCollection]);
+  const [prefs, setPrefs] = useState(account.scriptTranslation);
+  const [banner, setBanner] = useState(account.warnTranslation);
+  const prefKey = (id: string) => [vendor, c.workspace, id].join(":");
+  const defaults = Object.fromEntries(
+    translationRoots.map((id) => [id, prefs[prefKey(id)] ?? false]),
+  );
+  const translating = Object.values(defaults).filter(Boolean).length;
+  const settings: ExportOptions = {
+    ...base,
+    byCollection: defaults,
+    translate: translating > 0 && translating === translationRoots.length,
+  };
+  function toggleTranslation(on: boolean) {
+    const changes = Object.fromEntries(
+      translationRoots.map((id) => [prefKey(id), on]),
+    );
+    const next = { ...prefs, ...changes };
+    setPrefs(next);
+    Object.assign(account, { scriptTranslation: next });
+    exportOptions({ scriptChoices: {} });
+    task(async () => {
+      try {
+        await settingsApi("/settings", {
+          preferences: { scriptTranslation: changes },
+        });
+      } catch {
+        toast(tr("Couldn’t save translation preferences."));
+      }
+    });
+  }
   const [sensitive, inspect] = useState(account.reviewExport);
   const [valueChoices, decide] = useState<Decisions>(new Map());
   const [approved, review] = useState<string[]>([]);
@@ -167,7 +212,7 @@ export function ExportFlow({
   }
   function exportOptions(patch: Partial<ExportOptions>) {
     reset();
-    configure({ ...settings, ...patch });
+    configure({ ...base, ...patch });
   }
   async function reviewSelection() {
     const targets = items.filter(
@@ -324,9 +369,9 @@ export function ExportFlow({
   const parents = useMemo(
     () =>
       diagnostics.length || plan.books.size || plan.omitted.size
-        ? requiredItems(items, selected, settings)
+        ? requiredItems(items, selected, base)
         : undefined,
-    [items, selected, settings, diagnostics.length, plan],
+    [items, selected, base, diagnostics.length, plan],
   );
   const api =
     roots.find((u) => u.kind === "collection") ??
@@ -413,26 +458,20 @@ export function ExportFlow({
   async function save() {
     if (!exported || unreviewed) return;
     const { source } = exported;
-    const { enabled, omitted, original } = exported.impacts;
+
     const credentials = sensitive
       ? findings
           .filter((f) => decision(f, valueChoices) !== "Clear")
           .map((f) => f.label)
       : [];
     if (
-      (credentials.length ||
-        enabled.length ||
-        omitted.length ||
-        original.length) &&
+      credentials.length &&
       !(await ask({
         title: "Continue with this export?",
         accept: "Continue",
         cancel: "Abort",
         groups: [
           { title: "Possible credentials retained", items: credentials },
-          { title: "Requestly may run these disabled scripts", items: enabled },
-          { title: "Scripts omitted", items: omitted },
-          { title: "Original scripts replace local edits", items: original },
         ],
       }))
     )
@@ -597,12 +636,47 @@ export function ExportFlow({
                             },
                           )}
                         </label>
-                        {check(
-                          "Restore original vendor scripts",
-                          settings.original,
-                          (original) => {
-                            exportOptions({ original });
-                          },
+                        {vendorCollection && (
+                          <>
+                            <label className="pick">
+                              <input
+                                type="checkbox"
+                                ref={(el) => {
+                                  if (el)
+                                    el.indeterminate =
+                                      translating > 0 &&
+                                      translating < translationRoots.length;
+                                }}
+                                checked={!!settings.translate}
+                                disabled={
+                                  busy ||
+                                  !translationRoots.length ||
+                                  settings.omit.includes("Scripts")
+                                }
+                                onChange={(e) => {
+                                  toggleTranslation(e.target.checked);
+                                }}
+                              />
+                              {tr("Translate scripts")}
+                            </label>
+                            {banner && !settings.omit.includes("Scripts") && (
+                              <aside className="translation-note">
+                                {tr(
+                                  "Script translation is best effort. Some expressions may need manual changes.",
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={tr("Dismiss")}
+                                  onClick={() => {
+                                    setBanner(false);
+                                    void muteWarning("warnTranslation");
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </aside>
+                            )}
+                          </>
                         )}
                       </>
                     )}
@@ -661,6 +735,8 @@ export function ExportFlow({
                     ? "Warnings"
                     : "Documentation review",
                 )}
+              {!!result.exported.scriptPreviews.length &&
+                section("Scripts", result.exported.scriptPreviews.length)}
               {sensitive && section("Sensitive values", findings.length)}
               {!!imageKeys.length &&
                 section(
@@ -740,13 +816,26 @@ export function ExportFlow({
                 }
               />
             )}
+            {view === "Scripts" && (
+              <ScriptReview
+                rows={result.exported.scriptPreviews}
+                choices={settings.scriptChoices ?? {}}
+                change={(scriptChoices) => {
+                  const options = { ...settings, scriptChoices };
+                  configure(options);
+                  analyze(valueChoices, false, plan, options);
+                }}
+              />
+            )}
             {view === "Sensitive values" && (
               <Sensitive
                 findings={findings}
                 choices={valueChoices}
                 change={(next) => {
                   review([]);
-                  analyze(next);
+                  const options = { ...settings, scriptChoices: {} };
+                  configure(options);
+                  analyze(next, false, plan, options);
                 }}
               />
             )}
@@ -783,6 +872,7 @@ export function ExportFlow({
         <button
           disabled={busy || !reviewing}
           onClick={() => {
+            configure({ ...base, scriptChoices: {} });
             setResult(undefined);
             store(undefined);
             block(undefined);

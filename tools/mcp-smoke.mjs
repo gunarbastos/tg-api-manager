@@ -480,6 +480,21 @@ try {
     const packet = JSON.parse(native.content);
     assert.equal(packet.format, "TGAM");
     assert.equal(packet.version, "1.3");
+    const {
+      items: [create],
+    } = await call("list_items", { search: "1 · Create a product" });
+    const vendor = await call("export_definitions", {
+      ids: [create.id, create.parent],
+      format: "Postman Collection 2.1",
+      options: { translate: true },
+    });
+    assert.match(vendor.content, /pm\.request\.body\.update/);
+    assert.ok(
+      vendor.scripts.some(
+        (x) =>
+          x.id === create.id && x.phase === "pre" && x.action === "Translate",
+      ),
+    );
     const retired = await call(
       "export_definitions",
       { ids, format: "TGAM Native JSON 1.2" },

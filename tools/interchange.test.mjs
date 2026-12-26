@@ -282,10 +282,12 @@ test("publication respects audience and preserves method, paths and schema closu
     /Internal search|Private response|X-Lab|client_secret|Requires private/,
   );
   assert.throws(() => output("OpenAPI 3.1.0"), /QUERY/);
-  assert.throws(() => output("Requestly Collection 1.0.0"), /QUERY/);
+  const rq = output("Requestly Collection 1.0.0", { registration: "Web" });
+  assert.ok(rq.issues.some((i) => i.includes("QUERY")));
+  assert.match(rq.source, /"method": "QUERY"/);
   const pm = output("Postman Collection 2.1", { registration: "Web" });
   assert.match(pm.source, /"method": "QUERY"/);
-  assert.doesNotMatch(pm.source, /X-Lab/);
+  assert.match(pm.source, /X-Lab/);
   const yaml = output("OpenAPI 3.2.0", { yaml: true });
   const restored = read([{ name: "api.yaml", content: yaml.source }], defaults);
   assert.ok(restored.items.some((i) => i.request.method === "QUERY"));
@@ -369,6 +371,8 @@ test("export and reimport of environment files and supported Requestly records",
   const picked = new Set(items.map((x) => x.id));
   for (const format of [
     "Requestly Collection 1.0.0",
+    "Requestly Collection 1.1.0",
+    "Requestly 1.1.0 Environment",
     "Postman Environment",
     "Requestly Environment",
   ]) {
@@ -993,7 +997,7 @@ test("value review keeps definitions and references, targets each literal once, 
   for (const d of choices.values()) d.action = "Keep";
   assert.deepEqual(applyReview(items, findings, choices), items);
 });
-test("Postman enabled and disabled hooks round trip with original source", () => {
+test("Postman preserves activation and exports current scripts as written by default", () => {
   const data = JSON.parse(files["03-postman.json"]);
   data.item[0].event.push({
     listen: "prerequest",
@@ -1017,7 +1021,7 @@ test("Postman enabled and disabled hooks round trip with original source", () =>
   assert.equal(again.items[1].settings.scripts.post.enabled, true);
   assert.equal(
     again.items[1].settings.book.foreign.pre.source,
-    "pm.environment.set('x','y')",
+    b.items[1].settings.scripts.pre.code,
   );
 });
 
@@ -1037,18 +1041,17 @@ test("mixed Postman events preserve disabled code without running it", () => {
   );
   const hook = b.items[1].settings.scripts.post;
   assert.equal(hook.enabled, true);
-  assert.doesNotMatch(hook.code, /disabled/);
+  assert.match(hook.code, /\/\/ throw Error/);
+  assert.equal(run("", hook.code).at(-1).failure, undefined);
   const exported = generate(
     { items: b.items, links: [] },
     new Set(b.items.map((i) => i.id)),
     { ...initial, format: "Postman Collection 2.1" },
   );
   const events = exported.data.item[0].event;
-  assert.deepEqual(
-    events.map((e) => e.disabled),
-    [false, true],
-  );
-  assert.deepEqual(events[1].script.exec, data.item[0].event[1].script.exec);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].disabled, false);
+  assert.equal(events[0].script.exec.join("\n"), hook.code);
 });
 test("opt-in extraction on export stores the value once and keeps the saved source intact", () => {
   const items = study("03-postman.json").items;
@@ -1330,13 +1333,13 @@ test("remote Markdown images require consent by default and denied domains take 
   );
 });
 
-test("one export reports every affected phase, without script bodies or explicitly omitted scripts", () => {
+test("disabled Requestly scripts stay inert, stored originals never replace current code", () => {
   const root = { ...newItem("collection", null, "Services"), id: "root" };
   const request = { ...newItem("request", "root", "Account"), id: "account" };
   request.request.method = "GET";
   request.settings.scripts = {
-    pre: { code: "private-pre", enabled: false },
-    post: { code: "private-post", enabled: false },
+    pre: { code: "private-pre", enabled: false, inheritance: {} },
+    post: { code: "private-post", enabled: false, inheritance: {} },
   };
   request.settings.book = {
     foreign: {
@@ -1350,24 +1353,16 @@ test("one export reports every affected phase, without script bodies or explicit
       format: "Requestly Collection 1.0.0",
       ...extra,
     });
-  const { impacts } = write();
-  assert.deepEqual(impacts.enabled, ["Services / Account · Pre-request"]);
-  assert.deepEqual(impacts.omitted, [
-    "Services / Account · Post-response · No original script for this format",
-  ]);
-  assert.doesNotMatch(JSON.stringify(impacts), /private-/);
-  assert.equal(write({ original: false }).impacts.omitted.length, 2);
-  assert.deepEqual(write({ omit: ["Scripts"] }).impacts, {
-    original: [],
-    enabled: [],
-    omitted: [],
+  assert.deepEqual(write().data.records[1].data.scripts, {
+    preRequest: "// private-pre",
+    postResponse: "// private-post",
   });
+  assert.equal(write({ omit: ["Scripts"] }).scriptPreviews.length, 0);
+  assert.doesNotMatch(write({ omit: ["Scripts"] }).source, /private-/);
+  assert.doesNotMatch(JSON.stringify(write().issues), /private-/);
   request.request.method = "QUERY";
   request.settings.book.unsupportedAuth = "unsupported";
-  assert.throws(
-    () => write(),
-    /Account .*QUERY[\s\S]*Account .*Unsupported definition/,
-  );
+  assert.throws(() => write(), /Account .*Unsupported definition/);
 });
 
 function setupFixture() {
@@ -2200,6 +2195,7 @@ test("Requestly typed OAuth settings, scoped environment, inherited auth and pri
   for (const format of [
     initial.format,
     "Requestly Collection 1.0.0",
+    "Requestly Collection 1.1.0",
     "Postman Collection 2.1",
   ]) {
     const back = roundTrip(b, format).items.find((x) => x.oauth).oauth;
@@ -3063,4 +3059,374 @@ test("Secure literal data stays opaque and standalone references require a local
     assert.equal(rows[1].value, "Bearer {{vault:token}}");
     assert.equal(rows[2].value, "{{vault?:missing}}");
   });
+});
+
+const pmFormat = "Postman Collection 2.1",
+  rqFormat = "Requestly Collection 1.1.0";
+const { reverse } = await load("reverse");
+const hook = (code, enabled = true, inheritance = {}) => ({
+  code,
+  enabled,
+  inheritance,
+});
+function vendorFixture() {
+  const group = { ...newItem("collection", null, "Accounts"), id: "group" };
+  const folder = { ...newItem("folder", "group", "Public"), id: "folder" };
+  const login = { ...newItem("request", "folder", "Login"), id: "login" };
+  login.request.base = "https://example.invalid/login";
+  login.request.method = "POST";
+  const orders = { ...newItem("request", "folder", "Orders"), id: "orders" };
+  orders.request.base = "https://example.invalid/orders/{id}";
+  orders.request.paths = [
+    { key: "id", value: "42", enabled: true, description: "" },
+  ];
+  orders.request.method = "GET";
+  const workspace = structuredClone(blank.items[0]);
+  const items = [workspace, group, folder, login, orders];
+  const write = (format, opts = {}) =>
+    generate({ items, links: [] }, new Set(items.map((x) => x.id)), {
+      ...initial,
+      format,
+      ...opts,
+    });
+  return { items, group, folder, login, orders, workspace, write };
+}
+const again = (doc) =>
+  read([{ name: "round.json", content: doc.source }], defaults);
+test("Postman materializes headers, Requestly keeps hierarchy, exclusions never activate parent scripts", () => {
+  const { group, folder, login, orders, write } = vendorFixture();
+  const row = (key, value) => ({ key, value, enabled: true, description: "" });
+  group.settings.headers = [
+    row("X-Client", "test"),
+    row("Accept-Language", "en"),
+  ];
+  folder.settings.headers = [row("X-Folder", "public")];
+  orders.settings.headers = [row("accept-language", "pt")];
+  group.settings.scripts = { pre: hook("tgam.environment.set('token','new')") };
+  login.settings.scripts = { pre: hook("", true, { group: false }) };
+  orders.settings.scripts = { post: hook("tgam.test('ok',()=>{})") };
+  for (const format of [pmFormat, rqFormat, "Requestly Collection 1.0.0"]) {
+    const doc = write(format, { translate: true });
+    assert.deepEqual(doc.issues, []);
+    const [root, sub, a, b] = again(doc).items;
+    assert.equal(root.settings.scripts?.pre, undefined);
+    assert.equal(a.settings.scripts?.pre, undefined);
+    assert.match(b.settings.scripts.pre.code, /tgam.environment.set/);
+    assert.equal(b.request.paths[0].value, "42");
+    if (format === pmFormat) {
+      assert.deepEqual(
+        b.settings.headers.map((h) => h.value),
+        ["test", "public", "pt"],
+      );
+      assert.deepEqual(
+        a.settings.headers.map((h) => h.value),
+        ["test", "en", "public"],
+      );
+    } else {
+      assert.equal(root.settings.headers.length, 2);
+      assert.equal(sub.settings.headers.length, 1);
+      assert.deepEqual(
+        b.settings.headers.map((h) => h.value),
+        ["pt"],
+      );
+    }
+  }
+});
+test("multiple Postman events isolate declarations, return, await and disabled code in the real guest", () => {
+  const data = JSON.parse(files["03-postman.json"]);
+  data.item[0].event = [
+    "const id=1; return;",
+    "throw Error('disabled');",
+    "const id=await Promise.resolve(2); pm.test('second',()=>pm.expect(id).to.equal(2));",
+  ].map((code, i) => ({
+    listen: "test",
+    disabled: i === 1,
+    script: { exec: [code] },
+  }));
+  const b = again({ source: JSON.stringify(data) });
+  assert.deepEqual(b.scriptIssues, []);
+  const r = run("", b.items[1].settings.scripts.post.code).at(-1);
+  assert.equal(r.failure, undefined);
+  assert.deepEqual(
+    r.events.map((e) => e.kind),
+    ["pass", "done"],
+  );
+});
+test("Requestly runtime values survive sends in session, Postman locals expire and skip is distinct", () => {
+  for (const [api, format] of [
+    ["rq", "Requestly"],
+    ["pm", "Postman"],
+  ]) {
+    const p = translate(
+      api +
+        '.variables.set("id",123); ' +
+        api +
+        '.test.skip("inactive",()=>{throw Error()})',
+      format,
+      "pre",
+    );
+    assert.deepEqual(p.warnings, []);
+    const end = run(p.code);
+    assert.ok(end.flatMap((x) => x.events).some((e) => e.kind === "skipped"));
+    assert.equal(
+      JSON.stringify(end.at(-1).session).includes("id"),
+      api === "rq",
+    );
+  }
+});
+test("current code wins, choices are export-only and MCP uses the same conversion", async () => {
+  const { items, orders, write } = vendorFixture();
+  const code = 'tgam.environment.set("region","US");';
+  orders.settings.scripts = {
+    pre: hook(code),
+    post: hook('tgam.database.query("unavailable","select 1");'),
+  };
+  orders.settings.book = {
+    foreign: {
+      pre: { format: "Postman", source: "oldValue", converted: code },
+    },
+  };
+  assert.doesNotMatch(write(pmFormat).source, /oldValue/);
+  assert.match(write(pmFormat).source, /tgam.environment.set/);
+  const translated = write(pmFormat, { translate: true });
+  assert.match(translated.source, /pm.environment.set/);
+  assert.match(
+    translated.issues.join(" "),
+    /Orders .*Post-response .*tgam.database.query/,
+  );
+  const options = {
+    translate: true,
+    scriptChoices: {
+      "orders:pre": { action: "Translate", code: "edited()" },
+      "orders:post": { action: "Omit" },
+    },
+  };
+  const edited = write(pmFormat, options);
+  assert.deepEqual(edited.issues, []);
+  assert.match(edited.source, /edited\(\)/);
+  assert.doesNotMatch(edited.source, /database|oldValue/);
+  assert.equal(orders.settings.scripts.pre.code, code);
+  const { output: exportDefs } = await load("../mcp/exchange");
+  const out = await exportDefs(
+    { items, links: [] },
+    { format: rqFormat, options: { translate: true } },
+  );
+  assert.match(out.content, /rq.environment.set/);
+  assert.equal(
+    out.scripts.find((x) => x.phase === "post").warnings[0].expression,
+    "tgam.database.query",
+  );
+});
+test("global files, scoped variables and 1.1 request and response examples", () => {
+  const { workspace, orders, write } = vendorFixture();
+  workspace.settings.variables = [
+    { key: "host", value: "sample", enabled: true, description: "" },
+    {
+      key: "secret",
+      value: "private-marker",
+      secure: true,
+      enabled: true,
+      description: "",
+    },
+  ];
+  for (const format of ["Postman Globals", "Requestly Globals"]) {
+    const result = write(format);
+    assert.doesNotMatch(result.source, /private-marker/);
+    const [globals] = again(result).items;
+    assert.equal(globals.kind, "workspace");
+    assert.equal(globals.settings.variables[0].value, "sample");
+  }
+  orders.settings.book = {
+    examples: [
+      {
+        id: "sample",
+        name: "A",
+        description: "Example",
+        input: { request: orders.request, headers: [] },
+        output: { status: 201, reason: "Created", body: "{}", headers: [] },
+        publication: "None",
+      },
+    ],
+  };
+  for (const format of [pmFormat, rqFormat]) {
+    const e = again(write(format)).items.find((i) => i.name === "Orders")
+      .settings.book.examples[0];
+    assert.equal(e.output.status, 201);
+    assert.equal(e.output.body, "{}");
+    assert.equal(e.description, "Example");
+    assert.equal(e.input.request.paths[0].value, "42");
+  }
+});
+test("both vendor directions execute translated hooks with equivalent changes and assertions", async () => {
+  const { runInNewContext } = await import("node:vm");
+  for (const [from, to] of [
+    ["pm", "rq"],
+    ["rq", "pm"],
+  ]) {
+    const before = translate(
+      from +
+        '.request.body.raw = JSON.stringify({name:"Ω"}); ' +
+        from +
+        '.environment.set("page","2");',
+      from === "pm" ? "Postman" : "Requestly",
+      "pre",
+    );
+    const after = translate(
+      from +
+        '.test("status",()=>' +
+        from +
+        ".expect(" +
+        from +
+        ".response.code).to.equal(422))",
+      from === "pm" ? "Postman" : "Requestly",
+    );
+    const result = run(before.code, after.code, (p) => {
+      p.environment = { ...newItem("environment", null, "E"), id: "env" };
+    });
+    const effects = {},
+      api = {
+        request: {
+          body: {
+            update(value) {
+              effects.body = value;
+            },
+          },
+        },
+        environment: {
+          set(k, v) {
+            effects[k] = v;
+          },
+        },
+        response: { code: 422 },
+        test(name, cb) {
+          cb();
+          effects.passed = true;
+        },
+        expect(v) {
+          return {
+            to: {
+              equal(expected) {
+                assert.equal(v, expected);
+              },
+            },
+          };
+        },
+      };
+    for (const input of [before, after]) {
+      const output = reverse(input.code, to === "rq");
+      assert.ok(
+        !output.warnings.some((w) => w.message.includes("No automatic")),
+      );
+      runInNewContext(output.code, { [to]: api }, { timeout: 500 });
+    }
+    assert.equal(effects.body, result[0].request.body);
+    assert.equal(effects.page, result.at(-1).changes[0].after.value);
+    assert.equal(
+      effects.passed,
+      result.at(-1).events.some((e) => e.kind === "pass"),
+    );
+  }
+});
+test(
+  "Postman official draft-07 schema accepts exported collection",
+  { skip: !process.env.TGAM_POSTMAN_SCHEMA },
+  async () => {
+    const { default: Ajv } = await import("ajv");
+    const { readFileSync } = await import("node:fs");
+    const validate = new Ajv({ strict: false, allErrors: true }).compile(
+      JSON.parse(readFileSync(process.env.TGAM_POSTMAN_SCHEMA, "utf8")),
+    );
+    for (const doc of [
+      output(pmFormat, { registration: "Web", translate: true }),
+      vendorFixture().write(pmFormat),
+    ]) {
+      assert.ok(
+        validate(JSON.parse(doc.source)),
+        JSON.stringify(validate.errors)?.slice(0, 2200),
+      );
+    }
+  },
+);
+
+test("Requestly keeps duplicate query and header semantics when importing", () => {
+  const translated = translate(
+    `
+    rq.request.headers.add({ key:"X-Key", value:"first" });
+    rq.request.headers.add({ key:"x-key", value:"second" });
+    rq.request.headers.upsert({ key:"X-Key", value:"changed" });
+    rq.request.url.query.add({ key:"tag", value:"A" });
+    rq.request.url.query.add({ key:"tag", value:"B" });
+    rq.test("duplicate handling", () => {
+      rq.expect(rq.request.headers.get("X-Key")).to.equal("changed");
+      rq.expect(rq.request.url.query.get("tag")).to.equal("B");
+      rq.expect((1, 2)).to.equal(2);
+    });`,
+    "Requestly",
+    "pre",
+  );
+  assert.deepEqual(translated.warnings, []);
+  const [pre] = run(translated.code);
+  assert.equal(pre.failure, undefined);
+  assert.ok(
+    pre.events.some((e) => e.kind === "pass"),
+    JSON.stringify(pre.events),
+  );
+  assert.match(JSON.stringify(pre), /second/);
+});
+
+test("generated helpers preserve statement boundaries and defined assertions", async () => {
+  const { runInNewContext } = await import("node:vm");
+  for (const rq of [false, true]) {
+    const api = rq ? "rq" : "pm";
+    const format = rq ? "Requestly" : "Postman";
+    const src =
+      'const value = "ok"\n' + api + '.request.headers.add({key:"X",value})';
+    const input = translate(src, format, "pre");
+    assert.deepEqual(input.warnings, []);
+    assert.equal(run(input.code)[0].failure, undefined);
+    const output = reverse(
+      'const value = "ok"\ntgam.request.headers.append("X",value)',
+      rq,
+    );
+    const values = [];
+    runInNewContext(
+      output.code,
+      {
+        [api]: {
+          request: {
+            headers: {
+              add(row) {
+                values.push(row.value);
+              },
+            },
+          },
+        },
+      },
+      { timeout: 500 },
+    );
+    assert.deepEqual(values, ["ok"]);
+    const check = reverse("tgam.expect(42).toBeDefined()", rq);
+    const back = translate(check.code, format);
+    assert.deepEqual(back.warnings, []);
+    assert.match(back.code, /toBeDefined/);
+  }
+});
+test("workspace header suppression survives both export strategies", () => {
+  const { workspace, group, login, write } = vendorFixture();
+  const h = { enabled: true, key: "X-Team", value: "shared", description: "" };
+  workspace.settings.headers = [h];
+  group.settings.headers = [{ ...h, key: "X-Group" }];
+  login.settings.headers = [{ ...h, suppress: true }];
+  for (const format of [pmFormat, rqFormat])
+    for (const strategy of ["Flatten", "Preserve hierarchy"]) {
+      const [root, , a, b] = again(write(format, { strategy })).items;
+      assert.ok(!a.settings.headers.some((row) => row.key === "X-Team"));
+      assert.ok(!root.settings.headers.some((row) => row.key === "X-Team"));
+      assert.equal(
+        b.settings.headers.filter((row) => row.key === "X-Team").length,
+        1,
+      );
+      const owner = format === rqFormat && strategy !== "Flatten" ? root : a;
+      assert.ok(owner.settings.headers.some((row) => row.key === "X-Group"));
+    }
 });

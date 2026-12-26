@@ -311,7 +311,18 @@ export function buildApp(
     )
       throw new Problem("Script timeout must be 1–3600 seconds.");
     await pool.query(
-      "UPDATE users SET verify_tls=COALESCE($1,verify_tls),script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences),preferences=preferences || $5::jsonb,skin=COALESCE($6,skin),script_memory=COALESCE($7,script_memory),script_concurrency=COALESCE($8,script_concurrency) WHERE id=$2",
+      `UPDATE users SET
+         verify_tls=COALESCE($1,verify_tls),
+         script_timeout=COALESCE($3,script_timeout),
+         editor_preferences=COALESCE($4,editor_preferences),
+         preferences=CASE WHEN $5::jsonb ? 'scriptTranslation' THEN
+           jsonb_set(preferences || $5::jsonb, '{scriptTranslation}',
+             COALESCE(preferences->'scriptTranslation','{}'::jsonb) || ($5::jsonb->'scriptTranslation'))
+           ELSE preferences || $5::jsonb END,
+         skin=COALESCE($6,skin),
+         script_memory=COALESCE($7,script_memory),
+         script_concurrency=COALESCE($8,script_concurrency)
+       WHERE id=$2`,
       [
         request.body.verify ?? null,
         user.id,

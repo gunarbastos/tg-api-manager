@@ -1,3 +1,9 @@
+import {
+  vendorScripts,
+  type ScriptOptions,
+  type ScriptPreview,
+} from "./vendorScripts";
+import { typedRequest, typedAuth } from "./requestly";
 import { portableReferences } from "./vault";
 import { writeOAuth, scrubLegacyOAuth } from "./oauth";
 import {
@@ -32,7 +38,7 @@ import { json, type Obj } from "./data";
 import { formats, nativeFormat } from "../../../../common/api/preferences";
 export { formats, nativeFormat };
 export type Format = (typeof formats)[number];
-export interface ExportOptions {
+export interface ExportOptions extends ScriptOptions {
   secure?: boolean;
   overrides?: boolean;
   format: Format;
@@ -40,7 +46,7 @@ export interface ExportOptions {
   strategy: string;
   registration: string;
   omit: string[];
-  original: boolean;
+
   comments?: "Source" | "Effective";
   assetZip?: boolean;
 }
@@ -50,7 +56,7 @@ export const initial: ExportOptions = {
   strategy: "Preserve hierarchy",
   registration: "",
   omit: [],
-  original: true,
+  translate: false,
 };
 // Ancestors and referenced registrations travel with a native branch. Use
 // the same dependency set in the selection tree and in the serialized file.
@@ -282,6 +288,7 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
       method: d.method,
       url: raw,
       queryParams: query,
+      ...(d.paths?.length ? { pathVariables: mapped(d.paths, true) } : {}),
       headers: header,
       body:
         special ??
@@ -322,19 +329,18 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
           : { mode: "raw", raw: d.body, options: { raw: { language } } }),
   };
 }
-interface ScriptImpacts {
-  enabled: string[];
-  omitted: string[];
-  original: string[];
-}
 function foreign(
   items: Unit[],
   opts: ExportOptions,
   issues: string[],
-  impacts: ScriptImpacts,
+  previews: ScriptPreview[],
+  warn: (message: string, id: string) => void,
   links: Snapshot["links"],
 ) {
   const rq = opts.format.startsWith("Requestly");
+  const modern =
+    opts.format.includes("1.1.0") || opts.format === "Requestly Globals";
+  const globals = opts.format.endsWith("Globals");
   const originals = new Map(links.map((l) => [l.id, l.uid]));
   function vendorId(id: string) {
     const uid = originals.get(id) ?? id;
@@ -355,20 +361,26 @@ function foreign(
         },
       ]),
     );
-  if (opts.format.endsWith("Environment")) {
-    const envs = items.filter((i) => i.kind === "environment");
+  if (opts.format.endsWith("Environment") || globals) {
+    const envs = items.filter(
+      (i) => i.kind === (globals ? "workspace" : "environment"),
+    );
+    if (globals && !envs.length)
+      throw Error("Select the workspace for global variables.");
     if (!envs.length || (!rq && envs.length !== 1))
       throw Error(
         "Select " + (rq ? "one or more environments." : "one environment."),
       );
     if (rq)
       return {
-        schema_version: "1.0.0",
+        ...(modern
+          ? { meta: { version: "1.1.0" } }
+          : { schema_version: "1.0.0" }),
         environments: envs.map((e) => ({
           id: vendorId(e.id),
           name: e.name,
           variables: vars(e.settings),
-          isGlobal: false,
+          isGlobal: globals,
         })),
       };
     const e = envs[0];
@@ -385,18 +397,45 @@ function foreign(
             : {}),
           type: f.secure || f.valueType === "secret" ? "secret" : "default",
         })),
-        _postman_variable_scope: "environment",
+        _postman_variable_scope: globals ? "globals" : "environment",
       }
     );
   }
+  const scriptsFor = vendorScripts(
+    items,
+    opts,
+    rq,
+    previews,
+    warn,
+    opts.strategy === "Flatten",
+  );
+  const chainFor = (u: Unit) =>
+    hierarchy(items, u).map((x) => ({
+      ...x,
+      kind: x.kind === "oauth" ? ("environment" as const) : x.kind,
+    }));
+  // Requestly supports inheritance. Distribute just the names with a
+  // suppression rule, leaving unrelated header definitions at their source.
+  const suppressed = new Set(
+    items.flatMap((item) =>
+      item.settings.headers
+        .filter((h) => h.enabled && h.suppress)
+        .map((h) => h.key.toLowerCase()),
+    ),
+  );
+  const distribute = (h: Field) =>
+    !rq || opts.strategy === "Flatten" || suppressed.has(h.key.toLowerCase());
   function node(u: Unit): Obj {
     const s = u.settings,
       book = s.book,
-      a = s.auth,
+      inherited =
+        u.kind === "collection" && s.auth.mode === "Inherit"
+          ? effective(chainFor(u)).auth
+          : undefined,
+      a = inherited?.config ?? s.auth,
       request = u.kind === "request",
       d = u.request;
-    if ((!request && s.headers.length) || s.headers.some((h) => h.suppress))
-      issues.push(u.name + " · Inherited header rules omitted.");
+
     const authMap = {
       "No Auth": "noauth",
       Inherit: "inherit",
@@ -439,67 +478,41 @@ function foreign(
         oauth2: "OAUTH2",
       } as const
     )[type];
-    const auth = rq
-      ? { currentAuthType: rt, authConfigStore: { [rt]: config } }
-      : type === "inherit"
-        ? undefined
-        : {
-            type,
-            [type]: Object.entries(config).map(([key, value]) => ({
-              key,
-              value,
-              type: Array.isArray(value) ? "array" : "string",
-            })),
-          };
-    const events: Obj[] = [],
-      scripts: Obj = {};
-    for (const phase of ["pre", "post"] as const) {
-      const original = book?.foreign?.[phase],
-        hook = s.scripts?.[phase];
-      if (!hook?.code) continue;
-      const where =
-        hierarchy(items, u)
-          .map((part) => part.name)
-          .join(" / ") +
-        (phase === "pre" ? " · Pre-request" : " · Post-response");
-      if (
-        opts.original &&
-        original?.format === (rq ? "Requestly" : "Postman")
-      ) {
-        if (original.converted !== hook.code) {
-          impacts.original.push(where);
-          issues.push(
-            where + " · Using original script instead of local edits.",
-          );
-        }
-        scripts[phase === "pre" ? "preRequest" : "postResponse"] =
-          original.source;
-        const parts = original.events;
-        const mixed =
-          parts?.some((e) => e.enabled) && parts.some((e) => !e.enabled);
-        for (const part of parts ?? [{ enabled: true, code: original.source }])
-          events.push({
-            listen: phase === "pre" ? "prerequest" : "test",
-            disabled: !hook.enabled || (mixed && !part.enabled),
-            script: { type: "text/javascript", exec: part.code.split("\n") },
-          });
-        if (rq && !hook.enabled) {
-          impacts.enabled.push(where);
-          issues.push(where + " · Disabled state unavailable.");
-        }
-      } else {
-        const reason = !opts.original
-          ? "Original scripts disabled for this export"
-          : original
-            ? "Original script belongs to another format"
-            : "No original script for this format";
-        impacts.omitted.push(where + " · " + reason);
-        issues.push(where + " · Script omitted.");
-      }
-    }
+    const auth = modern
+      ? typedAuth(type, config)
+      : rq
+        ? { currentAuthType: rt, authConfigStore: { [rt]: config } }
+        : type === "inherit"
+          ? undefined
+          : {
+              type,
+              [type]: Object.entries(config).map(([key, value]) => ({
+                key,
+                value,
+                type: Array.isArray(value) ? "array" : "string",
+              })),
+            };
+    const { events, scripts } = scriptsFor(u);
     if (d.mode === "Multipart" || d.mode === "Binary")
       issues.push(u.name + " · Local files and original source omitted.");
     let headers = s.headers;
+    if (request && opts.strategy !== "Flatten" && (!rq || suppressed.size)) {
+      const resolved = effective(chainFor(u)).headers;
+      headers = [
+        ...resolved.filter(({ row }) => distribute(row)).map(({ row }) => row),
+        ...s.headers.filter((h) => !h.enabled || !distribute(h)),
+      ];
+    }
+    if (rq && !request) {
+      headers = (
+        u.kind === "collection"
+          ? [
+              ...effective(chainFor(u)).headers.map((h) => h.row),
+              ...s.headers.filter((h) => !h.enabled),
+            ]
+          : s.headers
+      ).filter((h) => !distribute(h));
+    }
     if (d.mode === "SOAP") {
       issues.push(
         u.name +
@@ -513,7 +526,13 @@ function foreign(
             (h) => h.enabled && h.key.toLowerCase() === key,
           ),
         );
-        if (owner && owner.id !== u.id)
+        if (
+          owner &&
+          owner.id !== u.id &&
+          rq &&
+          !suppressed.has(key) &&
+          opts.strategy !== "Flatten"
+        )
           headers = [
             ...headers,
             ...owner.settings.headers.filter(
@@ -524,10 +543,13 @@ function foreign(
     }
     const payload = req(d, headers, rq, book?.media);
     if (rq) {
-      if (book?.examples?.length) issues.push(u.name + " · examples omitted.");
+      if (!modern && book?.examples?.length)
+        issues.push(u.name + " · examples omitted.");
       return {
         id: vendorId(u.id),
-        collectionId: vendorId(u.parent ?? ""),
+        ...(modern
+          ? { parentId: u.parent ? vendorId(u.parent) : null }
+          : { collectionId: vendorId(u.parent ?? "") }),
         deleted: false,
         type: request ? "api" : "collection",
         name: u.name,
@@ -535,10 +557,15 @@ function foreign(
         data: {
           ...(request
             ? {
-                request: payload,
+                ...(modern
+                  ? { type: "http", request: typedRequest(payload, d) }
+                  : { request: payload }),
                 ...(s.variables.length ? { variables: vars(s) } : {}),
               }
-            : { variables: vars(s) }),
+            : {
+                variables: vars(s),
+                ...(headers.length ? { headers: mapped(headers, true) } : {}),
+              }),
           auth,
           scripts,
         },
@@ -569,6 +596,7 @@ function foreign(
         response: book?.examples?.map((e) => ({
           id: e.id,
           name: e.name,
+          description: e.description,
           originalRequest: e.input
             ? req(e.input.request, e.input.headers, false)
             : undefined,
@@ -615,12 +643,12 @@ function foreign(
       .join(" / ");
     const book = item.settings.book;
     if (rq && item.kind === "request" && item.request.method === "QUERY")
-      blockers.push(path + " · Requestly does not support QUERY.");
+      warn(path + " · Requestly may not send QUERY requests.", item.id);
     if (book?.unsupportedBody || book?.unsupportedAuth)
       blockers.push(path + " · Unsupported definition.");
     const candidates = [
       { label: path, definition: item.request },
-      ...(rq
+      ...(rq && !modern
         ? []
         : (book?.examples ?? []).map((e) => ({
             label: path + " / " + e.name,
@@ -651,6 +679,39 @@ function foreign(
     );
   if (library.some((i) => i.kind !== "collection" && !i.parent))
     throw Error("Include parent collections for this format.");
+  if (modern) {
+    const records: Obj[] = [];
+    for (const u of library) {
+      records.push(node(u));
+      for (const ex of u.settings.book?.examples ?? []) {
+        if (u.kind !== "request" || (!ex.input && !ex.output)) continue;
+        const d = ex.input?.request ?? u.request;
+        const payload = req(d, ex.input?.headers ?? u.settings.headers, true);
+        records.push({
+          id: ex.id,
+          parentId: vendorId(u.id),
+          type: "example",
+          name: ex.name,
+          description: ex.description,
+          data: {
+            type: "http",
+            request: typedRequest(payload, d),
+            ...(ex.output
+              ? {
+                  response: {
+                    statusCode: ex.output.status,
+                    statusText: ex.output.reason,
+                    headers: mapped(ex.output.headers, true),
+                    body: ex.output.body,
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+    }
+    return { meta: { version: "1.1.0" }, records };
+  }
   if (rq) return { schema_version: "1.0.0", records: library.map(node) };
   const cols = library.filter((i) => i.kind === "collection");
   if (cols.length !== 1 || !cols[0])
@@ -679,7 +740,7 @@ export function compileDocument(
   const items = review(selectItems(s, selected, opts, warn));
   const spec =
     opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
-  const impacts: ScriptImpacts = { enabled: [], omitted: [], original: [] };
+  const scriptPreviews: ScriptPreview[] = [];
   let data: unknown;
   let assets: Record<string, Picture> = {};
   let diagnostics: Diagnostic[] = [];
@@ -729,15 +790,17 @@ export function compileDocument(
     }
     data = packet;
   } else {
-    data = foreign(items, opts, issues, impacts, s.links);
+    data = foreign(items, opts, issues, scriptPreviews, warn, s.links);
     included = new Set(
       items
         .filter((i) =>
-          opts.format.endsWith("Environment")
-            ? i.kind === "environment"
-            : i.kind === "collection" ||
-              i.kind === "folder" ||
-              i.kind === "request",
+          opts.format.endsWith("Globals")
+            ? i.kind === "workspace"
+            : opts.format.endsWith("Environment")
+              ? i.kind === "environment"
+              : i.kind === "collection" ||
+                i.kind === "folder" ||
+                i.kind === "request",
         )
         .map((i) => i.id),
     );
@@ -748,7 +811,7 @@ export function compileDocument(
     operations,
     included,
     assets,
-    impacts,
+    scriptPreviews,
     embedded: spec ? embeddedImages(data) : [],
     yaml,
     diagnostics,

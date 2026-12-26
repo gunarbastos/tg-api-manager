@@ -322,7 +322,7 @@ const list = [
   [
     "Interchange",
     "export_definitions",
-    "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.",
+    "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.",
     "ids format yaml options",
     false,
   ],

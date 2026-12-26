@@ -65,6 +65,8 @@ Use `preview_import` with inline source content and review conflicts before appl
 
 Omit `format` or pass `TGAM Native JSON` to `export_definitions` for the current native format. Files include `"format": "TGAM"` and `"version": "1.3"`. `preview_import` detects versions 1.0 through 1.3 automatically.
 
+For Postman and Requestly collections, `export_definitions` sends saved scripts as written by default. Pass `options.translate=true` to translate. Use each returned `scripts[].key` in `options.scriptChoices` with an `action` of `Translate`, `As written`, `Comment out` or `Omit`. Optional `code` replaces the outgoing copy for that call. Inspect warnings before using the file.
+
 Changes to managed images require the documentation permission. For OpenAPI or Swagger UI exports with managed or embedded images, use the TGAM export dialog to review each image. TGAM Native JSON can include internal attachments and commented-out request values. An unfinished JSON block comment with stripping enabled requires explicit approval to send the original source.
 
 `preview_request` prepares without hooks or target I/O. `send_request` accepts a saved ID, a draft with revision or a temporary request patch. The patch affects this run only. A temporary draft body or authentication choice takes precedence and conflicting patches are rejected. Use `skipScripts` explicitly. Compare HTTP status, transport failure and script verdict separately. For slow operations use `background`, `get_result` and `cancel_request`. Grant operations may need browser interaction. The host may time out before TGAM completes. Codex registrations use a 180-second tool timeout.

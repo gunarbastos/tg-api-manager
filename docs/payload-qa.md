@@ -81,7 +81,7 @@ in both. Repeat the transfer checks on each. The inspector should report
 2. Confirm that **TGAM Native JSON** is the only native export choice. Export
    the collection and inspect the JSON for version 1.3, slot definitions and
    the absence of local bindings, paths from the picker and credentials.
-   Reimport to review identity matches. Confirm that Requestly refuses QUERY.
+   Reimport to review identity matches. Confirm that Requestly retains QUERY with a warning.
    Keep the original method.
 3. Import **preview.tgam.json** and open Swagger UI preview on **Payload
    publication**. Try each POST operation. Pick filter.bin afresh and

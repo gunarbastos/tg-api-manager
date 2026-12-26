@@ -1,3 +1,4 @@
+import { responseExample } from "./requestly";
 import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
 import { methods, field } from "../../../../common/api/rest";
@@ -563,7 +564,9 @@ export function collection(
           )
         )
           continue;
+        const output = responseExample(data.response);
         ((owner.settings.book ??= {}).examples ??= []).push({
+          ...(output ? { output } : {}),
           id: str(r.id, uid()),
           name: sample.name,
           description: [text(r.description), sample.settings.book?.docs]
@@ -574,12 +577,12 @@ export function collection(
         });
         if (
           data.scripts ||
-          data.response ||
+          (data.response && !output) ||
           (obj(data.auth).type && obj(data.auth).type !== "inherit")
         )
           b.issues.push(
             sample.name +
-              " · example retains request input only. Scripts, authorization and response omitted.",
+              " · Unsupported example scripts, authorization or response omitted.",
           );
       }
     return;
@@ -606,7 +609,7 @@ export function collection(
       const e: Example = {
         id: str(v.id, uid()),
         name: str(v.name, "Example"),
-        description: "",
+        description: text(v.description),
         publication: "None",
       };
       const temp = unit("request", e.name, null);

@@ -1,5 +1,68 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "A local binding shadows a script API. Convert this source manually.": [
+    "Uma declaração local oculta uma API de scripts. Converta este código manualmente.",
+    "ローカル宣言がスクリプト API と同名です。このコードを手動で変換してください。",
+  ],
+  "Script translation limitations": [
+    "Limitações da tradução de scripts",
+    "スクリプト変換の制限",
+  ],
+  "Translate scripts": ["Traduzir scripts", "スクリプトを変換"],
+  Translate: ["Traduzir", "変換"],
+  "As written": ["Como escrito", "そのまま"],
+  "Comment out": ["Comentar código", "コメントアウト"],
+  Filter: ["Filtro", "フィルター"],
+  "Search scripts": ["Pesquisar scripts", "スクリプトを検索"],
+  "TGAM script": ["Script do TGAM", "TGAM スクリプト"],
+  "Exported script": ["Script exportado", "エクスポートするスクリプト"],
+  "Bulk action": ["Ação em lote", "一括操作"],
+  "Apply to matches": ["Aplicar aos resultados", "一致する項目に適用"],
+  "Couldn’t save translation preferences.": [
+    "Não foi possível salvar as preferências de tradução.",
+    "変換設定を保存できませんでした。",
+  ],
+  "Script translation is best effort. Some expressions may need manual changes.":
+    [
+      "A tradução de scripts pode exigir ajustes manuais em algumas expressões.",
+      "スクリプトの変換後、一部の式に手動での修正が必要な場合があります。",
+    ],
+  "No automatic translation. Edit the expression or omit the script.": [
+    "Sem tradução automática. Edite a expressão ou omita o script.",
+    "自動変換できません。式を編集するかスクリプトを除外してください。",
+  ],
+  "Postman may ignore changes to the request body.": [
+    "O Postman pode ignorar alterações no corpo da requisição.",
+    "Postman ではリクエスト本文の変更が無視される場合があります。",
+  ],
+  "Variable lifetime changes in the destination.": [
+    "A duração da variável muda no destino.",
+    "変換先では変数の有効期間が変わります。",
+  ],
+  "A missing key may resolve from a lower scope.": [
+    "Uma chave ausente pode ser lida de um escopo de menor prioridade.",
+    "存在しないキーは優先度の低いスコープから取得される場合があります。",
+  ],
+  "A nearer folder may override the collection value.": [
+    "Uma pasta mais próxima pode substituir o valor da coleção.",
+    "近い階層のフォルダーがコレクションの値を上書きする場合があります。",
+  ],
+  "Requestly may not send QUERY requests.": [
+    "O Requestly pode não enviar requisições QUERY.",
+    "Requestly では QUERY リクエストを送信できない場合があります。",
+  ],
+  "Review the requested collection or folder scope.": [
+    "Revise o escopo da coleção ou pasta.",
+    "コレクションまたはフォルダーのスコープを確認してください。",
+  ],
+  "Select the workspace for global variables.": [
+    "Selecione o espaço de trabalho para as variáveis globais.",
+    "グローバル変数のワークスペースを選択してください。",
+  ],
+  "Unsupported example scripts, authorization or response omitted.": [
+    "Scripts, autorização ou resposta incompatíveis do exemplo foram omitidos.",
+    "未対応のサンプルスクリプト、認証またはレスポンスを除外しました。",
+  ],
   "No imported operations.": [
     "Nenhuma operação importada.",
     "インポートされた操作はありません。",
@@ -2112,10 +2175,10 @@ export const messages = {
   ],
   "Export review": ["Revisão da exportação", "エクスポート内容の確認"],
   "Export saved": ["Exportação salva", "エクスポートを保存しました"],
-  "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP.":
+  "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.":
     [
-      "Exporte os itens selecionados por ID ou o espaço de trabalho. TGAM Native JSON sempre usa a versão atual. Outros formatos disponíveis incluem Postman Collection 2.1, Requestly Collection 1.0.0, Postman Environment, Requestly Environment, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP.",
-      "ID で選択した項目またはワークスペースをエクスポートします。TGAM Native JSON は常に現行バージョンで出力されます。その他の形式はPostman Collection 2.1、Requestly Collection 1.0.0、Postman Environment、Requestly Environment、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。",
+      "Exporte os itens selecionados por ID ou o espaço de trabalho. TGAM Native JSON sempre usa a versão atual. Outros formatos disponíveis incluem Postman Collection 2.1, Requestly Collection 1.1.0 / 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP. Use options.translate=true para traduzir scripts. Em options.scriptChoices, use a chave retornada de cada script com a ação Translate, As written, Comment out ou Omit e, se quiser, o código de substituição.",
+      "ID で選択した項目またはワークスペースをエクスポートします。TGAM Native JSON は常に現行バージョンで出力されます。その他の形式はPostman Collection 2.1、Requestly Collection 1.1.0 / 1.0.0、Postman Environment、Requestly Environment、Requestly 1.1.0 Environment、Postman Globals、Requestly Globals、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。スクリプトを変換するには options.translate=true を指定します。options.scriptChoices には返されたスクリプトキーごとに操作（Translate、As written、Comment out、Omit）と任意の置換コードを指定できます。",
     ],
   "Export the saved version?": [
     "Exportar a versão salva?",

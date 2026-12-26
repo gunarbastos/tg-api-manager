@@ -279,3 +279,40 @@
     }
   }
 }
+.studio .exchange.export-flow {
+  .translation-note {
+    display: flex;
+    align-items: start;
+    gap: 6px;
+    padding: 8px;
+    margin: 6px 0;
+    border-radius: 5px;
+    background: var(--ui-hover);
+    color: var(--ui-muted);
+    font-size: 12px;
+    button {
+      margin: 0;
+      flex: none;
+      border: 0;
+      background: transparent;
+      padding: 0 5px;
+    }
+  }
+  .script-review {
+    .warning-filter label {
+      flex: 1 1 125px;
+    }
+    .warning-filter label:first-child {
+      flex-grow: 3;
+    }
+    .script-columns {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+      > div {
+        min-width: 0;
+        height: clamp(230px, 43vh, 520px);
+      }
+    }
+  }
+}

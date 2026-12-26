@@ -4,6 +4,10 @@ export const formats = [
   nativeFormat,
   "Postman Collection 2.1",
   "Postman Environment",
+  "Postman Globals",
+  "Requestly Collection 1.1.0",
+  "Requestly 1.1.0 Environment",
+  "Requestly Globals",
   "Requestly Collection 1.0.0",
   "Requestly Environment",
   "OpenAPI 3.2.0",
@@ -38,6 +42,7 @@ export const choices = {
   grouping: ["Tags", "Paths", "Flat"],
 } as const;
 export const warningDefaults = {
+  warnTranslation: true,
   warnCancel: true,
   warnAuthorization: true,
   warnFileChange: true,
@@ -56,6 +61,7 @@ export type AccountPreferences = typeof warningDefaults & {
   originalHistory: boolean;
   reviewImport: boolean;
   reviewExport: boolean;
+  scriptTranslation: Record<string, boolean>;
 } & { [K in keyof typeof choices]: (typeof choices)[K][number] };
 export const accountDefaults: AccountPreferences = {
   ...languageDefaults,
@@ -66,6 +72,7 @@ export const accountDefaults: AccountPreferences = {
   originalHistory: false,
   reviewImport: false,
   reviewExport: false,
+  scriptTranslation: {},
   getTab: "Params",
   otherTab: "Body",
   containerTab: "Headers",
@@ -78,6 +85,17 @@ export function validPreferences(
 ): value is Partial<AccountPreferences> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value).every(([key, v]: [string, unknown]) => {
+    if (key === "scriptTranslation")
+      return (
+        !!v &&
+        typeof v === "object" &&
+        !Array.isArray(v) &&
+        Object.entries(v).every(
+          ([id, enabled]) =>
+            /^(Postman|Requestly):[\w-]+:[\w-]+$/.test(id) &&
+            typeof enabled === "boolean",
+        )
+      );
     if (key === "timeout")
       return (
         typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 3600

@@ -42,6 +42,7 @@ const categories = {
 type Category = keyof typeof categories;
 
 const warningLabels: Record<WarningKey, string> = {
+  warnTranslation: "Script translation limitations",
   warnCancel: "Cancelling a request that may change data",
   warnAuthorization: "Clearing an OAuth authorization when saving credentials",
   warnFileChange: "Sending a file that has changed since approval",
