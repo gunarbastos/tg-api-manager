@@ -151,6 +151,7 @@ export interface SavedContext {
 }
 export class Client {
   automation?: {
+    original: boolean;
     http: number;
     version: number;
     trust: (origin: string) => void;
@@ -1221,6 +1222,7 @@ export class Client {
       () => {
         this.run(async () => {
           const item = await this.call<Item>("/items/" + e.id);
+          delete item.settings.model;
           const copy = makeTab(
             {
               ...item,
@@ -1433,13 +1435,26 @@ export class Client {
         const result = t.result
           ? {
               ...t.result,
-              headers: t.result.headers.filter(
+              ...(account.originalHistory && t.result.inspection
+                ? { ...t.result.inspection, unmasked: true }
+                : {}),
+              headers: (account.originalHistory
+                ? (t.result.inspection?.headers ?? t.result.headers)
+                : t.result.headers
+              ).filter(
                 ([k]) =>
                   !/^(set-cookie|authorization|proxy-authorization)$/i.test(k),
               ),
             }
           : null;
         if (result) {
+          delete result.inspection;
+          if (result.unmasked && !account.originalHistory) {
+            result.body = "[redacted]";
+            result.headers = [];
+            delete result.statusText;
+            delete result.url;
+          }
           delete result.download;
           delete result.trace;
           delete result.raw;
@@ -1448,7 +1463,15 @@ export class Client {
           await local(
             "append",
             {
-              item,
+              item: {
+                ...item,
+                settings: {
+                  ...item.settings,
+                  variables: item.settings.variables.map((v) =>
+                    v.secure ? { ...v, value: "", hasValue: !!v.value } : v,
+                  ),
+                },
+              },
               mcp: this.automation?.run,
               environment: t.sentEnvironment,
               time,
@@ -1462,9 +1485,10 @@ export class Client {
               executionFailed: t.executionFailed,
               ...(t.executionFailed && t.report
                 ? {
-                    scriptErrors: t.report.events.filter(
-                      (e) => e.kind === "error",
-                    ),
+                    scriptErrors:
+                      account.originalConsole && !account.originalHistory
+                        ? []
+                        : t.report.events.filter((e) => e.kind === "error"),
                   }
                 : {}),
             },

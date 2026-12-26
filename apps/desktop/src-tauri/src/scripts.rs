@@ -454,6 +454,18 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     Ok(json!({"status":200,"data":value}))
 }
 
+fn mask_response(res: &mut crate::transport::Response, secret: &str, replacement: &str) {
+    if res.body.contains(secret) {
+        res.raw = None;
+    }
+    res.body = res.body.replace(secret, replacement);
+    res.url = res.url.replace(secret, replacement);
+    res.status_text = res.status_text.replace(secret, replacement);
+    for (k, v) in &mut res.headers {
+        *k = k.replace(secret, replacement);
+        *v = v.replace(secret, replacement);
+    }
+}
 pub fn transfer(
     request: crate::transport::Request,
     body: &Value,
@@ -464,11 +476,16 @@ pub fn transfer(
 ) -> Result<Value> {
     crate::transport::validate(&request, body["timeout"].as_u64().unwrap_or(0))?;
     let now = Instant::now();
+    let protect = prepared["protectedValues"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+        && body["showSecrets"] != true;
+    let script_mask = !oauth.is_empty() || (protect && body["automation"].is_object());
     let source = request.job.clone();
     if let Some(stream) = capture.as_ref().and_then(|slot| slot.stream.clone()) {
-        if !oauth.is_empty() {
+        if script_mask {
             return Ok(
-                json!({"transport":"Streaming is unavailable with protected OAuth credentials.","elapsed":0}),
+                json!({"transport":"Streaming is unavailable with protected credentials.","elapsed":0}),
             );
         }
         let job = source
@@ -494,12 +511,47 @@ pub fn transfer(
         crate::script_codec::preview(&mut res);
     }
     let mut trace = std::mem::take(&mut res.trace);
-    if let Some(slot) = capture.as_ref().filter(|_| oauth.is_empty()) {
+    // Interactive scripts receive the original transfer independently of display settings.
+    let inspection = (body["inspectSecrets"] == true && !body["automation"].is_object() && protect && oauth.is_empty())
+        .then(|| json!({"body":res.body,"headers":res.headers,"trace":trace,"statusText":res.status_text,"raw":res.raw}));
+    if script_mask {
+        res.raw = None;
+        for secret in oauth
+            .iter()
+            .map(String::as_str)
+            .chain(
+                prepared["protectedValues"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|_| protect),
+            )
+            .filter(|s| !s.is_empty())
+        {
+            res.cookie_updates
+                .retain(|(url, line)| !url.contains(secret) && !line.contains(secret));
+            mask_response(
+                &mut res,
+                secret,
+                if secret.chars().count() < 10 {
+                    "*"
+                } else {
+                    "[redacted]"
+                },
+            );
+        }
+    }
+    if let Some(slot) = capture {
         let mut captured = json!(res);
         captured["transfers"] = json!(res.transfers);
+        let download = if script_mask { None } else { source };
         slot.data
-            .set((captured, source))
+            .set((captured, download))
             .map_err(|_| "Response already recorded.")?;
+    }
+    if protect {
+        res.raw = None;
     }
     for secret in oauth
         .iter()
@@ -535,29 +587,14 @@ pub fn transfer(
                 }
             }
         }
-        if body["script"]["hooks"] != true
-            && !body["automation"].is_object()
+        if (body["script"]["hooks"] != true || body["showSecrets"] == true)
+            && !protect
+            && (!body["automation"].is_object() || body["showSecrets"] == true)
             && !oauth.iter().any(|v| v == secret)
         {
             continue;
         }
-        if res.body.contains(secret) {
-            res.raw = None
-        }
-        res.body = res.body.replace(secret, replacement);
-        res.url = res.url.replace(secret, replacement);
-        res.status_text = res.status_text.replace(secret, replacement);
-        for (k, v) in &mut res.headers {
-            *k = k.replace(secret, replacement);
-            *v = v.replace(secret, replacement)
-        }
-    }
-    if let Some(slot) = capture.filter(|_| !oauth.is_empty()) {
-        let mut captured = json!(res);
-        captured["transfers"] = json!(res.transfers);
-        slot.data
-            .set((captured, None))
-            .map_err(|_| "Response already recorded.")?;
+        mask_response(&mut res, secret, replacement);
     }
     if body["script"]["hooks"] != true {
         res.url.clear();
@@ -576,8 +613,24 @@ pub fn transfer(
     }
     res.trace = trace;
     let mut result = json!(res);
+    if let Some(mut original) = inspection {
+        if original["raw"].is_null() {
+            original.as_object_mut().unwrap().remove("raw");
+        }
+        result["inspection"] = original;
+    }
     if !res.cookie_updates.is_empty() {
         result["cookieUpdates"] = json!(res.cookie_updates);
+    }
+    if !oauth.is_empty()
+        || prepared["protectedValues"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    {
+        result["protectedResponse"] = json!(true);
+        if !protect && body["showSecrets"] == true {
+            result["unmasked"] = json!(true);
+        }
     }
     if !res.incomplete && body["transfer"]["id"].is_string() {
         result["download"] = body["transfer"]["id"].clone()
@@ -602,6 +655,7 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let secret = "private-test-token";
         let request = crate::transport::Request {
+            recheck: None,
             cookies: None,
             connection: None,
             negotiate: None,

@@ -1,3 +1,4 @@
+import { portableReferences } from "./vault";
 import { writeOAuth, scrubLegacyOAuth } from "./oauth";
 import {
   diagnose,
@@ -27,6 +28,8 @@ import { formats, nativeFormat } from "../../../../common/api/preferences";
 export { formats, nativeFormat };
 export type Format = (typeof formats)[number];
 export interface ExportOptions {
+  secure?: boolean;
+  overrides?: boolean;
   format: Format;
   yaml: boolean;
   strategy: string;
@@ -91,7 +94,47 @@ export function selectItems(
   if (opts.omit.includes("OAuth")) {
     for (const item of s.items) if (item.kind === "oauth") inc.delete(item.id);
   }
-  const data = structuredClone(s.items.filter((i) => inc.has(i.id)));
+  const data = s.items
+    .filter((i) => inc.has(i.id))
+    .map((u) => {
+      const clean = portableReferences(
+        u,
+        false,
+        !!opts.secure && (!!s.owner || !!u.personal),
+      );
+      if (!opts.secure || !s.owner)
+        for (const ex of clean.settings.book?.examples ?? [])
+          if (ex.protectedOutput) {
+            delete ex.output;
+            delete ex.publicOutput;
+          }
+      if (
+        opts.format !== nativeFormat &&
+        opts.overrides &&
+        u.kind === "environment"
+      ) {
+        for (const override of [...(s.overrides ?? [])].sort(
+          (a, b) => Number(!!a.environment) - Number(!!b.environment),
+        )) {
+          if (override.environment && override.environment !== u.id) continue;
+          const row = clean.settings.variables.find(
+            (v) => v.key === override.key,
+          );
+          if (row) row.value = override.value;
+          else if (override.environment)
+            clean.settings.variables.push({
+              key: override.key,
+              value: override.value,
+              secure: true,
+              enabled: true,
+              description: "",
+            });
+        }
+      }
+      return clean;
+    });
+  const beforeFlatten =
+    opts.strategy === "Flatten" ? structuredClone(data) : data;
   for (const u of data) {
     const settings = u.settings,
       b = settings.book;
@@ -104,7 +147,7 @@ export function selectItems(
       settings.auth = { mode: "No Auth", key: "", value: "", query: false };
     }
     if (opts.strategy === "Flatten" && u.kind === "request") {
-      const chain = hierarchy(s.items, u),
+      const chain = hierarchy(beforeFlatten, u),
         e = effective(
           chain.map((x) => ({
             ...x,
@@ -116,7 +159,6 @@ export function selectItems(
         ...settings.headers.filter((h) => !h.enabled),
       ];
       if (e.auth) settings.auth = e.auth.config;
-      settings.variables = [];
     }
     if (u.kind === "environment" && u.parent && opts.format !== nativeFormat)
       warn(
@@ -272,15 +314,23 @@ function foreign(
   opts: ExportOptions,
   issues: string[],
   impacts: ScriptImpacts,
+  links: Snapshot["links"],
 ) {
   const rq = opts.format.startsWith("Requestly");
+  const originals = new Map(links.map((l) => [l.id, l.uid]));
+  function vendorId(id: string) {
+    const uid = originals.get(id) ?? id;
+    if (rq) return uid.startsWith("rq:") ? uid.slice(3) : id;
+    if (uid.startsWith("postman:env:")) return uid.slice("postman:env:".length);
+    return uid.startsWith("pm:") ? uid.slice(uid.lastIndexOf(":") + 1) : id;
+  }
   const vars = (s: Settings) =>
     Object.fromEntries(
       s.variables.map((v, id) => [
         v.key,
         {
           id,
-          type: v.valueType ?? "string",
+          type: v.secure ? "secret" : (v.valueType ?? "string"),
           syncValue: v.value,
           isEnabled: v.enabled,
           description: v.description,
@@ -297,7 +347,7 @@ function foreign(
       return {
         schema_version: "1.0.0",
         environments: envs.map((e) => ({
-          id: e.id,
+          id: vendorId(e.id),
           name: e.name,
           variables: vars(e.settings),
           isGlobal: false,
@@ -306,13 +356,16 @@ function foreign(
     const e = envs[0];
     return (
       e && {
-        id: e.id,
+        id: vendorId(e.id),
         name: e.name,
         values: e.settings.variables.map((f) => ({
           key: f.key,
           value: f.value,
           enabled: f.enabled,
-          type: f.valueType === "secret" ? "secret" : "default",
+          ...(f.vaultSource
+            ? { source: { provider: "postman", postman: f.vaultSource } }
+            : {}),
+          type: f.secure || f.valueType === "secret" ? "secret" : "default",
         })),
         _postman_variable_scope: "environment",
       }
@@ -432,23 +485,43 @@ function foreign(
     if (rq) {
       if (book?.examples?.length) issues.push(u.name + " · examples omitted.");
       return {
-        id: u.id,
-        collectionId: u.parent ?? "",
+        id: vendorId(u.id),
+        collectionId: vendorId(u.parent ?? ""),
         deleted: false,
         type: request ? "api" : "collection",
         name: u.name,
         description: u.description,
         data: {
-          ...(request ? { request: payload } : { variables: vars(s) }),
+          ...(request
+            ? {
+                request: payload,
+                ...(s.variables.length ? { variables: vars(s) } : {}),
+              }
+            : { variables: vars(s) }),
           auth,
           scripts,
         },
       };
     }
     const event = events.length ? events : undefined;
+    const variable = mapped(s.variables, false).map((row, index) => {
+      const v = s.variables[index];
+      return {
+        ...row,
+        ...(v?.secure
+          ? { type: "secret" }
+          : v?.valueType
+            ? { type: v.valueType }
+            : {}),
+        ...(v?.vaultSource
+          ? { source: { provider: "postman", postman: v.vaultSource } }
+          : {}),
+      };
+    });
     if (request)
       return {
-        id: u.id,
+        ...(variable.length ? { variable } : {}),
+        id: vendorId(u.id),
         name: u.name,
         event,
         request: { ...payload, description: u.description, auth },
@@ -467,19 +540,29 @@ function foreign(
     const item = items
       .filter((i) => i.parent === u.id && i.kind !== "environment")
       .map(node);
-    const common = { item, event, auth, variable: mapped(s.variables, false) };
+    const common = {
+      item,
+      event,
+      auth,
+      variable,
+    };
     if (u.kind === "collection")
       return {
         ...common,
         info: {
-          _postman_id: u.id,
+          _postman_id: vendorId(u.id),
           name: u.name,
           description: u.description,
           schema:
             "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
         },
       };
-    return { ...common, id: u.id, name: u.name, description: u.description };
+    return {
+      ...common,
+      id: vendorId(u.id),
+      name: u.name,
+      description: u.description,
+    };
   }
   const library = items.filter(
     (i) => !["environment", "workspace", "oauth"].includes(i.kind),
@@ -592,9 +675,20 @@ export function compileDocument(
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
+    if (opts.overrides && s.overrides?.length) {
+      const portableIds = new Map(s.links.map((l) => [l.id, l.uid]));
+      packet.overrides = s.overrides
+        .filter((v) => v.environment === null || included.has(v.environment))
+        .map((v) => ({
+          ...v,
+          environment: v.environment
+            ? (portableIds.get(v.environment) ?? v.environment)
+            : null,
+        }));
+    }
     data = packet;
   } else {
-    data = foreign(items, opts, issues, impacts);
+    data = foreign(items, opts, issues, impacts, s.links);
     included = new Set(
       items
         .filter((i) =>

@@ -92,6 +92,7 @@ export interface ScriptIssue {
   message: string;
 }
 export interface Batch {
+  overrides?: import("../../../../common/api/interchange").PortableOverride[];
   items: Unit[];
   issues: string[];
   scriptIssues: ScriptIssue[];

@@ -1,3 +1,5 @@
+import { Variables } from "./Variables";
+import { variableReview, importPlan, type Edits } from "./variableReview";
 import { formatNumber, quantity, notice, tr, labelText, locale } from "../i18n";
 import { account } from "../account-preferences";
 import { decide as ask, problem, toast } from "../feedback";
@@ -20,7 +22,7 @@ import {
   type Decisions,
   plan,
 } from "../../../../common/api/merge";
-import { field, type Result } from "../../../../common/api/rest";
+import { type Result } from "../../../../common/api/rest";
 import type { Client } from "../client";
 import { desktop, errorMessage, RequestError } from "../platform";
 import type { Source } from "./read";
@@ -31,7 +33,8 @@ import "./book.less";
 function reason(e: unknown) {
   return e instanceof Error ? e.message : errorMessage(e);
 }
-type ImportView = "Item" | "References" | "Sensitive values" | "Import log";
+type ImportView =
+  "Variables" | "Item" | "References" | "Sensitive values" | "Import log";
 type Mode = NonNullable<Client["exchange"]>;
 function attempt<T>(fn: () => T) {
   try {
@@ -39,76 +42,6 @@ function attempt<T>(fn: () => T) {
   } catch (e) {
     return { error: reason(e) };
   }
-}
-function Templates({
-  unit,
-  items,
-  change,
-}: {
-  unit: Unit;
-  items: Unit[];
-  change: (unit: Unit) => void;
-}) {
-  const chain = [unit];
-  for (let i = 0; i < 33; i++) {
-    const parent = items.find((x) => x.id === chain.at(-1)?.parent);
-    if (!parent || chain.includes(parent)) break;
-    chain.push(parent);
-  }
-  const missing = new Set<string>();
-  const execution = [
-    unit.request,
-    unit.settings.headers,
-    unit.settings.auth,
-    unit.settings.variables,
-    unit.oauth,
-  ];
-  for (const m of json(execution).matchAll(/\{\{([^{}]+)\}\}/g)) {
-    const name = m[1]?.trim();
-    if (
-      name &&
-      !chain.some((row) =>
-        row.settings.variables.some((v) => v.enabled && v.key === name),
-      )
-    )
-      missing.add(name);
-  }
-  const scope = chain.find((i) =>
-    ["collection", "folder", "environment", "workspace"].includes(i.kind),
-  );
-  return missing.size ? (
-    <details>
-      <summary>
-        {missing.size}
-        {" " + tr("variables outside this definition")}
-      </summary>
-
-      {[...missing].map((k) => (
-        <div className="x-row" key={k}>
-          <code>{k}</code>
-          {scope && (
-            <button
-              onClick={() => {
-                change({
-                  ...scope,
-                  settings: {
-                    ...scope.settings,
-                    variables: [
-                      ...scope.settings.variables.filter((v) => v.key !== k),
-                      field(k),
-                    ],
-                  },
-                });
-              }}
-            >
-              {tr("Add to") + " "}
-              {scope.name}
-            </button>
-          )}
-        </div>
-      ))}
-    </details>
-  ) : null;
 }
 function ImportSource({
   applied,
@@ -353,6 +286,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     }),
     [sources, file] = useState<Source[]>([]),
     [paste, type] = useState("");
+  const [edits, editVariables] = useState<Edits>(new Map());
   const [batch, setBatch] = useState<Batch>();
   const [destination, into] = useState(mode.id);
   const [choices, choose] = useState<Decisions>({});
@@ -494,6 +428,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
           ? refreshAnalysis(original, batch, fresh, choices)
           : { batch: fresh, choices: {} };
       generatedIds.current = e.data.generated;
+      if (!refresh) editVariables(new Map());
       remember(fresh);
       file(input);
       setOptions(nextOptions);
@@ -567,6 +502,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
       },
     [batch, findings, valueChoices, snapshot],
   );
+  const review = useMemo(
+    () =>
+      snapshot && reviewed
+        ? variableReview(reviewed, snapshot, choices, edits)
+        : undefined,
+    [snapshot, reviewed, choices, edits],
+  );
   const valuePanel = (
     <Sensitive
       findings={findings}
@@ -579,11 +521,29 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   const planned = useMemo(
     () =>
       attempt(() =>
-        snapshot && reviewed
-          ? plan(snapshot, reviewed, choices, assigned, true, destination)
+        snapshot && reviewed && review
+          ? importPlan(
+              reviewed,
+              snapshot,
+              choices,
+              edits,
+              assigned,
+              destination,
+              c.library.personal,
+              review,
+            )
           : undefined,
       ),
-    [snapshot, reviewed, choices, assigned, destination],
+    [
+      snapshot,
+      reviewed,
+      choices,
+      assigned,
+      destination,
+      edits,
+      review,
+      c.library.personal,
+    ],
   );
   const rows = planned.result?.rows ?? [],
     out = planned.result?.output;
@@ -636,6 +596,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   const row = selectedItem?.row;
   const mismatch = selectedItem?.url;
   const u = batch?.items.find((i) => i.id === focus);
+
   useEffect(() => {
     if (!focus || sourcing) return;
     list.current
@@ -700,6 +661,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             Reflect.deleteProperty(retained, r.uid);
         }
         choose(retained);
+        editVariables(new Map());
         setSnapshot(fresh);
 
         fail(
@@ -713,15 +675,24 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     await c.refresh();
   }
   const problems = unresolved;
-  const overwrites = rows.filter((r) => r.local && r.result).length;
-  const actionable = !!(affected.size || out?.links.length);
+  const overwrites =
+    rows.filter((r) => r.local && r.result).length +
+    (out?.overrides?.filter((v) => v.revision).length ?? 0);
+  const actionable = !!(
+    affected.size ||
+    out?.links.length ||
+    out?.overrides?.length ||
+    out?.privateEnvironments?.length
+  );
   const issues = batch?.issues ?? [];
 
   const activeView =
     view === "Item" && !rows.length
-      ? batch?.remote.length
-        ? "References"
-        : "Import log"
+      ? out?.privateEnvironments?.length || planned.result?.overrides.length
+        ? "Variables"
+        : batch?.remote.length
+          ? "References"
+          : "Import log"
       : view;
   function viewButton(label: ImportView, count?: number) {
     if (count === 0) return null;
@@ -921,6 +892,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             {importing && batch && (
               <nav className="review-views" aria-label={tr("Import review")}>
                 {!!rows.length && viewButton("Item")}
+                {viewButton("Variables")}
                 {viewButton("References", batch.remote.length)}
                 {sensitive && viewButton("Sensitive values")}
                 {viewButton("Import log", issues.length)}
@@ -1011,6 +983,15 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   ))}
                 {activeView === "Item" && !row && (
                   <p>{tr("No matching items")}</p>
+                )}
+                {activeView === "Variables" && review && (
+                  <Variables
+                    c={c}
+                    review={review}
+                    overrides={planned.result?.overrides ?? []}
+                    edits={edits}
+                    update={editVariables}
+                  />
                 )}
                 {activeView === "Sensitive values" && sensitive && valuePanel}
                 {row && (
@@ -1120,9 +1101,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                         }}
                       />
                     )}
-                    {u && batch && (
-                      <Templates unit={u} items={batch.items} change={update} />
-                    )}
                     {u &&
                       (u.kind === "folder" ||
                         u.kind === "request" ||
@@ -1231,14 +1209,16 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                         </div>
                       </article>
                     ))}
-                    {u && (
-                      <Incoming
-                        key={json(u)}
-                        u={u}
-                        update={update}
-                        fail={fail}
-                      />
-                    )}
+                    {u &&
+                      !u.personal &&
+                      !u.settings.variables.some((v) => v.secure) && (
+                        <Incoming
+                          key={json(u)}
+                          u={u}
+                          update={update}
+                          fail={fail}
+                        />
+                      )}
                     <details>
                       <summary>{tr("Local and proposed versions")}</summary>
                       <div className="versions">
@@ -1278,6 +1258,13 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   {overwrites}
                 </summary>
                 <ul>
+                  {out?.overrides
+                    ?.filter((v) => v.revision)
+                    .map((v) => (
+                      <li key={JSON.stringify([v.environment, v.key])}>
+                        {tr("Personal override")} · {v.key}
+                      </li>
+                    ))}
                   {rows
                     .filter((r) => r.local && r.result)
                     .map((r) => (
@@ -1326,7 +1313,9 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
               tr("No changes to apply")
             ) : (
               <>
-                {out.changes.length}
+                {out.changes.length +
+                  (out.privateEnvironments?.length ?? 0) +
+                  (out.overrides?.length ?? 0)}
                 {" " + tr("changes ·") + " "}
                 {out.remove.length}
                 {" " + tr("deletions ·")} {problems}

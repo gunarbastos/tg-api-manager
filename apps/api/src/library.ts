@@ -252,10 +252,11 @@ export function validate(
     (s.headers.length || a.mode !== "Inherit")
   )
     throw new Problem("Only variables are supported at this level.");
-  if (item.kind === "request" && s.variables.length)
-    throw new Problem(
-      "Variables belong to a workspace, collection, folder or environment.",
-    );
+  if (
+    s.model !== undefined &&
+    (item.kind !== "environment" || typeof s.model !== "boolean")
+  )
+    throw new Problem("Invalid Model environment.");
   if (
     s.routing !== undefined &&
     (Object.is(s.routing, null) ||
@@ -309,14 +310,23 @@ export function validate(
       ))
   )
     throw new Problem("Choose an OAuth configuration.");
-  if (
-    s.familiar !== undefined &&
-    (!["collection", "folder"].includes(item.kind) ||
-      !Array.isArray(s.familiar) ||
-      s.familiar.length > 100 ||
-      s.familiar.some((v) => !isText(v, 2048)))
-  )
-    throw new Problem("Invalid familiar destinations.");
+  for (const policy of [s, ...s.variables]) {
+    if (policy.familiar === undefined && policy.destinationList === undefined)
+      continue;
+    if (
+      (policy === s
+        ? !["collection", "folder"].includes(item.kind)
+        : !("secure" in policy && policy.secure)) ||
+      (policy.destinationList !== undefined
+        ? typeof policy.destinationList !== "string" ||
+          !uuid.test(policy.destinationList) ||
+          policy.familiar !== undefined
+        : !Array.isArray(policy.familiar) ||
+          policy.familiar.length > 100 ||
+          policy.familiar.some((v) => !isText(v, 2048)))
+    )
+      throw new Problem("Invalid familiar destinations.");
+  }
   if (s.headers.some((h) => !h.key.trim() || h.key.trim() !== h.key))
     throw new Problem("Enter a header name without surrounding spaces.");
 }

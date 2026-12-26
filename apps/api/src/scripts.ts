@@ -41,7 +41,7 @@ export async function commitVariables(
       settings: { ...item.settings, variables: rows.slice() },
     };
     const protectedRows = new Map(
-      rows.filter((v) => v.secure).map((v) => [v.key, v.secureId]),
+      rows.filter((v) => v.secure).map((v) => [v.key, v]),
     );
     for (const c of changes.filter((c) => c.id === id)) {
       if (
@@ -71,10 +71,15 @@ export async function commitVariables(
     if (changed) {
       validate(item);
       for (const row of rows) {
-        const secureId = protectedRows.get(row.key);
-        if (secureId) {
+        const original = protectedRows.get(row.key);
+        if (original?.secureId) {
           row.secure = true;
-          row.secureId = secureId;
+          row.secureId = original.secureId;
+          delete row.familiar;
+          delete row.destinationList;
+          if (original.familiar) row.familiar = original.familiar;
+          if (original.destinationList)
+            row.destinationList = original.destinationList;
           delete row.raw;
         } else if (row.secureId !== undefined || "sealed" in row)
           throw new Problem("Invalid variable.");

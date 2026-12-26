@@ -102,7 +102,8 @@ try {
     }
   }
   if (process.env.TGAM_MCP_TEST === "original") {
-    workspace = (await call("list_workspaces"))[0].id;
+    const available = await call("list_workspaces");
+    workspace = available[0].id;
     const start = await call("send_request", {
       patch: { request: { base: base + "/payload/large" } },
       background: true,
@@ -128,7 +129,44 @@ try {
     assert.equal(bytes?.source, "original bytes");
     assert.equal(bytes.total, 8388608);
     assert.equal(bytes.data, "ab".repeat(8));
-    console.log("TGAM MCP original range across the preview limit passed.");
+    workspace = available.find((w) => w.name === "Shared Workspace").id;
+    const scope = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const key = "proof-" + Date.now();
+    const value = "vault-echo-" + crypto.randomUUID();
+    await call("create_secure_variable", {
+      id: scope.id,
+      revision: scope.revision,
+      key,
+      value,
+    });
+    const send = {
+      environment: scope.id,
+      patch: {
+        request: { base: base + "/echo" },
+        settings: {
+          headers: [
+            {
+              key: "X-Proof",
+              value: "{{vault:" + key + "}}",
+              enabled: true,
+              description: "",
+            },
+          ],
+        },
+      },
+    };
+    assert.ok(
+      !JSON.stringify(await call("preview_request", send)).includes(value),
+    );
+    const echo = await call("send_request", send);
+    assert.equal(echo.response?.status, 200, echo.failure);
+    assert.equal(JSON.parse(echo.response.body).headers["x-proof"], value);
+    const preview = await call("read_response", { run: echo.run });
+    assert.equal(preview.source, "original bytes");
+    assert.equal(JSON.parse(preview.data).headers["x-proof"], value);
+    console.log("TGAM MCP original range and explicitly enabled echo passed.");
   } else if (process.env.TGAM_MCP_TEST === "assisted") {
     workspace = (await call("list_workspaces")).find(
       (w) => w.name === "Shared Workspace",

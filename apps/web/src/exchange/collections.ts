@@ -20,9 +20,29 @@ import {
 } from "./data";
 import { addScript } from "./convert";
 
+function postmanVariables(v: unknown) {
+  const input = list(v);
+  return rows(v).map((row, i) => {
+    const source = obj(obj(input[i]).source),
+      meta = obj(source.postman);
+    if (
+      source.provider !== "postman" ||
+      (meta.type !== "local" && meta.type !== "cloud") ||
+      typeof meta.secretId !== "string"
+    )
+      return row;
+    row.vaultSource = {
+      type: meta.type,
+      secretId: meta.secretId,
+      ...(typeof meta.vaultId === "string" ? { vaultId: meta.vaultId } : {}),
+    };
+    row.secure = true;
+    return row;
+  });
+}
 function variables(v: unknown) {
   return Array.isArray(v)
-    ? rows(v)
+    ? postmanVariables(v)
     : Object.entries(obj(v)).map(([key, entry]) => {
         const e = obj(entry);
         return {

@@ -180,8 +180,22 @@ session ID, revisioned public configurations and encrypted per-user records.
 Existing item authorization types and personal override records remain valid.
 Within `/workspaces/:workspace/rest`, a full library read includes `oauth`.
 OAuth item auth uses mode `OAuth 2.0`, the configuration UUID in `key`, an
-empty `value` and `query: false`. Optional `settings.familiar` belongs to
-collections and folders only.
+empty `value` and `query: false`. Collections, folders, OAuth configurations and Secure rows can set
+`familiar` (custom origins, or an empty array for Off) or `destinationList`
+(a shared workspace list ID). Omit both to inherit.
+
+- POST `/destinations` with action `list`, `save` or `reset` returns shared
+  lists and the caller’s remembered count. Save takes a revisioned `list`.
+  Reset clears only the caller’s choices in this workspace.
+- An unfamiliar origin returns a warning before transmission. Resubmit
+  `destinationChoice` with its `stamp` and boolean `remember`. Combined OAuth
+  prompts also use `confirmed`. A changed origin or credential selection
+  requires a fresh decision.
+- Desktop checks the prepared `accessStamp` via POST `/recheck` with
+  `{ stamp }` before credentialed replays. A stale or unauthorized snapshot
+  stops execution. Interactive `inspectSecrets` requests a separate
+  `inspection` copy for revealing echoed values. The displayed preview stays
+  masked by default. MCP uses its own visibility setting.
 
 - POST `/oauth-config` with a complete public configuration creates it
   (empty ID, revision zero) or updates the expected revision. DELETE uses
@@ -269,13 +283,14 @@ See [the host boundary](scripting-capabilities.md#client-execution-for-web-and-d
 Routes are relative to `/workspaces/:workspace/rest`. Standard membership,
 session, origin and desktop checks apply. See the [shared contracts](../common/api/interchange.ts).
 
-| Method | Route               | Input and result                                                                                                    |
-| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/exchange`         | Snapshot of version, saved shared items, public OAuth definitions and prior import associations.                    |
-| POST   | `/exchange`         | ImportPlan with version, label, changes, remove and links. Returns the advanced workspace version.                  |
-| GET    | `/imports`          | Last 100 import records including version and undo state.                                                           |
-| POST   | `/imports/:id/undo` | Empty object. Returns undone on success. Requires the importer or owner and the unchanged post-import version.      |
-| POST   | `/transfer`         | Prepared method, absolute address, header pairs and text body. Returns a target Result. Desktop intercepts locally. |
+| Method | Route               | Input and result                                                                                                                                    |
+| ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/exchange`         | Snapshot of version, saved shared items, public OAuth definitions and prior import associations.                                                    |
+| POST   | `/exchange-values`  | Supply version, selected item IDs (`ids`), `secure` and `overrides` booleans. Returns authorized variable rows and the caller’s selected overrides. |
+| POST   | `/exchange`         | ImportPlan with version, label, changes, remove and links. Returns the advanced workspace version.                                                  |
+| GET    | `/imports`          | Last 100 import records including version and undo state.                                                                                           |
+| POST   | `/imports/:id/undo` | Empty object. Returns undone on success. Requires the importer or owner and the unchanged post-import version.                                      |
+| POST   | `/transfer`         | Prepared method, absolute address, header pairs and text body. Returns a target Result. Desktop intercepts locally.                                 |
 
 A Unit includes position and uses the local item ID inside a plan. New items
 use revision zero. An association records a portable UID, source, local ID
@@ -285,6 +300,10 @@ revisions, deletion rights and item constraints inside the workspace lock.
 Version conflicts return HTTP 409. Rebuild the preview from a fresh snapshot.
 An exchange plan has a 256 MiB request ceiling including merge bases. The
 per-definition editor and execution limits apply independently.
+
+The exchange snapshot carries an `owner` flag and empty Secure placeholders. Interactive exports can request shared Secure values as workspace owner and private environment values as their owner. Automation cannot use `/exchange-values`.
+
+The import plan carries explicit `variableEdits` separately from merge bases. Each edit has an item `id`, `key` and `secure` flag. Omit `value` to keep the existing value or send an empty string to clear it. The optional `privateEnvironments` and revisioned `overrides` arrays apply to the importer. Undo snapshots are encrypted. Undo with personal changes requires the original importer and unchanged revisions.
 
 Definitions optionally carry path values with unset and literal flags.
 Shared settings can carry a book containing internal Markdown, schemas,

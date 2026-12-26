@@ -290,6 +290,7 @@ export async function execute(
   job?: Job,
   transfer?: Execution["transfer"],
   jar?: TargetJar,
+  recheck?: () => Promise<void>,
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
@@ -343,6 +344,7 @@ export async function execute(
           "Destination blocked by the installation's outbound policy.",
           403,
         );
+      if (redirects) await recheck?.();
       const challenge = input.negotiate;
       const ip = addresses[0].address;
       const authRequest = {
@@ -390,6 +392,7 @@ export async function execute(
             agent ? /\bNTLM\s+/i.test(h) : /\bDigest\s+/i.test(h),
           );
           if (header) {
+            await recheck?.();
             if (agent)
               authRequest.headers = [
                 ...input.headers,

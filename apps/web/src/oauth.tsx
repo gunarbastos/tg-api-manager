@@ -24,48 +24,22 @@ import { Rows } from "./fields";
 import { Modal } from "./controls";
 import type { Client, Tab } from "./client";
 
+import { Policy } from "./Destinations";
+import { Template } from "./edit/Template";
 type EditorProps = { c: Client; t: Tab };
 export function Familiar({ c, t }: EditorProps) {
-  const settings = t.item.settings;
-  const update = (list?: string[]) => {
-    const next = { ...settings };
-    if (list) next.familiar = list;
-    else delete next.familiar;
-    c.edit(t, { settings: next });
-  };
   return (
     <div className="narrow oauth">
       <h3 className="scope-heading">
-        {tr("Familiar destinations") + " "}
-        <small>{tr("Shared")}</small>
+        {tr("Familiar destinations")} · {tr("Shared")}
       </h3>
-      {t.item.kind === "folder" && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!settings.familiar}
-            onChange={(e) => {
-              update(e.target.checked ? undefined : []);
-            }}
-          />
-          {tr("Inherit from parent")}
-        </label>
-      )}
-      {(settings.familiar || t.item.kind === "collection") && (
-        <>
-          <label>
-            {tr("API origins, one per line")}
-            <textarea
-              rows={3}
-              placeholder="https://api.example.com"
-              value={settings.familiar?.join("\n") ?? ""}
-              onChange={(e) => {
-                update(e.target.value.split("\n"));
-              }}
-            />
-          </label>
-        </>
-      )}
+      <Policy
+        lists={c.library.destinations ?? []}
+        value={t.item.settings}
+        change={(settings) => {
+          c.edit(t, { settings });
+        }}
+      />
     </div>
   );
 }
@@ -438,7 +412,7 @@ function Configuration({
                     codeVerifier: "PKCE verifier",
                   }[k],
                 )}
-                <input
+                <Template
                   placeholder={"{{" + k + "}}"}
                   value={draft.credentialRefs[k] ?? ""}
                   onChange={(e) => {

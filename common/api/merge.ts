@@ -246,6 +246,13 @@ export function plan(
         if (hook?.enabled && (!prior?.enabled || prior.code !== hook.code))
           hook.enabled = false;
       }
+    // An absent Secure definition is not a request to delete a local credential.
+    for (const row of local?.settings.variables ?? [])
+      if (
+        row.secure &&
+        !result.settings.variables.some((v) => v.key === row.key)
+      )
+        result.settings.variables.push(row);
     const unchanged = equal(result, local);
     const row: PreviewRow = {
       uid: i.id,

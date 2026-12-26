@@ -13,6 +13,7 @@ const tables = [
   "workspace_members",
   "rest_items",
   "oauth_configurations",
+  "destination_lists",
   "personal_environments",
   "personal_values",
   "personal_tls",

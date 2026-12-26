@@ -76,7 +76,21 @@ Select the shield beside a value and **Save**. Reference the variable as usual, 
 
 The eye reveals the value until you hide it or leave the editor. An empty value is valid. Clearing the value and saving stores an empty string. Turning off the shield keeps the value and returns shared storage to plaintext when you save. Re-enable the confirmation in **Settings → Warnings**. Personal environments and overrides always use encrypted storage.
 
-Scripts can read shared secure values and copy them to logs, responses or ordinary variables. Check scripts before running them with real credentials. Captured responses, external exports and earlier backups can contain copies. Use an encrypted installation backup or administrator workspace transfer for recovery.
+Type `{{` in a template or script to select a variable. The scope label identifies Secure values without displaying them. `{{apiToken}}` follows normal lookup. Choose `{{vault:apiToken}}` when the definition must be Secure. A regular variable can contain a Vault reference. A missing, disabled or unmapped Vault definition stops preparation. Define request-specific variables on the request’s **Variables** tab. During Send, the selected environment takes priority over request variables, then folders from nearest to outermost, collection and workspace.
+
+Select a literal in a template and choose **Move to Vault**. Enter a new key and pick a destination. The current item keeps both edits in its draft. Choosing another scope saves the definition there immediately. Save the edited request to keep the reference. Earlier copies in examples or scripts are independent.
+
+**Account → Settings → Destinations** manages familiar origins. Select a workspace and save a named list, one origin per line. Members share these lists. Saving an edit updates every link immediately. In collection or folder settings choose **Destinations**. On a Secure variable use the globe beside its value.
+
+- **Inherit** uses the nearest configured parent of the outgoing request. A variable can therefore follow different lists in different collections. With no list there is no unfamiliar-origin warning.
+- Select a workspace list by name, choose **Custom** to edit origins directly or **Off** to ignore the parent list. Existing OAuth lists appear as Custom or Off. An origin includes scheme, host and effective port.
+- TGAM checks the resolved request after pre-request scripts and again for a retry. **Send once** covers this attempt. **Remember for me** remembers the affected credentials and origin for your account in this workspace. **Cancel** stops this send. Use **Reset my remembered destinations** in Settings to clear your choices. TLS, expired token, file, server and MCP checks still apply. TGAM only follows same-origin redirects.
+
+**Reflected values.** Response previews and traces mask recognizable Secure values by default. Reveal an echo for this response or change the default under **Settings → Security**. Original script output and retention of original responses in Desktop history have separate switches. Display settings do not change interactive post-response input. Full downloads and MCP’s **Original content** can include echoed credentials. OAuth tokens have separate display controls.
+
+Saving an unmasked response in a shared example exposes it to workspace members. Exporting its protected output requires the workspace owner to include Secure values. A published example can reach anyone with the documentation. See [Variables and Vault references](interchange.md#variables-and-vault-references).
+
+Interactive scripts can still read shared Secure values through the existing variable API. By default TGAM masks matching text in script reports and checks for direct copies into ordinary shared variables. Scripts, targets and proxies can transform, split or encode values in ways matching cannot detect. Review scripts and destinations before using real credentials. Earlier logs, exported files and backups can contain copies. Use an encrypted installation backup or administrator workspace transfer for recovery.
 
 ### Personal overrides
 

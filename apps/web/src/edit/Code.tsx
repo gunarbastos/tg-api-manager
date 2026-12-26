@@ -14,6 +14,7 @@ import {
   EditorSelection,
   type StateCommand,
 } from "@codemirror/state";
+import { MoveToVault } from "./MoveToVault";
 import { EditorView, type Command } from "@codemirror/view";
 import * as cmds from "@codemirror/commands";
 import { foldCode, unfoldCode } from "@codemirror/language";
@@ -422,6 +423,21 @@ export function Code(p: Props) {
     >
       <div className="code-host" ref={host} />
       <div className="source-status">
+        {status.selected > 0 && (phase || template) && !readonly && !locked && (
+          <MoveToVault
+            selection={() => {
+              const v = editor.current;
+              if (!v) return;
+              const { from, to } = v.state.selection.main;
+              return {
+                text: v.state.sliceDoc(from, to),
+                replace: (insert) => {
+                  v.dispatch({ changes: { from, to, insert } });
+                },
+              };
+            }}
+          />
+        )}
         {phase && client && !readonly && !locked && (
           <Snippets client={client} phase={phase} editor={editor} />
         )}

@@ -1,3 +1,5 @@
+import { lists, saveList, warning } from "./destinations.js";
+import type { DestinationList, Field } from "../../../common/api/rest.js";
 import { TargetJar } from "../../../common/api/target-cookies.js";
 import type { SnippetCommand } from "../../../common/api/snippets.js";
 import { snippets } from "./snippets.js";
@@ -36,7 +38,12 @@ import {
 } from "../../../common/api/environments.js";
 import { Job, transfers } from "./transfers.js";
 
-import { snapshot, applyImport, undoImport } from "./interchange.js";
+import {
+  snapshot,
+  applyImport,
+  undoImport,
+  exportValues,
+} from "./interchange.js";
 import type {
   ImportPlan,
   ImportRecord,
@@ -149,6 +156,63 @@ export function restRoutes(
       return result;
     });
   }
+  // Both transports only replay same-origin redirects. Recheck the session,
+  // membership and the snapshot that authorized the original transmission.
+  async function accessStamp({ db, w, user, rights }: Context) {
+    const values = await db.query(
+      "SELECT id,revision FROM personal_values WHERE workspace_id=$1 AND user_id=$2 ORDER BY id",
+      [w, user],
+    );
+    return fingerprint([
+      w,
+      user,
+      rights.version,
+      values.rows,
+      await personalStamp({ db, w, user }),
+    ]);
+  }
+  app.post<{ Params: Params; Body: { stamp: string } | null }>(
+    path + "/recheck",
+    async (req) =>
+      scoped(req, "read", async (c) => {
+        if (req.body?.stamp !== (await accessStamp(c))) conflict();
+        return { valid: true };
+      }),
+  );
+  app.post<{
+    Params: Params;
+    Body: { action: "list" | "save" | "reset"; list?: DestinationList } | null;
+  }>(path + "/destinations", async (req) => {
+    if (
+      automated(req) ||
+      !req.body ||
+      !["list", "save", "reset"].includes(req.body.action)
+    )
+      unavailable();
+    const { action, list } = req.body;
+    return scoped(
+      req,
+      action === "save" ? "write" : action === "reset" ? "personal" : "read",
+      async ({ db, w, user }) => {
+        if (action === "save") await saveList(db, w, list);
+        if (action === "reset")
+          await db.query(
+            "DELETE FROM remembered_destinations WHERE workspace_id=$1 AND user_id=$2",
+            [w, user],
+          );
+        return {
+          lists: await lists(db, w),
+          remembered:
+            (
+              await db.query<{ count: number }>(
+                "SELECT count(*)::int AS count FROM remembered_destinations WHERE workspace_id=$1 AND user_id=$2",
+                [w, user],
+              )
+            ).rows[0]?.count ?? 0,
+        };
+      },
+    );
+  });
   app.post<{ Params: Params; Body: SnippetCommand | null }>(
     path + "/snippets",
     large,
@@ -242,6 +306,7 @@ export function restRoutes(
   app.get<{ Params: Params }>(path + "/exchange", async (req) =>
     scoped(req, "read", async (c) => ({
       ...(await snapshot(c)),
+      owner: c.rights.owner,
       dismissed: await dismissed(c.db, c.w, c.user),
     })),
   );
@@ -262,13 +327,31 @@ export function restRoutes(
         ).rows,
     ),
   );
-  app.post<{ Params: Params; Body: ImportPlan }>(
+  app.post<{
+    Params: Params;
+    Body: import("../../../common/api/interchange.js").ExchangeRequest;
+  }>(path + "/exchange-values", async (req, reply) => {
+    if (automated(req)) unavailable();
+    reply.header("Cache-Control", "no-store");
+    return scoped(req, "read", (c) => exportValues(c, master, req.body));
+  });
+  app.post<{ Params: Params; Body: ImportPlan | null }>(
     path + "/exchange",
     { bodyLimit: 256 * 1024 * 1024 },
-    async (req) => scoped(req, "write", (c) => applyImport(c, req.body)),
+    async (req) =>
+      scoped(req, "write", (c) => {
+        if (
+          automated(req) &&
+          (req.body?.variableEdits ||
+            req.body?.overrides ||
+            req.body?.privateEnvironments)
+        )
+          unavailable();
+        return applyImport(c, req.body, master);
+      }),
   );
   app.post<{ Params: Params }>(path + "/imports/:id/undo", async (req) =>
-    scoped(req, "write", (c) => undoImport(c, req.params.id)),
+    scoped(req, "write", (c) => undoImport(c, req.params.id, master)),
   );
   app.post<{
     Params: Params;
@@ -478,6 +561,7 @@ export function restRoutes(
   app.post<{ Params: Params; Body: { id: string; revision: number } | null }>(
     path + "/script-variables",
     async (req, reply) => {
+      if (automated(req)) unavailable();
       reply.header("Cache-Control", "no-store");
       return scoped(req, "read", async ({ db, w }) => {
         if (!req.body) unavailable();
@@ -667,7 +751,10 @@ export function restRoutes(
         ? {
             ...data,
             ...("entries" in data
-              ? { connections: await connections(db, w) }
+              ? {
+                  connections: await connections(db, w),
+                  destinations: await lists(db, w),
+                }
               : {}),
             personalStamp: stamp,
             tls: await tls(db, w, user),
@@ -959,6 +1046,8 @@ export function restRoutes(
           if (!reply.raw.writableEnded) abort.abort();
         });
         const sensitive = new Set<string>();
+        const protectedValues = new Set<string>();
+        let stamp = "";
         const prepared = await scoped(
           req,
           "read",
@@ -1077,11 +1166,69 @@ export function restRoutes(
                   ];
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
-              for (const entry of [...parents, env])
+              if (
+                automated(req) &&
+                item.settings.variables.some((v) => v.secure)
+              ) {
+                if (!item.id) unavailable();
+                const current = await detail(db, w, item.id, master);
+                item.settings.variables = item.settings.variables.map((v) =>
+                  v.secure
+                    ? (current.settings.variables.find(
+                        (x) =>
+                          x.secure &&
+                          x.secureId === v.secureId &&
+                          x.key === v.key,
+                      ) ?? unavailable())
+                    : v,
+                );
+              }
+              if (script?.hooks || script?.nested) {
+                const definitions = new Map(
+                  [...parents, item, ...(env && !env.personal ? [env] : [])]
+                    .flatMap((p) => p.settings.variables)
+                    .filter((v) => v.secureId)
+                    .map((v) => [v.secureId, v]),
+                );
+                script.shared = script.shared.map((row) => {
+                  if (!row.secureId) return row;
+                  const current = definitions.get(row.secureId);
+                  if (!current || row.key !== current.key) unavailable();
+                  if (automated(req)) return current;
+                  return { ...current, enabled: row.enabled, value: row.value };
+                });
+              }
+              for (const entry of [...parents, item, env])
                 for (const row of entry?.settings.variables ?? [])
                   if (row.secure && row.value) sensitive.add(row.value);
               for (const row of script?.shared ?? [])
                 if (row.secure && row.value) sensitive.add(row.value);
+              const shared =
+                script?.hooks || script?.nested
+                  ? script.shared
+                  : [
+                      ...parents.flatMap((p) => p.settings.variables),
+                      ...item.settings.variables,
+                      ...(env?.personal ? [] : (env?.settings.variables ?? [])),
+                    ];
+              const variables = new Map(
+                [...shared, ...(env?.personal ? env.settings.variables : [])]
+                  .filter((f) => f.enabled)
+                  .map((f) => [f.key, f]),
+              );
+              const used = new Set<Field>();
+              function track(key: string, value: string) {
+                const source = variables.get(key);
+                const privateValue = personal.some(
+                  (f) => f.enabled && f.key === key && f.value === value,
+                );
+                if (source?.secure) used.add(source);
+                if (value && (privateValue || source?.secure)) {
+                  sensitive.add(value);
+                  if (source?.secure || automated(req))
+                    protectedValues.add(value);
+                }
+              }
               const proxyKeys = (
                 req.body as Execution & { proxyKeys?: unknown }
               ).proxyKeys;
@@ -1094,6 +1241,7 @@ export function restRoutes(
                     ? script.shared
                     : [
                         ...parents.flatMap((p) => p.settings.variables),
+                        ...item.settings.variables,
                         ...(env?.settings.variables ?? []),
                       ]),
                   ...personal,
@@ -1106,11 +1254,12 @@ export function restRoutes(
                   );
                   if (!found)
                     throw new Problem("Missing proxy credential variable.");
+                  track(key, found.value);
                   proxyValues[key] = found.value;
                   if (found.value) sensitive.add(found.value);
                 }
               }
-              return {
+              const ready = {
                 ...(native ? { proxyValues } : {}),
                 ...(effective([...parents, item]).auth?.config.mode ===
                 "OAuth 2.0"
@@ -1143,17 +1292,13 @@ export function restRoutes(
                     : env?.personal
                       ? []
                       : (env?.settings.variables ?? []),
-                  script ? [...personal, ...script.temporary] : personal,
+                  personal,
                   script?.literal,
-                  (key, value) => {
-                    if (
-                      value &&
-                      personal.some((f) => f.key === key && f.value === value)
-                    )
-                      sensitive.add(value);
-                  },
+                  track,
                   (v) => {
                     sensitive.add(v);
+                    if (v.startsWith("Basic ") && protectedValues.size)
+                      protectedValues.add(v);
                   },
                   native &&
                     [item, ...parents].some(
@@ -1166,8 +1311,52 @@ export function restRoutes(
                             f.value === "session",
                         ),
                     ),
+                  script?.temporary,
                 ),
               };
+              // Existing scripts may copy shared values directly into a request.
+              if (script?.hooks || script?.nested) {
+                const wire = JSON.stringify(ready);
+                for (const row of shared)
+                  if (
+                    row.secure &&
+                    row.value &&
+                    wire.includes(JSON.stringify(row.value).slice(1, -1))
+                  )
+                    track(row.key, row.value);
+              }
+              if (ready.oauth || used.size || protectedValues.size)
+                stamp = await accessStamp({ db, w, user, rights });
+              if (ready.oauth || used.size) {
+                const check = await warning(
+                  db,
+                  w,
+                  user,
+                  rights.version,
+                  req.body,
+                  ready.address,
+                  parents,
+                  used,
+                  variables,
+                  ready.oauth,
+                );
+                if (check && ready.oauth)
+                  return { ...ready, destinationWarning: check };
+                if (
+                  check &&
+                  !(
+                    native &&
+                    automated(req) &&
+                    (
+                      req.body as Execution & {
+                        automation?: { preview?: boolean };
+                      }
+                    ).automation?.preview
+                  )
+                )
+                  return check;
+              }
+              return ready;
             } catch (err) {
               if (err instanceof Problem) throw err;
               throw new Problem(
@@ -1178,6 +1367,7 @@ export function restRoutes(
             }
           },
         );
+        if ("unfamiliar" in prepared) return prepared;
         signPrepared(prepared, native, sensitive, req.body?.transfer);
         if (req.body) {
           const auth = req.body.item.settings.auth;
@@ -1204,6 +1394,13 @@ export function restRoutes(
               const encoded = encodeURIComponent(value.toWellFormed());
               sensitive.add(encoded);
               sensitive.add(encoded.replaceAll("%20", "+"));
+              if (protectedValues.has(value)) {
+                protectedValues.add(encoded);
+                protectedValues.add(encoded.replaceAll("%20", "+"));
+                const escaped = JSON.stringify(value).slice(1, -1);
+                protectedValues.add(escaped);
+                sensitive.add(escaped);
+              }
             }
         }
         if (native) {
@@ -1213,7 +1410,13 @@ export function restRoutes(
             req.body?.script ||
             req.body?.transfer ||
             (req.body && "nativeFiles" in req.body)
-            ? { ...prepared, redact: [...sensitive] }
+            ? {
+                ...prepared,
+                checkedDestinations: true,
+                accessStamp: stamp,
+                protectedValues: [...protectedValues],
+                redact: [...sensitive],
+              }
             : prepared;
         }
         let values: string[] = [];
@@ -1225,10 +1428,20 @@ export function restRoutes(
             prepared.verify,
             req.body?.confirmed,
             req.body?.verify === false && !req.body.script?.hooks,
+            "destinationWarning" in prepared
+              ? prepared.destinationWarning
+              : undefined,
           );
           if ("confirm" in auth) return auth;
           values = auth.values;
         }
+        const scriptMask = automated(req)
+          ? [...values, ...protectedValues]
+          : values.slice();
+        const protect =
+          protectedValues.size > 0 &&
+          (automated(req) || !req.body?.showSecrets);
+        if (protect) values.push(...protectedValues);
         const transfer = req.body?.transfer;
         if (
           transfer &&
@@ -1274,9 +1487,9 @@ export function restRoutes(
         const start = performance.now();
         try {
           if (job) {
-            if (capture?.stream && values.length)
+            if (capture?.stream && scriptMask.length)
               throw new Problem(
-                "Streaming is unavailable with protected OAuth credentials.",
+                "Streaming is unavailable with protected credentials.",
               );
             job.stream = capture?.stream;
           }
@@ -1292,20 +1505,27 @@ export function restRoutes(
             req.body?.cookieJar && !req.body.item.settings.disableCookies
               ? new TargetJar(req.body.cookieJar)
               : undefined,
+            stamp
+              ? async () =>
+                  scoped(req, "read", async (c) => {
+                    if (stamp !== (await accessStamp(c))) conflict();
+                  })
+              : undefined,
           );
           if (req.body?.item.settings.decompress) decodePreview(original);
           const { trace, transfers, cookieUpdates, ...originalResponse } =
             original;
           if (capture) {
-            const captured = mask({ ...originalResponse }, values);
-            if (captured.body !== original.body) delete captured.raw;
+            const captured = mask({ ...originalResponse }, scriptMask);
+            if (captured.body !== original.body || scriptMask.length)
+              delete captured.raw;
             if (transfers) captured.transfers = transfers;
             else if (trace)
               captured.redirectStatuses = trace.map((row) => row.status);
             const spool = job?.response;
             capture(
               captured,
-              spool && !values.length
+              spool && !scriptMask.length
                 ? (offset, length) => spool.range(offset, length)
                 : undefined,
             );
@@ -1314,9 +1534,29 @@ export function restRoutes(
           const secrets = [...values, ...sensitive];
           const response = mask(
             { ...originalResponse },
-            script?.hooks ? secrets : values,
+            script?.hooks && !req.body?.showSecrets ? secrets : values,
           );
-          if (response.body !== original.body) delete response.raw;
+          if (response.body !== original.body || values.length)
+            delete response.raw;
+          if (protectedValues.size || values.length)
+            response.protectedResponse = true;
+          if (protectedValues.size && !protect) response.unmasked = true;
+          if (
+            req.body?.inspectSecrets &&
+            protect &&
+            !automated(req) &&
+            !prepared.oauth
+          ) {
+            response.inspection = {
+              body: original.body,
+              headers: original.headers,
+              ...(original.statusText
+                ? { statusText: original.statusText }
+                : {}),
+              ...(trace ? { trace } : {}),
+              ...(original.raw ? { raw: original.raw } : {}),
+            };
+          }
           if (job && transfer) {
             job.progress.phase = original.incomplete ? "Incomplete" : "Done";
             if (!original.incomplete) response.download = transfer.id;
@@ -1344,7 +1584,11 @@ export function restRoutes(
                 ]),
               };
             });
-          if (cookieUpdates) response.cookieUpdates = cookieUpdates;
+          if (cookieUpdates)
+            response.cookieUpdates = cookieUpdates.filter(
+              (pair) =>
+                !values.some((v) => v && pair.some((part) => part.includes(v))),
+            );
           if (!req.body?.script?.hooks) delete response.url;
           return response;
         } catch (e) {

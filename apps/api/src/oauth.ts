@@ -843,6 +843,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
     verify: boolean,
     confirmed?: string,
     deliberateOverride = false,
+    warning?: import("../../../common/api/rest.js").DestinationWarning,
   ) {
     return locked(ctx, async (_, p, save) => {
       if (!p.grant || p.stamp !== fingerprint(ctx.plan))
@@ -852,8 +853,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       const u = URL.parse(req.address);
       if (!u) throw new Problem("Invalid target URL.");
       const reasons = [];
-      if (familiar.length && !familiar.includes(u.origin))
-        reasons.push("Unfamiliar destination");
+      if (warning) reasons.push(warning.confirm);
       if (
         u.protocol === "http:" ||
         (!verify && !(deliberateOverride && familiar.includes(u.origin)))
@@ -867,8 +867,12 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       const stamp = fingerprint([u.origin, reasons, p.stamp, p.auto]);
       if (reasons.length && confirmed !== stamp)
         return {
-          confirm:
-            reasons.join(" · ") + " — send OAuth token to " + u.origin + "?",
+          ...(warning
+            ? { unfamiliar: true, destinationStamp: warning.stamp }
+            : {}),
+          confirm: warning
+            ? reasons.join(" · ")
+            : reasons.join(" · ") + " — send OAuth token to " + u.origin + "?",
           stamp,
         };
       if (

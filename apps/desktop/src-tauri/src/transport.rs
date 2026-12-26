@@ -25,6 +25,8 @@ const POLL: Duration = Duration::from_millis(25);
 #[derive(Deserialize)]
 pub struct Request {
     #[serde(skip)]
+    pub recheck: Option<Box<Request>>,
+    #[serde(skip)]
     pub connection: Option<crate::connections::Routing>,
     #[serde(skip)]
     pub cookies: Option<Vec<String>>,
@@ -37,6 +39,22 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: String,
     pub verify: bool,
+}
+impl Request {
+    pub fn access_check(address: String, headers: Vec<(String, String)>, body: String) -> Self {
+        Self {
+            address,
+            headers,
+            body,
+            method: "POST".into(),
+            verify: true,
+            connection: None,
+            cookies: None,
+            negotiate: None,
+            job: None,
+            recheck: None,
+        }
+    }
 }
 #[derive(Serialize, Debug)]
 pub struct Response {
@@ -674,6 +692,18 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
     let mut transfers = vec![];
     let mut cookie_updates = vec![];
     for hop in 0..=5 {
+        if hop > 0
+            && let Some(check) = req.recheck.as_ref()
+        {
+            let retry = Request::access_check(
+                check.address.clone(),
+                check.headers.clone(),
+                check.body.clone(),
+            );
+            if api(retry, cancel)?.status != 200 {
+                return Err("Access changed during redirect.".into());
+            }
+        }
         crate::bridge::spend()?;
         let mut res = once(&req, &url, cancel, deadline, 2 * MIB)?;
         for exchange in res
@@ -752,6 +782,7 @@ mod tests {
     };
     fn request(port: u16, method: &str) -> Request {
         Request {
+            recheck: None,
             cookies: None,
             connection: None,
             negotiate: None,

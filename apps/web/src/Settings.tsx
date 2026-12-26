@@ -1,5 +1,6 @@
 import { readPolicy, savePolicy, VisualizationSettings } from "./visualizer";
 import { Fragment } from "react";
+import { Destinations } from "./Destinations";
 import { Packages } from "./Packages";
 import { Connections } from "./Connections";
 import { applyLanguages, optionText, labelText, tr } from "./i18n";
@@ -35,6 +36,7 @@ const categories = {
   MCP: "terminal",
   "My overrides": "layers",
   Packages: "box",
+  Destinations: "globe",
   "Database Connections": "database",
 } as const;
 type Category = keyof typeof categories;
@@ -665,6 +667,20 @@ export function Settings({
             )}
           </Preferences>
           {show(
+            "Destinations",
+            "workspace origins OAuth secure variables personal warnings",
+          ) && (
+            <div data-category="Destinations">
+              <h2>{tr("Destinations")}</h2>
+              <section>
+                <Destinations
+                  workspaces={workspaces}
+                  initial={initialWorkspace}
+                />
+              </section>
+            </div>
+          )}
+          {show(
             "Packages",
             "workspace npm scripts versions lockfile cache",
           ) && (
@@ -688,6 +704,48 @@ export function Settings({
           )}
           <div data-category="Security">
             <h2>{tr("Security")}</h2>
+            {show(
+              "Security",
+              "Vault secrets reflected responses history scripts",
+            ) && (
+              <section>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.showSecrets}
+                    onChange={(e) => {
+                      setPrefs({ ...prefs, showSecrets: e.target.checked });
+                    }}
+                  />
+                  {tr("Show reflected secrets in interactive responses")}
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.originalConsole}
+                    onChange={(e) => {
+                      setPrefs({ ...prefs, originalConsole: e.target.checked });
+                    }}
+                  />
+                  {tr("Show original script output")}
+                </label>
+                {desktop && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={prefs.originalHistory}
+                      onChange={(e) => {
+                        setPrefs({
+                          ...prefs,
+                          originalHistory: e.target.checked,
+                        });
+                      }}
+                    />
+                    {tr("Retain original responses in Desktop history")}
+                  </label>
+                )}
+              </section>
+            )}
             {show(
               "Security",
               "scripts visualization resources domains external CDN",

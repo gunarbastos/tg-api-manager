@@ -44,7 +44,23 @@ export const authModes = [
 export type Method = (typeof methods)[number];
 export type Kind =
   "collection" | "folder" | "request" | "environment" | "workspace";
-export interface Field {
+export interface DestinationPolicy {
+  familiar?: string[];
+  destinationList?: string;
+}
+export interface DestinationList {
+  id: string;
+  name: string;
+  origins: string[];
+  revision: number;
+}
+export interface DestinationWarning {
+  unfamiliar: true;
+  destinationStamp?: string;
+  confirm: string;
+  stamp: string;
+}
+export interface Field extends DestinationPolicy {
   secure?: boolean;
   secureId?: string;
   /** Present only on a redacted variable. */
@@ -59,6 +75,7 @@ export interface Field {
   unset?: boolean;
   literal?: boolean;
   valueType?: string;
+  vaultSource?: { type: "local" | "cloud"; secretId: string; vaultId?: string };
 }
 export function field(key = "", value = ""): Field {
   return { key, value, enabled: true, description: "" };
@@ -83,7 +100,8 @@ export interface ScriptLibrary {
   name: string;
   code: string;
 }
-export interface Settings {
+export interface Settings extends DestinationPolicy {
+  model?: boolean;
   disableCookies?: boolean;
   decompress?: boolean;
   routing?: { proxy?: string; certificate?: string };
@@ -91,7 +109,6 @@ export interface Settings {
   datasets?: ScriptDataset[];
   book?: import("./interchange.js").Book;
   scripts?: Partial<Record<Phase, Hook>>;
-  familiar?: string[];
   variables: Field[];
   headers: Field[];
   auth: Authorization;
@@ -130,6 +147,7 @@ export type Entry = Omit<Item, "request"> & {
   }[];
 };
 export interface Library {
+  destinations?: DestinationList[];
   connections?: import("./connections.js").Profile[];
   personalStamp?: string;
   unassigned?: import("./environments.js").UnassignedEnvironment[];
@@ -200,7 +218,10 @@ export interface Execution {
     temporary: Field[];
     literal: boolean;
   };
+  showSecrets?: boolean;
+  inspectSecrets?: boolean;
   confirmed?: string;
+  destinationChoice?: { stamp: string; remember: boolean };
   verify?: boolean;
   item: Item;
   environment: string | null;
@@ -239,6 +260,12 @@ export interface TransferSizes {
   incomplete: boolean;
 }
 export interface Result {
+  inspection?: Pick<
+    Result,
+    "body" | "headers" | "statusText" | "trace" | "raw"
+  >;
+  protectedResponse?: boolean;
+  unmasked?: boolean;
   routing?: {
     proxy?: { name: string; type: string; used: boolean; bypassed: boolean };
     certificate?: {

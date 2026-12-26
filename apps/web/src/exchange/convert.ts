@@ -102,7 +102,9 @@ export function validate(code: string, phase: Phase) {
       )
         warnings.add(
           name,
-          "No equivalent TGAM conversion was found. The original call remains in the script.",
+          /^(pm|rq)\.vault\./.test(name)
+            ? "Vault operations require manual conversion. Use a mapped reference in the request or setSecure on a writable scope."
+            : "No equivalent TGAM conversion was found. The original call remains in the script.",
         );
     }
     if (

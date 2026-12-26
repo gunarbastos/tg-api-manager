@@ -2,6 +2,7 @@ import type { Definition, Field, Item, Kind, Phase } from "./rest.js";
 import type { OAuth } from "./oauth.js";
 
 export interface Example {
+  protectedOutput?: boolean;
   id: string;
   name: string;
   description: string;
@@ -77,7 +78,23 @@ export type Unit = Omit<Item, "kind"> & {
   position: number;
   oauth?: OAuth;
 };
+export interface PortableOverride {
+  environment: string | null;
+  key: string;
+  value: string;
+}
+export interface ExchangeRequest {
+  version: number;
+  ids: string[];
+  secure: boolean;
+  overrides: boolean;
+}
+export interface ExportValues {
+  variables: { id: string; rows: Field[] }[];
+  overrides: PortableOverride[];
+}
 export interface Packet {
+  overrides?: PortableOverride[];
   format: "TGAM";
   version: "1.0" | "1.1" | "1.2" | "1.3";
   source: string;
@@ -91,12 +108,22 @@ export interface Link {
   base: Unit | null;
 }
 export interface Snapshot {
+  owner?: boolean;
+  overrides?: PortableOverride[];
   dismissed?: string[];
   version: number;
   items: Unit[];
   links: Link[];
 }
 export interface ImportPlan {
+  variableEdits?: {
+    id: string;
+    key: string;
+    secure: boolean;
+    value?: string;
+  }[];
+  overrides?: (PortableOverride & { revision: number })[];
+  privateEnvironments?: Unit[];
   version: number;
   label: string;
   changes: Unit[];

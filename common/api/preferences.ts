@@ -51,6 +51,9 @@ export const warningDefaults = {
 export type WarningKey = keyof typeof warningDefaults;
 export type AccountPreferences = typeof warningDefaults & {
   timeout: number;
+  showSecrets: boolean;
+  originalConsole: boolean;
+  originalHistory: boolean;
   reviewImport: boolean;
   reviewExport: boolean;
 } & { [K in keyof typeof choices]: (typeof choices)[K][number] };
@@ -58,6 +61,9 @@ export const accountDefaults: AccountPreferences = {
   ...languageDefaults,
   ...warningDefaults,
   timeout: 30,
+  showSecrets: false,
+  originalConsole: false,
+  originalHistory: false,
   reviewImport: false,
   reviewExport: false,
   getTab: "Params",
@@ -77,6 +83,9 @@ export function validPreferences(
         typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 3600
       );
     if (
+      key === "showSecrets" ||
+      key === "originalConsole" ||
+      key === "originalHistory" ||
       key === "reviewImport" ||
       key === "reviewExport" ||
       Object.hasOwn(warningDefaults, key)

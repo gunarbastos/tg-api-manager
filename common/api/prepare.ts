@@ -9,6 +9,7 @@ import {
   type Method,
 } from "./rest.js";
 
+import { vaultKey } from "./vault-references.js";
 function decode(s: string) {
   try {
     return decodeURIComponent(s.replaceAll("+", " "));
@@ -148,15 +149,29 @@ export function prepare(
   used?: (key: string, value: string) => void,
   credentialUsed?: (v: string) => void,
   windowsSession = false,
+  temporary: Field[] = [],
 ): Prepared {
   const d = item.request;
   const values = new Map<string, string>();
+  const definitions = new Map<string, Field>();
   for (const f of [
     ...parents.flatMap((p) => p.settings.variables),
+    ...item.settings.variables,
     ...variables,
-    ...personal,
   ])
-    if (f.enabled && f.key) values.set(f.key, f.value);
+    if (f.enabled && f.key) {
+      values.set(f.key, f.value);
+      definitions.set(f.key, f);
+    }
+  for (const f of personal)
+    if (f.enabled && f.key) {
+      values.set(f.key, f.value);
+      if (f.secure) definitions.set(f.key, f);
+    }
+  // Script-local overrides participate in ordinary lookup only.
+  const local = new Map(
+    temporary.filter((f) => f.enabled).map((f) => [f.key, f.value]),
+  );
   // Bound expansion while replacing. A small template can repeat a large value.
   let remaining = 2097152;
   function charge(size: number) {
@@ -167,10 +182,33 @@ export function prepare(
   const substitute = (s: string, escape = false) => {
     charge(s.length);
     return s.replace(/\{\{([^{}]+)\}\}/g, (_: string, name: string) => {
-      const v = values.get(name.trim());
-      if (v === undefined)
-        throw new PreparationError("Missing variable: " + name);
-      used?.(name.trim(), v);
+      function resolve(ref: string): string {
+        const key = vaultKey(ref, definitions);
+        if (key === undefined)
+          throw new PreparationError("Unresolved Vault reference.");
+        const value = ref.startsWith("vault#")
+          ? definitions.get(key)?.value
+          : ((key === ref ? local.get(key) : undefined) ?? values.get(key));
+        if (value === undefined)
+          throw new PreparationError("Missing variable: " + ref);
+        used?.(key, value);
+        return value;
+      }
+      const ref = name.trim();
+      const original = resolve(ref);
+      const v =
+        (definitions.get(ref)?.secure && !local.has(ref)) ||
+        ref.startsWith("vault:") ||
+        ref.startsWith("vault#")
+          ? original
+          : original.replace(
+              /\{\{(vault(?:\??:|#)[^{}]+)\}\}/g,
+              (_, key: string) => {
+                const replacement = resolve(key.trim());
+                charge(replacement.length);
+                return replacement;
+              },
+            );
       const value = escape ? encodeURIComponent(v.toWellFormed()) : v;
       charge(Math.max(0, value.length - _.length));
       return value;

@@ -129,7 +129,7 @@ export function choice(
   if (c.automation)
     return c.automation.review(
       message + " · " + accept,
-      !!other && other === "Trust this destination",
+      other === "Remember for me" || other === "Trust this destination",
     );
   if (optOut && !account[optOut]) return Promise.resolve(1);
   return new Promise<number>((resolve) => {

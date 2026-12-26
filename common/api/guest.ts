@@ -262,7 +262,11 @@ function variableScopes(
   origin: () => Pick<Mutation, "phase" | "sourceId" | "sourceName" | "attempt">,
 ) {
   const personal = personalOverrides(p);
-  const shared = [...p.parents, ...(p.environment ? [p.environment] : [])];
+  const shared: Entry[] = [
+    ...p.parents,
+    { ...p.item, method: p.item.request.method },
+    ...(p.environment ? [p.environment] : []),
+  ];
   const initial = copy(shared.map((s) => s.settings.variables));
   const history: Mutation[] = [];
   function operation(
@@ -471,6 +475,7 @@ function variableScopes(
     "session",
     "personal",
     "environment",
+    "request",
     "folder",
     "collection",
     "workspace",
@@ -540,6 +545,9 @@ function variableScopes(
       /\{\{([^{}]+)\}\}/g,
       (raw: string, name: string) => {
         const key = name.trim();
+        // Explicit Vault references are opaque in scripts. Only the execution
+        // host expands them, after the final template and destination are known.
+        if (/^vault(?:\??:|#)/.test(key)) return hide ? "[redacted]" : raw;
         const found = lookup(key, options.scopes);
         if (!hide && !found && options.scopes === undefined) {
           const generate = dynamic.get(key);

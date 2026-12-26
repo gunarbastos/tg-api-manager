@@ -6,7 +6,12 @@ import { DocumentationReview, emptyReview, resolved } from "./Resolutions";
 import { notice, tr, labelText } from "../i18n";
 import { account } from "../account-preferences";
 import { useMemo, useState } from "react";
-import type { Snapshot } from "../../../../common/api/interchange";
+import { newItem } from "../../../../common/api/rest";
+import type {
+  ExportValues,
+  Snapshot,
+  Unit,
+} from "../../../../common/api/interchange";
 import type { Client } from "../client";
 import { Code } from "../edit/Code";
 import { decide as ask, problem } from "../feedback";
@@ -74,14 +79,40 @@ export function ExportFlow({
   busy: boolean;
 }) {
   const reviewLabel = "Review export";
-  const items = snapshot.items;
+  const items = useMemo(
+    () => [
+      ...snapshot.items,
+      ...c.library.entries
+        .filter((e) => e.personal)
+        .map((e): Unit => ({ ...newItem("environment"), ...e, position: 0 })),
+    ],
+    [snapshot, c.library.entries],
+  );
+  const [loaded, store] = useState<Snapshot>();
   const tree = useMemo(() => exportTree(items), [items]);
   const [picked, mark] = useState(() => {
-    if (!mode.id) return new Set(items.map((i) => i.id));
+    if (!mode.id)
+      return new Set(
+        items
+          .filter(
+            (i) =>
+              !i.personal &&
+              (!i.settings.model || account.format === nativeFormat),
+          )
+          .map((i) => i.id),
+      );
     const branch = new Set([mode.id]);
     function collect(nodes: typeof tree) {
       for (const node of nodes) {
-        if (node.item.id === mode.id) for (const id of node.ids) branch.add(id);
+        if (node.item.id === mode.id)
+          for (const id of node.ids) {
+            const child = items.find((i) => i.id === id);
+            if (
+              !child?.personal &&
+              (!child?.settings.model || account.format === nativeFormat)
+            )
+              branch.add(id);
+          }
         else collect(node.children);
       }
     }
@@ -126,14 +157,63 @@ export function ExportFlow({
     reset();
     configure({ ...settings, ...patch });
   }
+  async function reviewSelection() {
+    const targets = items.filter(
+      (i) => i.kind !== "oauth" && (selected.has(i.id) || required?.has(i.id)),
+    );
+    const eligible = targets.filter(
+      (i) =>
+        !settings.format.endsWith("Environment") || i.kind === "environment",
+    );
+    const secure = !!settings.secure && !!snapshot.owner;
+    const data =
+      secure || settings.overrides || eligible.some((i) => i.personal)
+        ? await c.call<ExportValues>("/exchange-values", {
+            version: snapshot.version,
+            secure,
+            overrides: !!settings.overrides,
+            ids: eligible.map((i) => i.id),
+          })
+        : { variables: [], overrides: [] };
+    // A member can include private values alongside overrides for shared environments.
+    if (settings.secure && !snapshot.owner) {
+      const ids = eligible.filter((i) => i.personal).map((i) => i.id);
+      if (ids.length) {
+        const own = await c.call<ExportValues>("/exchange-values", {
+          version: snapshot.version,
+          ids,
+          secure: true,
+          overrides: false,
+        });
+        data.variables.push(...own.variables);
+      }
+    }
+    const values = new Map(data.variables.map((v) => [v.id, v.rows]));
+    const source = {
+      ...snapshot,
+      overrides: data.overrides,
+      items: items
+        .filter((i) => !i.personal || selected.has(i.id))
+        .map((i) => ({
+          ...i,
+          settings: {
+            ...i.settings,
+            variables: values.get(i.id) ?? i.settings.variables,
+          },
+        })),
+    };
+    store(source);
+    analyze(valueChoices, true, plan, settings, source);
+  }
   function analyze(
     choices: Decisions,
     start = false,
     changes = plan,
     options = settings,
+    input = loaded ?? snapshot,
   ) {
     if (start) filterRequest("");
-    const source = resolved(snapshot, changes);
+    const source = resolved(input, changes);
     const selection = new Set(
       [...selected].filter((id) => !changes.omitted.has(id)),
     );
@@ -389,10 +469,29 @@ export function ExportFlow({
                   const format = v as ExportOptions["format"];
                   const publishing =
                     format.startsWith("OpenAPI") || format === "Swagger UI ZIP";
+                  const next = new Set(picked);
+                  for (const item of items)
+                    if (item.settings.model) {
+                      if (
+                        format === nativeFormat &&
+                        (!item.parent || next.has(item.parent))
+                      )
+                        next.add(item.id);
+                      else if (format !== nativeFormat) next.delete(item.id);
+                    }
+                  mark(next);
+                  setResult(undefined);
+                  store(undefined);
                   exportOptions(
                     publishing
-                      ? { format, omit: [], strategy: initial.strategy }
-                      : { format },
+                      ? {
+                          format,
+                          omit: [],
+                          strategy: initial.strategy,
+                          secure: false,
+                          overrides: false,
+                        }
+                      : { format, secure: false, overrides: false },
                   );
                 })}
               </label>
@@ -405,6 +504,36 @@ export function ExportFlow({
                 reset();
                 inspect(on);
               })}
+
+              {snapshot.owner &&
+                (settings.format.startsWith("OpenAPI") ||
+                  settings.format === "Swagger UI ZIP") &&
+                check("Include Secure values", !!settings.secure, (secure) => {
+                  exportOptions({ secure });
+                })}
+              {!settings.format.startsWith("OpenAPI") &&
+                settings.format !== "Swagger UI ZIP" && (
+                  <>
+                    {(snapshot.owner ||
+                      items.some((i) => i.personal && selected.has(i.id))) &&
+                      check(
+                        "Include Secure values",
+                        !!settings.secure,
+                        (secure) => {
+                          exportOptions({ secure });
+                        },
+                      )}
+                    {(settings.format === nativeFormat ||
+                      settings.format.endsWith("Environment")) &&
+                      check(
+                        "Include my personal overrides",
+                        !!settings.overrides,
+                        (overrides) => {
+                          exportOptions({ overrides });
+                        },
+                      )}
+                  </>
+                )}
               {settings.format !== nativeFormat && (
                 <label>
                   {tr("JSON comments")}{" "}
@@ -643,6 +772,7 @@ export function ExportFlow({
           disabled={busy || !reviewing}
           onClick={() => {
             setResult(undefined);
+            store(undefined);
             block(undefined);
             revise(emptyReview());
             setApplied(false);
@@ -657,6 +787,12 @@ export function ExportFlow({
           disabled={busy || !!blocked || (result ? unreviewed : !selected.size)}
           onClick={() => {
             if (result) task(save);
+            else if (
+              settings.secure ||
+              settings.overrides ||
+              items.some((i) => i.personal && selected.has(i.id))
+            )
+              task(reviewSelection);
             else analyze(valueChoices, true);
           }}
         >

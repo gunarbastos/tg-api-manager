@@ -32,6 +32,8 @@ export function view(a: Access, r: Result | null) {
       bytes: t.bytes,
     })),
   };
+  if (r.unmasked && a.visibility !== "Original content")
+    return { ...metadata, headers: [] };
   if (a.visibility === "Metadata only") return metadata;
   const content = {
     status,
@@ -93,7 +95,11 @@ export function base64(data: Uint8Array) {
 }
 export async function range(c: Client, t: Tab, a: Access, args: Args) {
   const r = t.result;
-  if (!r || a.visibility === "Metadata only")
+  if (
+    !r ||
+    (r.unmasked && a.visibility !== "Original content") ||
+    a.visibility === "Metadata only"
+  )
     throw Error("Response content unavailable.");
   const offset = Number(args.offset ?? 0),
     length = Math.min(24576, Number(args.limit ?? 8192));

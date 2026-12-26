@@ -3322,3 +3322,252 @@ void test("personal snippets, shared snippets and package revisions are scoped a
   );
   assert.equal((await packages({ action: "list" }, charlie)).statusCode, 404);
 });
+
+void test("Vault destinations use the final origin, scoped identities and personal choices", async (t) => {
+  const { alice, bob, charlie, post, path, save, list, db, version } =
+    await sharedFixture(t);
+  const echo = echoService().listen(0, "127.0.0.1");
+  await once(echo, "listening");
+  const address = echo.address();
+  assert.ok(address && typeof address !== "string");
+  const authority = "127.0.0.1:" + String(address.port);
+  const origin = "http://" + authority;
+  const original = process.env.TGAM_PRIVATE_TARGETS;
+  process.env.TGAM_PRIVATE_TARGETS = authority;
+  let received = 0;
+  echo.on("request", () => {
+    received++;
+  });
+  t.after(() => {
+    echo.close();
+    if (original === undefined) delete process.env.TGAM_PRIVATE_TARGETS;
+    else process.env.TGAM_PRIVATE_TARGETS = original;
+  });
+  const endpoint = path + "/destinations";
+  type List = import("../../../../common/api/rest.js").DestinationList;
+  const other = (await list(alice)).find((w) => w.name === "Empty Workspace");
+  assert.ok(other);
+  const a = randomUUID(),
+    b = randomUUID();
+  const create = await post(
+    endpoint,
+    {
+      action: "save",
+      list: {
+        name: "Orders",
+        id: "",
+        revision: 0,
+        origins: ["https://example.org"],
+      },
+    },
+    alice,
+  );
+  assert.equal(create.statusCode, 200, create.body);
+  const named = create.json<{ lists: List[] }>().lists[0];
+  assert.ok(named);
+  assert.equal(
+    (await post(endpoint, { action: "list" }, charlie)).statusCode,
+    404,
+  );
+  const collection = newItem("collection", null, "Destination checks");
+  collection.settings.destinationList = named.id;
+  collection.settings.variables = [
+    { ...field("alpha", a), secure: true },
+    { ...field("beta", b), secure: true },
+    field("alias", "{{vault:beta}}"),
+  ];
+  const root = await save(collection);
+  let folder = await save(newItem("folder", root.id, "Inherit"));
+  const item = newItem("request", folder.id, "Echo");
+  item.request.base = origin + "/echo";
+  item.settings.headers = [
+    field("X-A", "{{vault:alpha}}"),
+    field("X-B", "{{alias}}"),
+  ];
+  const send = (cookie = alice, extra: object = {}) =>
+    post(
+      path + "/execute",
+      { item, environment: null, timeout: 3, ...extra },
+      cookie,
+    );
+  const warning = async (cookie = alice) => {
+    const r = await send(cookie);
+    assert.equal(r.statusCode, 200, r.body);
+    const data = r.json<{ unfamiliar: true; stamp: string; confirm: string }>();
+    assert.ok(data.unfamiliar, r.body);
+    assert.ok(
+      data.confirm.includes(origin) &&
+        data.confirm.includes("alpha") &&
+        data.confirm.includes("beta"),
+    );
+    assert.ok(!r.body.includes(a) && !r.body.includes(b));
+    return data.stamp;
+  };
+  const stamp = await warning();
+  assert.equal(received, 0);
+  assert.equal((await send(charlie)).statusCode, 404);
+  const onceResponse = await send(alice, {
+    destinationChoice: { stamp, remember: false },
+  });
+  assert.equal(onceResponse.json<Result>().status, 200, onceResponse.body);
+  assert.ok(!onceResponse.body.includes(a) && !onceResponse.body.includes(b));
+  assert.match(onceResponse.body, /redacted/);
+  await warning();
+  const remembered = await send(alice, {
+    destinationChoice: { stamp, remember: true },
+  });
+  assert.equal(remembered.json<Result>().status, 200);
+  assert.equal((await send()).json<Result>().status, 200);
+  await warning(bob);
+  const status = (
+    await post(
+      "/workspaces/" + other.id + "/rest/destinations",
+      { action: "list" },
+      alice,
+    )
+  ).json<{ lists: List[]; remembered: number }>();
+  assert.deepEqual(status, { lists: [], remembered: 0 });
+  await post(endpoint, { action: "reset" }, alice);
+  await warning();
+  const edit = await post(
+    endpoint,
+    { action: "save", list: { ...named, origins: [origin] } },
+    bob,
+  );
+  assert.equal(edit.statusCode, 200, edit.body);
+  assert.equal((await send()).json<Result>().status, 200);
+  assert.equal(
+    (await post(endpoint, { action: "save", list: named }, bob)).statusCode,
+    409,
+  );
+  folder.settings.familiar = ["https://other.invalid"];
+  folder = await save(folder);
+  await warning();
+  folder.settings.familiar = [];
+  folder = await save(folder);
+  const full = await send(alice, { showSecrets: true });
+  assert.ok(full.body.includes(a) && full.body.includes(b));
+  const alpha = root.settings.variables[0],
+    beta = root.settings.variables[1];
+  assert.ok(alpha && beta);
+  alpha.familiar = ["https://custom.invalid"];
+  beta.familiar = [];
+  await save(root);
+  const custom = (await send()).json<{ confirm: string }>();
+  assert.match(custom.confirm, /alpha/);
+  assert.doesNotMatch(custom.confirm, /beta/);
+  const count = received;
+  item.settings.headers = [field("X-A", "{{vault?:alpha}}")];
+  assert.equal((await send()).statusCode, 400);
+  item.settings.headers = [
+    field("X-A", "{{vault#" + randomUUID() + ":alpha}}"),
+  ];
+  assert.equal((await send()).statusCode, 400);
+  assert.equal(received, count);
+  item.settings.headers = [field("X-A", "{{vault:alpha}}")];
+  const scripted = {
+    id: randomUUID(),
+    version: await version(),
+    hooks: false,
+    nested: "inline",
+    shared: root.settings.variables,
+    temporary: [],
+    literal: false,
+  };
+  assert.match((await send(alice, { script: scripted })).body, /Unfamiliar/);
+  // An approval for the original target cannot authorize a rewritten URL.
+  const approved = (await send(alice, { script: scripted })).json<{
+    stamp: string;
+  }>();
+  item.request.base = "https://changed.invalid/api";
+  const changed = await send(alice, {
+    script: scripted,
+    destinationChoice: { stamp: approved.stamp, remember: true },
+  });
+  assert.match(changed.body, /changed\.invalid/);
+  assert.equal(received, count);
+
+  // Remove membership in the interval between the first send and a 307.
+  item.request.base = origin + "/redirect";
+  item.settings.headers = [field("X-B", "{{vault:beta}}")];
+  echo.removeAllListeners("request");
+  echo.on("request", (_req, res) => {
+    received++;
+    void db
+      .query(
+        "DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=(SELECT id FROM users WHERE username='bob')",
+        [path.split("/")[2]],
+      )
+      .then(
+        () => {
+          res.writeHead(307, { location: "/again" }).end();
+        },
+        () => res.destroy(),
+      );
+  });
+  const revoked = await send(bob);
+  assert.equal(revoked.statusCode, 404, revoked.body);
+  assert.equal(received, count + 1);
+  assert.equal((await send(bob)).statusCode, 404);
+});
+
+void test("Exchange enforces ownership, separates overrides and encrypts undo", async (t) => {
+  const { get, post, db, alice, bob, path, version } = await sharedFixture(t);
+  const shared = randomUUID(),
+    mine = randomUUID(),
+    own = randomUUID();
+  const id = randomUUID();
+  const item = {
+    ...newItem("environment", null, "Shared vault"),
+    position: 0,
+    id,
+  };
+  item.settings.variables = [{ ...field("key"), secure: true }];
+  const incoming = {
+    label: "Vault import",
+    version: await version(),
+    changes: [item],
+    links: [{ uid: "environment", id, base: item, source: "external" }],
+    remove: [],
+    variableEdits: [{ id, key: "key", secure: true, value: shared }],
+    overrides: [{ environment: id, key: "key", value: mine, revision: 0 }],
+  };
+  const imported = await post(path + "/exchange", incoming, bob);
+  assert.equal(imported.statusCode, 200, imported.body);
+  const priv = {
+    ...newItem("environment", null, "Private credentials"),
+    personal: true,
+  };
+  priv.settings.variables = [{ ...field("key", own), secure: true }];
+  const saved = await post(path + "/personal-environments", priv, bob);
+  assert.equal(saved.statusCode, 200, saved.body);
+  const privateId = saved.json<Item>().id;
+  const exportAs = async (cookie: string, ids: string[], secure = true) =>
+    post(
+      path + "/exchange-values",
+      { version: await version(), ids, secure, overrides: true },
+      cookie,
+    );
+  assert.equal((await exportAs(bob, [id])).statusCode, 403);
+  const member = await exportAs(bob, [id], false);
+  assert.ok(member.body.includes(mine) && !member.body.includes(shared));
+  const owner = await exportAs(alice, [id]);
+  assert.ok(owner.body.includes(shared) && !owner.body.includes(mine));
+  assert.ok((await exportAs(bob, [privateId])).body.includes(own));
+  assert.equal((await exportAs(alice, [privateId])).statusCode, 404);
+  const records = await db.query(
+    "SELECT settings FROM rest_items UNION ALL SELECT base FROM import_links UNION ALL SELECT snapshot FROM import_log",
+  );
+  const recorded =
+    JSON.stringify(records.rows) + (await get(path + "/exchange", alice)).body;
+  for (const value of [shared, mine, own]) assert.ok(!recorded.includes(value));
+  const latest = (await get(path + "/imports", bob)).json<
+    { id: string }[]
+  >()[0];
+  assert.ok(latest);
+  const undo = path + "/imports/" + latest.id + "/undo";
+  assert.equal((await post(undo, {}, alice)).statusCode, 403);
+  const rolledBack = await post(undo, {}, bob);
+  assert.equal(rolledBack.statusCode, 200, rolledBack.body);
+  assert.equal((await get(path + "/items/" + id, bob)).statusCode, 404);
+});

@@ -397,6 +397,7 @@ export class Runtime {
             };
             const c = new Client(w, this.session.user);
             c.automation = {
+              original: a.visibility === "Original content",
               run: crypto.randomUUID(),
               signal,
               review,
@@ -575,7 +576,6 @@ export class Runtime {
         const scope = await saved();
         const { id, revision: version } = scope;
         if (version !== args.revision) throw Error("Stale saved revision.");
-        if (scope.kind === "request") throw Error("Choose a variable scope.");
         const key = String(args.key);
         const row = scope.settings.variables.find((v) => v.key === key);
         const target = JSON.stringify([w, id, key]);

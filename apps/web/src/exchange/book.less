@@ -484,3 +484,35 @@
     }
   }
 }
+.import-variables {
+  fieldset {
+    margin: 0 0 12px;
+    min-width: 0;
+  }
+  .import-variable {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    > :first-child {
+      flex: 1 1 130px;
+      overflow-wrap: anywhere;
+    }
+    small {
+      display: block;
+      opacity: 0.8;
+    }
+    input:not([type="checkbox"]),
+    select {
+      width: 150px;
+      max-width: 100%;
+    }
+    .import-value {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+  }
+}

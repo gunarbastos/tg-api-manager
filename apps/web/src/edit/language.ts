@@ -3,7 +3,7 @@ import { parse, type AnyNode } from "acorn";
 import { parseDocument } from "yaml";
 import { jsonComments } from "../../../../common/api/json";
 import type { Phase } from "../../../../common/api/rest";
-import type { Variables } from "./assist";
+import { matchesReference, type Variables } from "./assist";
 import type { Diagnostic } from "@codemirror/lint";
 import { options } from "./options";
 export const languages = [
@@ -326,7 +326,7 @@ export function diagnostics(
   if (vars)
     for (const m of template.matchAll(/\{\{([^{}]+)\}\}/g)) {
       const name = m[1]?.trim(),
-        matches = vars.filter((v) => v.key === name),
+        matches = matchesReference(vars, name),
         active = matches.filter((v) => !v.disabled);
       if (!active.length)
         push(

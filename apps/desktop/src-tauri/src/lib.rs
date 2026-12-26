@@ -354,7 +354,8 @@ fn route(method: &str, path: &str) -> bool {
             | (
                 "POST",
                 [
-                    "connections"
+                    "destinations"
+                    | "connections"
                     | "validate"
                     | "items"
                     | "personal"
@@ -371,6 +372,7 @@ fn route(method: &str, path: &str) -> bool {
                     | "execute"
                     | "oauth"
                     | "oauth-config"
+                    | "exchange-values"
                     | "exchange"
                     | "swagger-dismissals"
                     | "transfer",
@@ -459,6 +461,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         headers.push(("X-TGAM-User".into(), user.clone()));
     }
     let req = Request {
+        recheck: None,
         cookies: None,
         connection: None,
         negotiate: None,
@@ -484,7 +487,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         } else {
             body.to_string()
         },
-        headers,
+        headers: headers.clone(),
         verify: true,
     };
     let response = transport::api(req, &cancel);
@@ -668,9 +671,19 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         drop(lock);
         return oauth::run(d, label, data, &data_out, None, &cancel);
     }
+    if execution && data_out["unfamiliar"] == true {
+        return Ok(json!({"status":200,"data":data_out}));
+    }
     if execution {
         let mut request: Request =
             serde_json::from_value(data_out.clone()).map_err(|_| "Invalid prepared request.")?;
+        if let Some(stamp) = data_out["accessStamp"].as_str().filter(|s| !s.is_empty()) {
+            request.recheck = Some(Box::new(Request::access_check(
+                format!("{url}/api{}", path.replace("/execute", "/recheck")),
+                headers,
+                json!({"stamp":stamp}).to_string(),
+            )));
+        }
         request.negotiate = data_out.get("negotiate").cloned();
         if let Some(rows) = body.get("localCookies") {
             request.cookies =

@@ -1559,3 +1559,24 @@ test("GraphQL request JSON, operation selection and detached request copies", ()
   );
   assert.equal(JSON.parse(wire.body).variables.n, 1);
 });
+
+test("Vault templates stay opaque across synchronous phases and setSecure stores a response", () => {
+  const [before, after] = run(
+    'tgam.request.headers.set("X-Proof",tgam.resolve("{{vault:proof}}"));',
+    'tgam.assert(tgam.request.headers.get("X-Proof")==="[redacted]"); tgam.workspace.setSecure("captured",tgam.response.json().id);',
+    (p) => {
+      p.parents[0].settings.variables.push({
+        ...field("proof", "disposable"),
+        secure: true,
+      });
+    },
+  );
+  assert.equal(before.failure, undefined);
+  assert.equal(
+    before.headers.find((h) => h.key === "X-Proof").value,
+    "{{vault:proof}}",
+  );
+  assert.equal(after.failure, undefined);
+  assert.equal(after.changes[0].after.secure, true);
+  assert.equal(after.changes[0].after.value, "42");
+});

@@ -1,3 +1,5 @@
+import { Policy } from "./Destinations";
+import { Modal } from "./controls";
 import { Visualizations, visualizations } from "./visualizer";
 import { GraphqlBody } from "./GraphqlBody";
 import { resultText } from "./script-results";
@@ -35,6 +37,7 @@ export function Rows({
   change,
   params = false,
   variables = false,
+  destinations = [],
   savedVariables = [],
   personalEnvironment = false,
   personal,
@@ -44,10 +47,12 @@ export function Rows({
   change: (rows: Field[]) => void;
   params?: boolean;
   variables?: boolean;
+  destinations?: import("../../../common/api/rest").DestinationList[];
   savedVariables?: Field[];
   personalEnvironment?: boolean;
   personal?: (key: string) => ReactNode;
 }) {
+  const [policy, configure] = useState<number | null>(null);
   const [revealed, reveal] = useState<string | null>(null);
   function secureInput(row: Field) {
     const saved = savedVariables.find((v) =>
@@ -131,10 +136,19 @@ export function Rows({
                         )
                           return;
                         reveal(null);
-                        update(i, {
+                        const changed = {
+                          ...r,
                           secure: !r.secure,
                           secureId: r.secureId ?? crypto.randomUUID(),
-                        });
+                        };
+                        if (r.secure) {
+                          delete changed.vaultSource;
+                          if (changed.valueType === "secret")
+                            changed.valueType = "default";
+                          delete changed.familiar;
+                          delete changed.destinationList;
+                        }
+                        change(rows.map((v, j) => (i === j ? changed : v)));
                       })();
                     }}
                   >
@@ -143,6 +157,45 @@ export function Rows({
                 )}
                 {variables && r.secure ? (
                   <>
+                    <button
+                      type="button"
+                      className="icon"
+                      title={tr("Destinations")}
+                      aria-label={tr("Destinations") + " " + r.key}
+                      onClick={() => {
+                        configure(i);
+                      }}
+                    >
+                      <Icon name="globe" />
+                    </button>
+                    {policy === i && (
+                      <Modal
+                        close={() => {
+                          configure(null);
+                        }}
+                      >
+                        <h2>
+                          {tr("Secure")} · {r.key}
+                        </h2>
+                        <Policy
+                          lists={destinations}
+                          value={r}
+                          change={(next) => {
+                            change(rows.map((v, j) => (i === j ? next : v)));
+                          }}
+                        />
+                        <footer>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              configure(null);
+                            }}
+                          >
+                            {tr("Done")}
+                          </button>
+                        </footer>
+                      </Modal>
+                    )}
                     <input
                       type={revealed === r.secureId ? "text" : "password"}
                       aria-label={tr("Value") + " " + String(i + 1)}
@@ -468,7 +521,7 @@ export function Auth({
       {(a.mode === "Basic" || a.mode === "API key") && (
         <label>
           {a.mode === "Basic" ? tr("Username") : tr("Key")}
-          <input
+          <Template
             value={a.key}
             onChange={(e) => {
               patch({ key: e.target.value });
@@ -497,7 +550,7 @@ export function Auth({
                 : a.mode === "API key"
                   ? tr("Value")
                   : tr("Token")}
-              <input
+              <Template
                 type={a.value.startsWith("{{") ? "text" : "password"}
                 value={a.value}
                 autoComplete="new-password"
@@ -653,15 +706,23 @@ export function Body({
 }
 export function ResponseView({
   client,
-  result,
+  result: masked,
   capture,
   report,
 }: {
   client?: Client;
   result: Result;
-  capture?: () => void;
+  capture?: (response: Result) => void;
   report?: Report | undefined;
 }) {
+  const [reveal, toggle] = useState<{ id: Result; on: boolean }>();
+  const show =
+    !!masked.inspection &&
+    (reveal?.id === masked ? reveal.on : account.showSecrets);
+  const result = useMemo(
+    () => (show ? { ...masked, ...masked.inspection, unmasked: true } : masked),
+    [masked, show],
+  );
   const language = useMemo(
     () =>
       responseLanguage(
@@ -675,7 +736,7 @@ export function ResponseView({
   const views = visualizations(report);
   const [choice, select] = useState<{ result: Result; tab: string }>();
   const tab =
-    choice?.result === result
+    choice?.result === masked
       ? choice.tab
       : language || account.response === "Formatted"
         ? "Body"
@@ -737,6 +798,17 @@ export function ResponseView({
               : ""}
         </small>
         <span className="pane-actions">
+          {masked.inspection && (
+            <button
+              className="mini"
+              aria-pressed={show}
+              onClick={() => {
+                toggle({ id: masked, on: !show });
+              }}
+            >
+              {tr(show ? "Hide" : "Reveal")}
+            </button>
+          )}
           {client && result.download && (
             <button
               className="mini"
@@ -749,7 +821,12 @@ export function ResponseView({
             </button>
           )}
           {capture && (
-            <button className="mini" onClick={capture}>
+            <button
+              className="mini"
+              onClick={() => {
+                capture(result);
+              }}
+            >
               <Icon name="bookmark" />
               {" " + tr("Save as example")}
             </button>
@@ -762,7 +839,7 @@ export function ResponseView({
             key={label}
             aria-pressed={tab === label}
             onClick={() => {
-              select({ result, tab: label });
+              select({ result: masked, tab: label });
             }}
           >
             <PaneIcon label={label} />
@@ -773,7 +850,7 @@ export function ResponseView({
           <button
             aria-pressed={tab === "Scripts"}
             onClick={() => {
-              select({ result, tab: "Scripts" });
+              select({ result: masked, tab: "Scripts" });
             }}
           >
             <PaneIcon label="Results" />
@@ -788,7 +865,7 @@ export function ResponseView({
           <button
             aria-pressed={tab === "Visualize"}
             onClick={() => {
-              select({ result, tab: "Visualize" });
+              select({ result: masked, tab: "Visualize" });
             }}
           >
             {tr("Visualize")}
@@ -801,7 +878,7 @@ export function ResponseView({
               key={k}
               aria-pressed={tab === k}
               onClick={() => {
-                select({ result, tab: k });
+                select({ result: masked, tab: k });
               }}
             >
               <PaneIcon label={k} />

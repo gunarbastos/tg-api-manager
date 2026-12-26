@@ -342,6 +342,27 @@ export async function smoke({
     () => document.documentElement.dataset.skin !== initialSkin,
     "settings skin preview",
   );
+  await navigateSettings("Destinations");
+  const listName = "Orders " + expected;
+  const workspaceLists =
+    '.settings [data-category="Destinations"] .origin-policy';
+  await wait(() => el(workspaceLists + " input"), "destination lists");
+  const namedList = () =>
+    [...document.querySelectorAll(workspaceLists + " option")].find(
+      (o) => o.textContent === listName,
+    );
+  if (!namedList()) {
+    input(workspaceLists + " input", listName);
+    const origins = el(workspaceLists + " textarea");
+    Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(origins, "https://unfamiliar.invalid");
+    origins.dispatchEvent(new Event("input", { bubbles: true }));
+    await click(workspaceLists + " button:enabled");
+    await wait(namedList, "saved workspace list");
+  }
+  const listId = namedList().value;
   await navigateSettings("Warnings");
   const prompt = el('.settings [data-category="Warnings"] input');
   const originalPrompt = prompt.checked;
@@ -1725,6 +1746,21 @@ export async function smoke({
       if (!el(".exchange .item-list").textContent.includes(api + " / Test"))
         throw Error("Missing environment path in import list for " + api);
     }
+    const reviewVariables = [
+      ...document.querySelectorAll(".exchange .review-views button"),
+    ].find((e) => e.textContent.trim() === "Variables");
+    if (!reviewVariables) throw Error("Missing Variables review");
+    reviewVariables.click();
+    const vars = await wait(
+      () => el(".exchange .import-variables"),
+      "variable review",
+    );
+    if (
+      !vars.textContent.includes("region") ||
+      !vars.textContent.includes("Model")
+    )
+      throw Error("Missing environment definitions");
+    await click(".exchange .review-views button:first-child");
     if (el(".exchange .tag")?.textContent === "Unchanged") {
       await click(".exchange footer button");
     } else await confirmExchange("Apply import");
@@ -2258,6 +2294,106 @@ export async function smoke({
       () => !el(".feedback-dialog") && valueField()?.type === "password",
       "cancel conversion",
     );
+    {
+      const key = "proof" + (desktop ? "Native" : "Server") + Date.now();
+      const proof = "private-echo-" + expected;
+      const index = [
+        ...document.querySelectorAll(".configuration [data-key-row]"),
+      ].findIndex((e) => e.value === key);
+      if (index < 0) {
+        await click(".configuration .add-row");
+        const last = await wait(
+          () =>
+            [
+              ...document.querySelectorAll(".configuration [data-key-row]"),
+            ].find((e) => !e.value),
+          "new variable",
+        );
+        const n = Number(last.dataset.keyRow) + 1;
+        input('.configuration [aria-label="Key ' + n + '"]', key);
+        await click('.configuration [aria-label="Secure ' + n + '"]');
+        input('.configuration [aria-label="Value ' + n + '"]', proof);
+        await click('.configuration [aria-label="Destinations ' + key + '"]');
+        const select = await wait(
+          () => el("dialog[open] .origin-policy select"),
+          "secure variable destinations",
+        );
+        for (const value of ["custom", "off", "inherit", listId]) {
+          select.value = value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          await wait(
+            () => select.value === value,
+            "destination choice " + value,
+          );
+        }
+        await click("dialog[open] footer button");
+        await click(".crumb .save:enabled");
+        await wait(() => el(".crumb .save:disabled"), "saved secure variable");
+      }
+      await openLab("1 · Create a product");
+      const urlField = '[aria-label="Request URL"]';
+      const before = el(urlField).value;
+      input(urlField, before + "?proof={{vault:" + key + "}}");
+      const testVault = async (choice) => {
+        const send = button("Send");
+        send.click();
+        if (choice) {
+          const accept = await wait(() => button(choice), "Vault " + choice);
+          const message = accept.closest("dialog").textContent;
+          if (!message.includes(key) || message.includes(proof))
+            throw Error("Unexpected destination details");
+          accept.click();
+        }
+        const { textContent: body } = await wait(
+          () => !send.isConnected && button("Send") && response(),
+          "protected response after " + (choice ?? "remembering"),
+        );
+        if (body.includes(proof) || !body.includes("[redacted]"))
+          throw Error("Unmasked Vault echo");
+      };
+      if (index < 0) {
+        await testVault("Send once");
+        await testVault("Remember for me");
+      }
+      await testVault();
+      // A template prefix must not prevent moving a selected literal.
+      const localKey = "moved" + Date.now();
+      const target = el(urlField);
+      input(urlField, before + "?proof=" + proof);
+      target.focus();
+      target.setSelectionRange(
+        target.value.length - proof.length,
+        target.value.length,
+      );
+      target.dispatchEvent(new Event("select", { bubbles: true }));
+      (
+        await wait(
+          () => el(".address button[title='Move to Vault']"),
+          "move selected text",
+        )
+      ).click();
+      const move = await wait(
+        () => el("dialog[open] select"),
+        "move destination",
+      );
+      const request = [...move.options].find((o) =>
+        o.textContent.includes("1 · Create a product"),
+      );
+      if (!request) throw Error("Missing request destination");
+      move.value = request.value;
+      move.dispatchEvent(new Event("change", { bubbles: true }));
+      input("dialog[open] input", localKey);
+      await click("dialog[open] footer button.primary:enabled");
+      await wait(
+        () =>
+          target.value.includes("{{vault:" + localKey + "}}") &&
+          target.dataset.reference === "secure",
+        "request variable replacement",
+      );
+      await testVault();
+      input(urlField, before);
+    }
+    await openLab("Scripting Lab");
     button("Scripts").click();
     (await wait(() => button("Script Libraries"), "library manager")).click();
     const libraryName = '[aria-label="Library name"]';

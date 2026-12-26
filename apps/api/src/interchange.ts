@@ -1,4 +1,15 @@
-import { unpack } from "./vault.js";
+import { personalDetail, savePersonal } from "./personal-environments.js";
+import {
+  associated,
+  openPersonal,
+  sealPersonal,
+  storeValue,
+} from "./personal.js";
+import type {
+  ExchangeRequest,
+  ExportValues,
+} from "../../../common/api/interchange.js";
+import { pack, prepareVariables, unpack } from "./vault.js";
 import type { PoolClient } from "pg";
 import type { OAuth } from "../../../common/api/oauth.js";
 import { newItem, type Item } from "../../../common/api/rest.js";
@@ -62,6 +73,74 @@ export async function snapshot(
     ],
   };
 }
+export async function exportValues(
+  c: Context,
+  master: Buffer,
+  r: ExchangeRequest | null,
+): Promise<ExportValues> {
+  if (
+    !r ||
+    !Array.isArray(r.ids) ||
+    r.ids.length > 10000 ||
+    r.ids.some((id) => typeof id !== "string" || !uuid.test(id)) ||
+    typeof r.secure !== "boolean" ||
+    typeof r.overrides !== "boolean"
+  )
+    invalid("Invalid export selection.");
+  if (r.version !== c.rights.version) conflict();
+  const ids = new Set(r.ids);
+  const variables: ExportValues["variables"] = [];
+  const { db, w, user } = c;
+  const shared = await db.query<Pick<Unit, "id" | "settings">>(
+    "SELECT id,settings FROM rest_items WHERE workspace_id=$1 AND id=ANY($2::uuid[])",
+    [w, r.ids],
+  );
+  for (const item of shared.rows) {
+    ids.delete(item.id);
+    if (!r.secure) continue;
+    if (!c.rights.owner && item.settings.variables.some((v) => v.secure))
+      throw new Problem(
+        "Only the workspace owner can export shared Secure values.",
+        403,
+      );
+    variables.push({
+      id: item.id,
+      rows: unpack(item.settings.variables, w, item.id, master),
+    });
+  }
+  for (const id of ids) {
+    const env = await personalDetail(c, master, id);
+    if (!env) throw new Problem("Environment unavailable.", 404);
+    variables.push({
+      id,
+      rows: env.settings.variables.map((v) =>
+        v.secure && !r.secure ? { ...v, value: "" } : v,
+      ),
+    });
+  }
+  const overrides: ExportValues["overrides"] = [];
+  if (r.overrides) {
+    const result = await db.query<{
+      environment: string | null;
+      key: string;
+      sealed: Buffer;
+    }>(
+      "SELECT environment,key,sealed FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND (environment IS NULL OR environment=ANY($3::uuid[]))",
+      [w, user, r.ids],
+    );
+    for (const { environment, key, sealed } of result.rows)
+      overrides.push({
+        environment,
+        key,
+        value: openPersonal(
+          master,
+          associated(w, user, environment, key),
+          sealed,
+        ),
+      });
+  }
+  return { variables, overrides };
+}
 function invalid(message: string): never {
   throw new Problem(message);
 }
@@ -69,10 +148,12 @@ async function write(
   c: Context,
   old: Snapshot,
   plan: ImportPlan,
+  master: Buffer,
   undo = false,
 ) {
   const { db, w, user, rights } = c;
   const { changes, remove, links } = plan;
+  const edits = Map.groupBy(plan.variableEdits ?? [], (v) => v.id);
   const prior = new Map(old.items.map((i) => [i.id, i]));
   const next = new Map(prior);
   const affected = new Set([...changes.map((i) => i.id), ...remove]);
@@ -113,36 +194,49 @@ async function write(
     if (!undo && (prev?.revision ?? 0) !== i.revision) conflict();
     if (i.kind !== "oauth") validate(i as Item);
     if (!undo && i.kind !== "oauth") {
-      // Interchange receives placeholders. Carry protected values through
-      // unrelated edits without accepting ciphertext or a downgrade.
-      const protectedRows =
-        prev?.settings.variables.filter((v) => v.secure) ?? [];
-      const variables = i.settings.variables;
+      const previous = prev?.settings.variables ?? [];
+      const decisions = new Map(edits.get(i.id)?.map((e) => [e.key, e]));
+      const rows = i.settings.variables;
       if (
-        variables.some(
-          (v) =>
-            "sealed" in v ||
-            (v.secure &&
-              (v.value !== "" ||
-                !protectedRows.some(
-                  (old) => old.secureId === v.secureId && old.key === v.key,
-                ))),
-        ) ||
-        protectedRows.some(
-          (old) =>
-            !variables.some(
-              (v) =>
-                v.secure && v.secureId === old.secureId && v.key === old.key,
-            ),
+        rows.some((v) => "sealed" in v) ||
+        previous.some(
+          (old) => old.secure && !rows.some((v) => v.key === old.key),
         )
       )
-        invalid("Edit secure variables in the variable editor.");
-      i.settings.variables = variables.map((v) =>
-        v.secure
-          ? (protectedRows.find((old) => old.secureId === v.secureId) ??
-            conflict())
-          : v,
-      );
+        invalid("Invalid Secure variable.");
+      for (const row of rows) {
+        const old = previous.find((v) => v.key === row.key);
+        const change = decisions.get(row.key);
+        if (change) {
+          if (
+            typeof change.secure !== "boolean" ||
+            (change.value !== undefined && !isText(change.value, 65536))
+          )
+            invalid("Invalid variable choice.");
+          row.value =
+            change.value ??
+            (old ? unpack([old], w, i.id, master)[0]?.value : "") ??
+            "";
+          row.secure = change.secure;
+          if (old?.secureId) row.secureId = old.secureId;
+          else delete row.secureId;
+          delete row.hasValue;
+          delete row.raw;
+        } else if (row.secure || old?.secure) {
+          if (
+            !row.secure ||
+            row.value !== "" ||
+            !old?.secure ||
+            row.secureId !== old.secureId
+          )
+            invalid("Review secure variables before import.");
+          Object.assign(row, unpack([old], w, i.id, master)[0]);
+          delete row.hasValue;
+        } else if (row.secureId) invalid("Invalid variable identity.");
+      }
+      await prepareVariables(db, w, master, i as Item, prev);
+      validate(i as Item);
+      i.settings.variables = pack(rows, w, i.id, master);
     }
     next.set(i.id, i);
   }
@@ -229,6 +323,25 @@ async function write(
     );
   }
   for (const l of links) {
+    if (!undo && l.base) {
+      const protectedKeys = new Set(
+        next
+          .get(l.id)
+          ?.settings.variables.filter((v) => v.secure)
+          .map((v) => v.key),
+      );
+      l.base.settings.variables = l.base.settings.variables.map((v) =>
+        protectedKeys.has(v.key)
+          ? {
+              key: v.key,
+              enabled: v.enabled,
+              description: v.description,
+              value: "",
+              secure: true,
+            }
+          : v,
+      );
+    }
     if (
       !undo &&
       l.base?.settings.variables.some(
@@ -256,7 +369,24 @@ async function write(
       [w, JSON.stringify(links)],
     );
 }
-export async function applyImport(c: Context, plan: ImportPlan | null) {
+interface Reverse extends ImportPlan {
+  unlink: string[];
+  created?: string[];
+  personal?: {
+    key: string;
+    environment: string | null;
+    revision: number;
+    prior: string | null;
+  }[];
+}
+function undoKey(c: Context, version: number) {
+  return Buffer.from(JSON.stringify(["exchange", c.w, version]));
+}
+export async function applyImport(
+  c: Context,
+  plan: ImportPlan | null,
+  master: Buffer,
+) {
   if (!plan || plan.version !== c.rights.version) conflict();
   if (
     !validTree(plan) ||
@@ -267,7 +397,22 @@ export async function applyImport(c: Context, plan: ImportPlan | null) {
     !plan.changes.every((i: unknown) => !!i && typeof i === "object") ||
     !plan.links.every((l: unknown) => !!l && typeof l === "object") ||
     !plan.remove.every((id) => typeof id === "string" && uuid.test(id)) ||
-    !(plan.changes.length || plan.remove.length || plan.links.length) ||
+    ![
+      plan.variableEdits ?? [],
+      plan.overrides ?? [],
+      plan.privateEnvironments ?? [],
+    ].every(
+      (a) =>
+        Array.isArray(a) &&
+        a.every((x: unknown) => !!x && typeof x === "object"),
+    ) ||
+    !(
+      plan.changes.length ||
+      plan.remove.length ||
+      plan.links.length ||
+      plan.overrides?.length ||
+      plan.privateEnvironments?.length
+    ) ||
     plan.changes.length + plan.remove.length > 10000 ||
     plan.links.length > 10000
   )
@@ -275,7 +420,9 @@ export async function applyImport(c: Context, plan: ImportPlan | null) {
   const previous = await snapshot(c, true);
   const ids = new Set([...plan.changes.map((i) => i.id), ...plan.remove]);
   const touched = new Set(plan.links.map((l) => l.id));
-  const reverse = {
+  const reverse: Reverse = {
+    version: previous.version,
+    label: plan.label,
     changes: previous.items.filter((i) => ids.has(i.id)),
     remove: plan.changes
       .filter((i) => !previous.items.some((b) => b.id === i.id))
@@ -283,10 +430,55 @@ export async function applyImport(c: Context, plan: ImportPlan | null) {
     links: previous.links.filter((l) => touched.has(l.id)),
     unlink: [...touched],
   };
-  await write(c, previous, plan);
+  await write(c, previous, plan, master);
+  const privateIds = new Map<string, string>();
+  for (const env of plan.privateEnvironments ?? []) {
+    if (!env.personal || env.kind !== "environment" || !uuid.test(env.id))
+      invalid("Invalid private environment.");
+    const saved = await savePersonal(c, master, {
+      ...env,
+      kind: "environment",
+      id: "",
+      revision: 0,
+    });
+    if (!saved) conflict();
+    privateIds.set(env.id, saved.id);
+    (reverse.created ??= []).push(saved.id);
+  }
+  for (const entry of plan.overrides ?? []) {
+    const environment =
+      entry.environment === null
+        ? null
+        : (privateIds.get(entry.environment) ?? entry.environment);
+    if (environment !== null && !uuid.test(environment))
+      invalid("Invalid override.");
+    const old = await c.db.query<{ sealed: Buffer }>(
+      "SELECT sealed FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND environment IS NOT DISTINCT FROM $3 AND key=$4",
+      [c.w, c.user, environment, entry.key],
+    );
+    await storeValue(c.db, master, c.w, c.user, { ...entry, environment });
+    (reverse.personal ??= []).push({
+      environment,
+      key: entry.key,
+      revision: entry.revision + 1,
+      prior: old.rows[0]?.sealed.toString("base64") ?? null,
+    });
+  }
   await c.db.query(
     "INSERT INTO import_log(workspace_id,actor,label,version,snapshot) VALUES($1,$2,$3,$4,$5)",
-    [c.w, c.user, plan.label, previous.version + 1, reverse],
+    [
+      c.w,
+      c.user,
+      plan.label,
+      previous.version + 1,
+      {
+        encrypted: sealPersonal(
+          master,
+          undoKey(c, previous.version + 1),
+          JSON.stringify(reverse),
+        ).toString("base64"),
+      },
+    ],
   );
   await c.db.query(
     "UPDATE import_log SET snapshot=NULL WHERE workspace_id=$1 AND version<$2",
@@ -294,12 +486,12 @@ export async function applyImport(c: Context, plan: ImportPlan | null) {
   );
   return { version: previous.version + 1 };
 }
-export async function undoImport(c: Context, id: string) {
+export async function undoImport(c: Context, id: string, master: Buffer) {
   if (!uuid.test(id)) invalid("Invalid import record.");
   const {
     rows: [log],
   } = await c.db.query<{
-    snapshot: ImportPlan & { unlink: string[] };
+    snapshot: Reverse | { encrypted: string };
     actor: string;
   }>(
     "SELECT snapshot,actor FROM import_log WHERE workspace_id=$1 AND id=$2 AND version=$3 AND NOT undone",
@@ -312,11 +504,50 @@ export async function undoImport(c: Context, id: string) {
     );
   if (!c.rights.owner && log.actor !== c.user)
     throw new Problem("Only the importer or workspace owner can undo.", 403);
+  const reverse =
+    "encrypted" in log.snapshot
+      ? (JSON.parse(
+          openPersonal(
+            master,
+            undoKey(c, c.rights.version),
+            Buffer.from(log.snapshot.encrypted, "base64"),
+          ),
+        ) as Reverse)
+      : log.snapshot;
+  if (
+    (reverse.personal?.length || reverse.created?.length) &&
+    log.actor !== c.user
+  )
+    throw new Problem("Only the importer can undo personal changes.", 403);
+  for (const v of reverse.personal ?? []) {
+    const where =
+      " WHERE workspace_id=$1 AND user_id=$2 AND environment IS NOT DISTINCT FROM $3 AND key=$4 AND revision=$5";
+    const params = [c.w, c.user, v.environment, v.key, v.revision];
+    const deleted =
+      v.prior === null
+        ? await c.db.query("DELETE FROM personal_values" + where, params)
+        : await c.db.query(
+            "UPDATE personal_values SET sealed=$6,revision=revision+1" + where,
+            [...params, Buffer.from(v.prior, "base64")],
+          );
+    if (!deleted.rowCount) conflict();
+  }
+  for (const id of reverse.created ?? []) {
+    if (
+      !(
+        await c.db.query(
+          "DELETE FROM personal_environments WHERE workspace_id=$1 AND user_id=$2 AND id=$3 AND revision=1",
+          [c.w, c.user, id],
+        )
+      ).rowCount
+    )
+      conflict();
+  }
   await c.db.query(
     "DELETE FROM import_links WHERE workspace_id=$1 AND id=ANY($2::uuid[])",
-    [c.w, log.snapshot.unlink],
+    [c.w, reverse.unlink],
   );
-  await write(c, await snapshot(c, true), log.snapshot, true);
+  await write(c, await snapshot(c, true), reverse, master, true);
   await c.db.query(
     "UPDATE import_log SET undone=true,snapshot=NULL WHERE id=$1",
     [id],

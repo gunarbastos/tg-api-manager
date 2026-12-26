@@ -514,6 +514,7 @@ impl Context<'_> {
                 return Err(EXPIRED.into());
             }
             Request {
+                recheck: None,
                 cookies: None,
                 connection: None,
                 negotiate: None,
@@ -632,6 +633,7 @@ impl Context<'_> {
         }
         let res = transport::oauth(
             Request {
+                recheck: None,
                 cookies: None,
                 connection: None,
                 negotiate: None,
@@ -1072,7 +1074,14 @@ impl Context<'_> {
             .as_array()
             .ok_or("Missing destination policy.")?;
         let mut reasons = vec![];
-        if !familiar.is_empty() && !familiar.iter().any(|v| v == &origin) {
+        let pending = prepared["destinationWarning"]["confirm"].as_str();
+        if let Some(message) = pending {
+            reasons.push(message);
+        }
+        if prepared["checkedDestinations"] != true
+            && !familiar.is_empty()
+            && !familiar.iter().any(|v| v == &origin)
+        {
             reasons.push("Unfamiliar destination")
         }
         let deliberate_override = input["verify"] == false
@@ -1086,6 +1095,11 @@ impl Context<'_> {
         }
         let stamp = hash(&json!([self.stamp, origin, reasons, p.auto]).to_string());
         if !reasons.is_empty() && text(input, "confirmed") != stamp {
+            if pending.is_some() {
+                return Ok(Authorization::Confirm(
+                    json!({"unfamiliar":true,"destinationStamp":prepared["destinationWarning"]["stamp"],"confirm":reasons.join(" · "),"stamp":stamp}),
+                ));
+            }
             return Ok(Authorization::Confirm(
                 json!({"confirm":format!("{} — send OAuth token to {origin}?",reasons.join(" · ")),"stamp":stamp}),
             ));

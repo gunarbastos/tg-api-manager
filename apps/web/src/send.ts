@@ -1,3 +1,4 @@
+import { account } from "./account-preferences";
 import { cookieScope } from "./target-jar";
 import { beginConsole } from "./workspace-console";
 import { validResult } from "../../../common/api/script-results";
@@ -231,6 +232,7 @@ async function run(
     const fields = new Map(
       [
         ...parents.flatMap((p) => p.settings.variables),
+        ...item.settings.variables,
         ...(env?.settings.variables ?? []),
       ]
         .filter((f) => f.enabled)
@@ -465,11 +467,36 @@ async function run(
       update();
     }
   }
+  const secrets = new Set(
+    item.settings.variables
+      .filter((v) => v.secure && v.value)
+      .map((v) => v.value),
+  );
+  function safeText(text: string) {
+    for (const secret of secrets)
+      text = text.replaceAll(secret, secret.length < 10 ? "*" : "[redacted]");
+    return text;
+  }
+  function safeEvent(event: Outcome["events"][number]) {
+    if (!secrets.size || (!c.automation && account.originalConsole))
+      return event;
+    const safe = {
+      ...event,
+      source: safeText(event.source),
+      message: safeText(event.message),
+    };
+    if (event.result) {
+      const text = JSON.stringify(event.result);
+      if (text !== safeText(text))
+        safe.result = { type: "text", value: "[redacted]" };
+    }
+    return safe;
+  }
   let published = 0;
   async function serve({ call }: Suspension, childSignal: AbortSignal) {
     if (call.op === "events" && Array.isArray(call.payload)) {
       for (const event of call.payload as Outcome["events"]) {
-        logger.event(event);
+        logger.event(safeEvent(event));
         published++;
       }
       return true;
@@ -550,6 +577,9 @@ async function run(
         );
       }
       signal.throwIfAborted();
+      if (Array.isArray(out.shared))
+        for (const row of out.shared)
+          if (row.secure && row.value) secrets.add(row.value);
       if (Array.isArray(out.events)) {
         for (const event of out.events) {
           if (
@@ -576,12 +606,12 @@ async function run(
           )
             throw new RequestError(400, "Invalid script report.");
           if (published > 0) published--;
-          else logger.event(event);
-          report.events.push(event);
+          else logger.event(safeEvent(event));
+          report.events.push(safeEvent(event));
         }
       }
       if (typeof out.failure === "string")
-        throw new RequestError(400, out.failure);
+        throw new RequestError(400, safeText(out.failure));
       if (
         !Array.isArray(out.events) ||
         !Array.isArray(out.session) ||
@@ -615,6 +645,23 @@ async function run(
   }
   async function applyVariables(out: Outcome) {
     out.changes.push(...extra);
+    // Never silently persist copies of decrypted shared variables into
+    // unprotected rows. The user can choose plaintext storage explicitly.
+    const copied = out.changes.some(
+      ({ after }) =>
+        after && !after.secure && safeText(after.value) !== after.value,
+    );
+    if (
+      copied &&
+      (c.automation ||
+        !(await decide({
+          title: tr("Secure"),
+          message: tr("Saving will store this value in plaintext."),
+          accept: tr("Save"),
+          signal,
+        })))
+    )
+      throw new Cancelled();
     if (parent) {
       parent.outcome = out;
       return;
@@ -687,6 +734,8 @@ async function run(
       });
   }
   const request: Execution = {
+    inspectSecrets: !c.automation,
+    showSecrets: !!c.automation?.original,
     ...(env?.personal ? { personalRevision: env.revision } : {}),
     transfer: files.transfer,
     item,
@@ -700,13 +749,15 @@ async function run(
       await Promise.all(
         [...parents, ...(program.environment ? [program.environment] : [])].map(
           async (e) => {
-            if (e.settings.variables.some((v) => v.secure))
+            if (!c.automation && e.settings.variables.some((v) => v.secure))
               e.settings.variables = await c.call(
                 "/script-variables",
                 { id: e.id, revision: e.revision },
                 "POST",
                 signal,
               );
+            for (const v of e.settings.variables)
+              if (v.secure && v.value) secrets.add(v.value);
           },
         ),
       );
@@ -746,7 +797,7 @@ async function run(
         cleanup = false;
         if (!pre.skipped.rollback) await applyVariables(pre);
         report.skipped = {
-          reason: pre.skipped.reason,
+          reason: safeText(pre.skipped.reason),
           rollback: pre.skipped.rollback,
         };
         return;
@@ -792,9 +843,11 @@ async function run(
             }
           : {}),
         version: snapshot.version,
-        shared: [...parents, ...(env && !env.personal ? [env] : [])].flatMap(
-          (e) => e.settings.variables,
-        ),
+        shared: [
+          ...parents,
+          item,
+          ...(env && !env.personal ? [env] : []),
+        ].flatMap((e) => e.settings.variables),
         temporary: session.map(([k, v]) =>
           field(k, typeof v === "string" ? v : JSON.stringify(v)),
         ),
@@ -828,6 +881,7 @@ async function run(
         try {
           return await c.call<
             | Result
+            | import("../../../common/api/rest").DestinationWarning
             | Confirmation
             | Failure
             | { destination: string }
@@ -863,9 +917,33 @@ async function run(
           delete t.delivery;
         }
       };
+      delete request.destinationChoice;
       let result = await execute();
       let stamp: string | undefined;
       for (let round = 0; round < 5; round++) {
+        if ("unfamiliar" in result) {
+          if (request.destinationChoice)
+            throw new RequestError(
+              409,
+              "Destination or token changed. Review and send again.",
+            );
+          const answer = await choice(
+            c,
+            prompt,
+            signal,
+            result.confirm,
+            "Send once",
+            "Remember for me",
+          );
+          if (!answer) throw new Cancelled();
+          request.destinationChoice = {
+            stamp: result.destinationStamp ?? result.stamp,
+            remember: answer === 2,
+          };
+          if (result.destinationStamp) stamp = result.stamp;
+          result = await execute(stamp);
+          continue;
+        }
         if ("review" in result) {
           const a = c.automation;
           if (!a || (result.oauth && !a.oauth))
@@ -989,7 +1067,7 @@ async function run(
           report.firstAttempt = {
             status,
             elapsed: result.elapsed,
-            reason: out.verdict.reason,
+            reason: safeText(out.verdict.reason),
           };
           report.events.push({
             phase: "post",
@@ -1009,7 +1087,10 @@ async function run(
           request.script.temporary = out.temporary;
           continue;
         }
-        report.verdict = out.verdict;
+        report.verdict = {
+          ...out.verdict,
+          reason: safeText(out.verdict.reason),
+        };
         cleanup = false;
         await applyVariables(out);
       }
@@ -1024,7 +1105,8 @@ async function run(
         (err instanceof Error &&
           err.message === "Scripts cannot select local files."))
     ) {
-      const reason = err instanceof Error ? err.message : "Execution failed.";
+      const reason =
+        err instanceof Error ? safeText(err.message) : "Execution failed.";
       report.verdict = { status: "failure", reason };
       c.patch(t, { executionFailed: true, report: { ...report } });
     }

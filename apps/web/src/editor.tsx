@@ -1,7 +1,7 @@
 import { CookieManager } from "./CookieManager";
 import { Routing } from "./Connections";
 import { notice, tr, labelText } from "./i18n";
-import { muteWarning } from "./feedback";
+import { decide, muteWarning } from "./feedback";
 import { Compare } from "./edit/Compare";
 import { Code } from "./edit/Code";
 import { Hex } from "./edit/Hex";
@@ -330,7 +330,7 @@ export function Editor({
   };
   const related = c.publicationSaves(t);
   const tabs = request
-    ? ["Params", "Body", "Headers", "Authorization"]
+    ? ["Params", "Body", "Headers", "Authorization", "Variables"]
     : container
       ? ["Headers", "Authorization", "Variables", "Settings"]
       : ["Variables"];
@@ -342,9 +342,11 @@ export function Editor({
       {t.filePrompt && (
         <Modal close={() => t.filePrompt?.finish(0)}>
           <h2>
-            {t.filePrompt.accept === "Send original"
-              ? tr("Review JSON comments")
-              : tr("Review local files")}
+            {t.filePrompt.other === "Remember for me"
+              ? tr("Unfamiliar destination")
+              : t.filePrompt.accept === "Send original"
+                ? tr("Review JSON comments")
+                : tr("Review local files")}
           </h2>
           <p>{notice(t.filePrompt.message)}</p>
           {t.filePrompt.optOut && (
@@ -719,7 +721,7 @@ export function Editor({
                       ),
                     },
                     {
-                      name: "OAuth 2.0",
+                      name: "Destinations",
                       icon: "key",
                       content: <Familiar c={c} t={t} />,
                     },
@@ -755,6 +757,7 @@ export function Editor({
                   <Rows
                     key={t.key}
                     personal={override}
+                    destinations={c.library.destinations ?? []}
                     rows={s.variables}
                     savedVariables={t.saved?.settings.variables ?? []}
                     personalEnvironment={!!item.personal}
@@ -770,8 +773,22 @@ export function Editor({
           {request &&
             (t.result ? (
               <ResponseView
-                capture={() => {
-                  capture({ c, t }, true);
+                capture={(response) => {
+                  const current = t.result;
+                  if (!response.unmasked) {
+                    capture({ c, t }, true);
+                    return;
+                  }
+                  void decide({
+                    title: tr("Save as example"),
+                    message: tr(
+                      "This response may include secrets. Workspace members can read saved examples, and exports can include them.",
+                    ),
+                    accept: tr("Save as example"),
+                  }).then((accepted) => {
+                    if (accepted && t.result === current)
+                      capture({ c, t }, true, response);
+                  });
                 }}
                 key={t.key}
                 client={c}

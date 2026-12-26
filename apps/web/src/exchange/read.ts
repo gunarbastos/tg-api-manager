@@ -1,3 +1,4 @@
+import { portableReferences } from "./vault";
 import { validDatasets, validLibraries } from "../../../../common/api/scripts";
 import { scrubLegacyOAuth } from "./oauth";
 import { validate } from "./convert";
@@ -76,6 +77,17 @@ export function read(
           !str(d.source)
         )
           throw Error("Unsupported TGAM document.");
+        if (Array.isArray(d.overrides))
+          for (const v of d.overrides) {
+            const { key, value, environment } = obj(v);
+            if (
+              typeof key !== "string" ||
+              typeof value !== "string" ||
+              !(typeof environment === "string" || environment === null)
+            )
+              throw Error("Invalid personal override.");
+            (b.overrides ??= []).push({ key, value, environment });
+          }
         b.source = str(d.source);
         b.complete = d.complete === true && sources.length === 1;
         for (const v of d.items) {
@@ -160,6 +172,7 @@ export function read(
     )
       throw Error("Invalid definition in " + u.name);
   }
+  b.items = b.items.map((u) => portableReferences(u, true));
   return b;
 }
 function placeEnvironments(items: Unit[], candidates: Unit[]) {

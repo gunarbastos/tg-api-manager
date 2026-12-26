@@ -1,3 +1,5 @@
+import { vaultKey } from "../../../common/api/vault-references.js";
+import { inherited, lists, policyOrigins } from "./destinations.js";
 import { available } from "../../../common/api/environments.js";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -224,6 +226,7 @@ export async function resolveOAuth(
   // Never expand a private request override into browser URLs or provider metadata.
   const values = new Map<string, string>();
   const secure = new Set<string>();
+  const definitions = new Map<string, Field>();
   for (const source of [
     tree.find((e) => e.kind === "workspace"),
     ...chain,
@@ -231,6 +234,7 @@ export async function resolveOAuth(
   ])
     for (const f of source?.settings.variables ?? [])
       if (f.enabled) {
+        definitions.set(f.key, f);
         values.set(f.key, f.value);
         if (f.secure) secure.add(f.key);
         else secure.delete(f.key);
@@ -304,7 +308,9 @@ export async function resolveOAuth(
   for (const key of credentialKeysFor(c.grant)) {
     const ref = c.credentialRefs[key];
     if (!ref) continue;
-    const name = ref.slice(2, -2).trim();
+    const reference = ref.slice(2, -2).trim();
+    const name = vaultKey(reference, definitions);
+    if (name === undefined) throw new Problem("Unresolved Vault reference.");
     const value =
       (secure.has(name)
         ? personal.findLast((v) => v.key === name && v.enabled)?.value
@@ -351,9 +357,11 @@ export async function resolveOAuth(
     if (plan.resourcesList.some((s) => !URL.canParse(s) || s.includes("#")))
       throw new Problem("Enter absolute resource URIs without fragments.");
   }
-  const familiar =
-    parents.findLast((p) => p.settings.familiar !== undefined)?.settings
-      .familiar ?? [];
+  const policy = inherited(parents);
+  const familiar = policyOrigins(
+    policy,
+    policy?.destinationList ? await lists(db, w) : [],
+  );
   return {
     plan,
     familiar: familiar

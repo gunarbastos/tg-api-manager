@@ -17,6 +17,7 @@ export function variables(c: Client, t: Tab, language = locale()) {
     id: string;
     value: string;
     disabled: boolean;
+    secureId?: string;
   }[] = [];
   const tree = c.library.entries;
   const environment = c.environmentFor(t.item);
@@ -47,7 +48,9 @@ export function variables(c: Client, t: Tab, language = locale()) {
       : [];
   for (const e of [
     tree.find((x) => x.id === environment),
-    ...(t.item.kind === "folder" || t.item.kind === "collection"
+    ...(t.item.kind === "request" ||
+    t.item.kind === "folder" ||
+    t.item.kind === "collection"
       ? [t.item]
       : []),
     ...owners,
@@ -58,7 +61,12 @@ export function variables(c: Client, t: Tab, language = locale()) {
         result.push({
           key: f.key,
           scope: e.kind,
-          label: labelText(e.kind, language) + " · " + e.name,
+          label:
+            (f.secure ? tr("Secure", language) + " · " : "") +
+            labelText(e.kind, language) +
+            " · " +
+            e.name,
+          ...(f.secure ? { secureId: f.secureId ?? "private" } : {}),
           id: e.id,
           value: e.personal
             ? tr("Private", language)
@@ -80,9 +88,29 @@ export function variables(c: Client, t: Tab, language = locale()) {
       owner: owner?.name ?? "",
     })),
   );
+  const effective = new Set<string>();
+  for (const row of result.slice()) {
+    if (
+      row.disabled ||
+      row.scope === "session" ||
+      row.scope === "personal" ||
+      effective.has(row.key)
+    )
+      continue;
+    effective.add(row.key);
+    if (row.secureId) result.push({ ...row, key: "vault:" + row.key });
+  }
   return Object.assign(result, { libraries });
 }
 export type Variables = ReturnType<typeof variables>;
+export function matchesReference(vars: Variables, name: string | undefined) {
+  const id = /^vault#([0-9a-f-]{36}):/i.exec(name ?? "")?.[1];
+  return vars.filter((v) =>
+    id
+      ? v.secureId === id && v.key.startsWith("vault:")
+      : !name?.startsWith("vault?:") && v.key === name,
+  );
+}
 const snippets: Record<string, string> = {
   "Set header": 'tgam.request.headers.set("X-Trace", "example");',
   "Set query parameter": 'tgam.request.params.set("limit", 10);',
@@ -179,7 +207,9 @@ export function suggestions(
         .filter(
           (v) =>
             !v.disabled &&
-            (!scope || scope[1] === "variables" || scope[1] === v.scope) &&
+            (!scope ||
+              (!v.key.startsWith("vault:") &&
+                (scope[1] === "variables" || scope[1] === v.scope))) &&
             !seen.has(v.key) &&
             seen.add(v.key),
         )

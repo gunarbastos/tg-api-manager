@@ -73,6 +73,8 @@ Use `read_response` para um ponteiro JSON na pré-visualização ou para um inte
 
 ## Variáveis seguras
 
+O envio aceita referências do Vault. A prévia em `preview_request` e os scripts não revelam o valor armazenado. **Conteúdo original** pode revelar segredos devolvidos pelo servidor em `read_response`. As escolhas pessoais de destino são independentes da lista de origens confiáveis do MCP.
+
 Habilite a ferramenta, a edição de variáveis compartilhadas e a atualização de itens. Informe `workspace`, `id`, `revision` e `key`. Use `create_secure_variable` para criar, `secure_variable` para proteger e `set_secure_variable` para definir o valor. Omita `value` ao definir para digitá-lo em particular no Desktop. Substituições exigem revisão. Valores enviados pelo agente podem ficar na conversa.
 
 `undo_secure_variable` só desfaz a conversão desta sessão se a revisão continuar igual. O modo assistido pede confirmação antes de tornar um valor preenchido legível. O acesso total dispensa a confirmação. O observador não pode alterar valores. Não há ferramenta de leitura direta. Scripts podem ler e copiar valores compartilhados.

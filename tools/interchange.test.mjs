@@ -389,8 +389,10 @@ test("export and reimport of environment files and supported Requestly records",
       [{ name: "vendor.json", content: exp.source }],
       defaults,
     );
-    if (format.includes("Environment"))
-      assert.equal(after.items[0].settings.variables[1].value, "EXCLUDE-ME");
+    if (format.includes("Environment")) {
+      assert.equal(after.items[0].settings.variables[1].value, "");
+      assert.ok(after.items[0].settings.variables[1].secure);
+    }
     if (format.includes("Collection")) {
       assert.equal(after.items[1].request.method, "POST");
       assert.equal(after.items[1].request.body, "hello");
@@ -2502,4 +2504,448 @@ test("native round trips scoped library code and omitting scripts removes librar
     .libraries;
   libs.push(libs[0]);
   assert.equal(restore(JSON.stringify(bad)).items.length, 0);
+});
+
+test("Vault exports omit stored values and import mapping pins a chosen definition", async () => {
+  const { variableReview } = await load("variableReview");
+  const { prepare } = await import("../dist/api/common/api/prepare.js");
+  const { field } = await import("../dist/api/common/api/rest.js");
+  const u = {
+    ...newItem("collection", null, "Orders"),
+    id: crypto.randomUUID(),
+    position: 0,
+  };
+  const row = {
+    ...field("apiKey", "disposable-vault-value"),
+    secureId: crypto.randomUUID(),
+    secure: true,
+  };
+  u.settings.variables = [row];
+  u.settings.headers = [field("X-Api", "{{apiKey}}")];
+  const req = {
+    ...newItem("request", u.id, "Query"),
+    id: crypto.randomUUID(),
+    position: 0,
+  };
+  req.request.base = "https://api.example.org/echo";
+  req.request.method = "POST";
+  req.request.mode = "Text";
+  req.request.body = "{{vault:apiKey}}";
+  const shadow = field(row.key, "local");
+  assert.equal(
+    prepare(req, [], [row], [], false, undefined, undefined, false, [shadow])
+      .body,
+    row.value,
+  );
+  for (const format of [
+    initial.format,
+    "Postman Collection 2.1",
+    "Requestly Collection 1.0.0",
+  ]) {
+    const file = generate(
+      {
+        items: [
+          {
+            ...newItem("workspace", null, "Shared"),
+            id: crypto.randomUUID(),
+            position: 0,
+          },
+          u,
+          req,
+        ],
+        links: [],
+        version: 0,
+      },
+      new Set([u.id, req.id]),
+      { ...initial, format },
+    );
+    assert.ok(
+      !file.source.includes(row.value) && !file.source.includes(row.secureId),
+    );
+    assert.match(file.source, /vault:apiKey/);
+    const batch = read(
+      [{ name: "input.json", content: file.source }],
+      defaults,
+    );
+    const incoming = batch.items.find((x) => x.kind === "request");
+    assert.ok(incoming, JSON.stringify(batch.issues));
+    const snap = { version: 0, items: [], links: [] };
+    const group = variableReview(batch, snap, {}, new Map()).groups[0];
+    const pending = group.rows.find((r) => r.n.key === "apiKey");
+    assert.ok(pending.n.explicit);
+    assert.throws(
+      () => prepare(incoming, [], [row], [field(row.key, "private")]),
+      /Unresolved Vault/,
+    );
+    const mapped = variableReview(
+      batch,
+      snap,
+      {},
+      new Map([[pending.id, { target: "pin:" + row.secureId }]]),
+    ).units.find((u) => u.kind === "request");
+    assert.equal(prepare(mapped, [], [row], []).body, row.value);
+    assert.equal(
+      prepare(mapped, [], [row], [field(row.key, "different")]).body,
+      row.value,
+    );
+    assert.throws(
+      () =>
+        prepare(mapped, [], [{ ...row, secureId: crypto.randomUUID() }], []),
+      /Unresolved Vault/,
+    );
+  }
+  for (const prefix of ["pm", "rq"])
+    assert.ok(
+      validate(prefix + '.vault.get("a")', "pre").some((w) =>
+        w.message.includes("Vault operations"),
+      ),
+    );
+});
+
+test("Variables review builds Model, merges classifications and tracks script writes without values", async () => {
+  const { variableReview, importPlan } = await load("variableReview");
+  const f = (name, doc) => ({ name, content: JSON.stringify(doc) });
+  const src = [
+    f("orders.json", {
+      info: {
+        name: "Orders",
+        _postman_id: "orders",
+        schema:
+          "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+      },
+      item: [
+        {
+          name: "Read",
+          request: {
+            method: "GET",
+            url: "{{baseUrl}}/orders",
+            header: [
+              { key: "X-Key", value: "{{vault:token}}" },
+              { key: "X-Ordinary", value: "{{token}}" },
+            ],
+          },
+          event: [
+            {
+              listen: "test",
+              script: { exec: ['pm.environment.set("nextToken", "new")'] },
+            },
+          ],
+        },
+      ],
+    }),
+    ...["Dev", "Prod"].map((name, i) =>
+      f(name + ".json", {
+        _postman_variable_scope: "environment",
+        id: name,
+        name,
+        values: [
+          { key: "baseUrl", value: "https://" + name + ".test" },
+          {
+            key: "token",
+            value: "disposable-" + name,
+            type: i ? "secret" : "default",
+          },
+        ],
+      }),
+    ),
+  ];
+  const packet = read(src, defaults);
+  const snap = { version: 0, items: [], links: [] },
+    ids = new Map();
+  const review = variableReview(packet, snap, {}, new Map());
+  const g = review.groups[0];
+  assert.equal(g.model.parent, g.root.id);
+  assert.equal(
+    g.model.settings.variables.find((v) => v.key === "token").secure,
+    true,
+  );
+  assert.ok(g.model.settings.variables.every((v) => v.value === ""));
+  assert.ok(g.rows.find((r) => r.n.key === "nextToken").n.writers.size);
+  const { output } = importPlan(
+    packet,
+    snap,
+    {},
+    new Map(),
+    ids,
+    "",
+    [],
+    review,
+  );
+  assert.ok(!JSON.stringify(output.links).includes("disposable-Prod"));
+  assert.ok(output.variableEdits.some((v) => v.value === "disposable-Prod"));
+  assert.deepEqual(
+    output.changes
+      .find((u) => u.kind === "request")
+      .settings.headers.map((v) => v.value),
+    ["{{vault:token}}", "{{token}}"],
+  );
+  const previous = {
+    version: 1,
+    items: structuredClone(output.changes),
+    links: output.links,
+  };
+  const model = previous.items.find((i) => i.settings.model);
+  model.settings.variables.find((v) => v.key === "baseUrl").value = "custom";
+  const next = variableReview(packet, previous, {}, new Map());
+  assert.equal(
+    next.groups[0].model.settings.variables.find((v) => v.key === "baseUrl")
+      .value,
+    "custom",
+  );
+  const again = importPlan(
+    packet,
+    previous,
+    {},
+    new Map(),
+    new Map(),
+    "",
+    [],
+    next,
+  );
+  assert.equal(again.rows.filter((r) => r.blocked).length, 0);
+  assert.ok(!again.output.variableEdits?.length);
+  const alone = variableReview(read([src[0]], defaults), snap, {}, new Map());
+  assert.equal(
+    alone.groups[0].model.settings.variables.find((v) => v.key === "token")
+      .secure,
+    true,
+  );
+  const token = g.rows.find((r) => r.n.key === "token");
+  const split = variableReview(
+    packet,
+    snap,
+    {},
+    new Map([[token.id, { name: "protectedToken" }]]),
+  );
+  assert.deepEqual(
+    split.units
+      .find((u) => u.kind === "request")
+      .settings.headers.map((h) => h.value),
+    ["{{vault:protectedToken}}", "{{token}}"],
+  );
+  assert.equal(
+    split.groups[0].model.settings.variables.find(
+      (v) => v.key === "protectedToken",
+    ).secure,
+    true,
+  );
+  assert.ok(
+    !split.groups[0].model.settings.variables.find((v) => v.key === "token")
+      .secure,
+  );
+  const clone = structuredClone(model);
+  clone.id = crypto.randomUUID();
+  clone.name = "Local";
+  delete clone.settings.model;
+  clone.settings.variables = [];
+  const withClone = { ...previous, items: [...previous.items, clone] };
+  const route = new Map([[token.id, { target: "existing:" + clone.id }]]);
+  const collectionOnly = read([src[0]], defaults);
+  const req = collectionOnly.items.find((i) => i.kind === "request");
+  const base = alone.groups[0].rows.find((r) => r.n.key === "baseUrl");
+  const toRequest = new Map([
+    [base.id, { target: req.id, value: "https://local.test" }],
+  ]);
+  const placed = importPlan(
+    collectionOnly,
+    snap,
+    {},
+    toRequest,
+    new Map(),
+    "",
+    [],
+    variableReview(collectionOnly, snap, {}, toRequest),
+  ).output;
+  const repeat = variableReview(
+    collectionOnly,
+    { version: 1, items: placed.changes, links: placed.links },
+    {},
+    new Map(),
+  );
+  assert.equal(
+    repeat.units
+      .find((u) => u.id === req.id)
+      .settings.variables.find((v) => v.key === "baseUrl").value,
+    "https://local.test",
+  );
+  assert.ok(
+    !repeat.groups[0].model.settings.variables.some((v) => v.key === "baseUrl"),
+  );
+  const reviewClone = variableReview(collectionOnly, withClone, {}, route);
+  const update = importPlan(
+    collectionOnly,
+    withClone,
+    {},
+    route,
+    new Map(),
+    "",
+    [],
+    reviewClone,
+  );
+  assert.ok(
+    update.output.variableEdits.some(
+      (v) => v.id === clone.id && v.key === "token" && v.secure,
+    ),
+  );
+  assert.ok(!update.output.links.some((l) => l.id === clone.id));
+  assert.equal(clone.settings.variables.length, 0);
+  const off = variableReview(
+    packet,
+    snap,
+    {},
+    new Map([[g.modelId, { enabled: false }]]),
+  );
+  assert.ok(!off.units.some((u) => u.settings.model));
+});
+
+test("Export opt-ins separate native personal values and overlay vendor environments", () => {
+  const env = {
+    ...newItem("environment", null, "Local"),
+    id: crypto.randomUUID(),
+    position: 0,
+  };
+  env.settings.variables = [
+    {
+      key: "token",
+      description: "",
+      enabled: true,
+      secure: true,
+      value: "shared-credential",
+      secureId: crypto.randomUUID(),
+    },
+  ];
+  const workspace = {
+    ...newItem("workspace", null, "Home"),
+    id: crypto.randomUUID(),
+    position: 0,
+  };
+  const input = {
+    version: 0,
+    owner: true,
+    links: [],
+    items: [workspace, env],
+    overrides: [
+      { environment: env.id, key: "token", value: "personal-credential" },
+    ],
+  };
+  const ids = new Set([env.id]);
+  for (const format of [
+    initial.format,
+    "Postman Environment",
+    "Requestly Environment",
+  ]) {
+    const options = { ...initial, format };
+    assert.doesNotMatch(generate(input, ids, options).source, /credential/);
+    assert.doesNotMatch(
+      generate({ ...input, owner: false }, ids, { ...options, secure: true })
+        .source,
+      /credential/,
+    );
+    assert.match(
+      generate(input, ids, { ...options, secure: true }).source,
+      /shared-credential/,
+    );
+    const out = generate(input, ids, {
+      ...options,
+      secure: true,
+      overrides: true,
+    });
+    assert.match(out.source, /personal-credential/);
+    if (format === initial.format) {
+      assert.match(out.source, /shared-credential/);
+      const again = read(
+        [{ name: "file.json", content: out.source }],
+        defaults,
+      );
+      assert.deepEqual(again.overrides, input.overrides);
+    } else assert.doesNotMatch(out.source, /shared-credential/);
+  }
+});
+
+test("Shared Vault source metadata, request scope and ordinary references survive conversion", async () => {
+  const { variableReview } = await load("variableReview");
+  const { prepare } = await import("../dist/api/common/api/prepare.js");
+  const source = {
+    provider: "postman",
+    postman: { type: "cloud", secretId: "ref-1", vaultId: "store-2" },
+  };
+  const packet = read(
+    [
+      {
+        name: "sample.json",
+        content: JSON.stringify({
+          info: {
+            name: "Accounts",
+            _postman_id: "acc",
+            schema:
+              "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+          },
+          item: [
+            {
+              name: "First",
+              variable: [{ key: "password", value: "", source }],
+              request: {
+                method: "GET",
+                url: "https://example.com/check",
+                header: [{ key: "X-Key", value: "{{password}}" }],
+              },
+            },
+          ],
+        }),
+      },
+    ],
+    defaults,
+  );
+  const snap = { version: 0, links: [], items: [] };
+  const review = variableReview(packet, snap, {}, new Map());
+  const item = review.units.find((u) => u.kind === "request");
+  assert.ok(item.settings.variables[0].secure);
+  item.settings.variables[0].value = "private-credential";
+  assert.equal(
+    prepare(item, [], [], []).headers.find(([k]) => k === "X-Key")[1],
+    "private-credential",
+  );
+  const out = generate(
+    { ...snap, items: review.units },
+    new Set(review.units.map((i) => i.id)),
+    { ...initial, format: "Postman Collection 2.1" },
+  );
+  assert.equal(out.data.info._postman_id, "acc");
+  assert.deepEqual(out.data.item[0].variable[0].source, source);
+  assert.equal(out.data.item[0].request.header[0].value, "{{password}}");
+  assert.ok(!out.source.includes("private-credential"));
+});
+
+test("Secure literal data stays opaque and standalone references require a local declaration", () => {
+  const [env] = read(
+    [
+      {
+        name: "env.json",
+        content: JSON.stringify({
+          id: "postman-test",
+          name: "Standalone",
+          _postman_variable_scope: "environment",
+          values: [
+            { key: "token", type: "secret", value: "{{vault:literal}}" },
+            { key: "header", value: "Bearer {{vault:token}}" },
+            { key: "unknown", value: "{{vault:missing}}" },
+          ],
+        }),
+      },
+    ],
+    defaults,
+  ).items;
+  assert.equal(env.settings.variables[0].value, "{{vault:literal}}");
+  return load("variableReview").then(({ variableReview }) => {
+    const { units } = variableReview(
+      { items: [env] },
+      { items: [], links: [], version: 0 },
+      {},
+      new Map(),
+    );
+    const rows = units[0].settings.variables;
+    assert.equal(rows[0].value, "");
+    assert.equal(rows[1].value, "Bearer {{vault:token}}");
+    assert.equal(rows[2].value, "{{vault?:missing}}");
+  });
 });

@@ -73,6 +73,8 @@ Use `read_response` for a JSON pointer in the preview or a bounded text, hex or 
 
 ## Secure variables
 
+Vault references can be sent without exposing stored values through `preview_request` or script getters. **Original content** can expose an echoed secret through `read_response`. Destination choices are personal and independent of the MCP trusted origin list.
+
 Enable the relevant tool, shared variable edits and item updates. Each call takes `workspace`, the saved scope’s `id`, `revision` and variable `key`. Successful calls return the ID and new revision.
 
 - `create_secure_variable` creates a shared variable with an optional initial value.
@@ -80,7 +82,7 @@ Enable the relevant tool, shared variable edits and item updates. Each call take
 - `set_secure_variable` accepts `value`. Omit it to enter the value privately in Desktop. A replacement requires human review, including in Full access. Agent-supplied values may remain in the agent transcript.
 - `undo_secure_variable` only reverses a conversion by this MCP session at its unchanged revision. Assisted asks before making a populated value readable again. Full access proceeds without prompting. Observer cannot write.
 
-There is no read tool for protected values. Scripts can read shared secure variables, copy them elsewhere and send them to a target. Review script and execution permissions accordingly.
+There is no read tool for protected values. Interactive scripts can read shared secure variables, copy them elsewhere and send them to a target. Review script and execution permissions accordingly.
 
 ## Language preferences
 

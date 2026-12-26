@@ -136,7 +136,10 @@ export function ExportTree({
               />
             )}
             {symbol(item)}
-            <span>{item.name}</span>
+            <span>
+              {item.name}
+              {item.personal ? " · " + tr("Private") : ""}
+            </span>
             {item.kind !== "request" && (
               <small>
                 {item.kind === "oauth" ? tr("OAuth") : labelText(item.kind)}

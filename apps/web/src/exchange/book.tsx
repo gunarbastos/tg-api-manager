@@ -46,14 +46,19 @@ export function update({ c, t }: Props, b: Partial<Book>) {
     settings: { ...t.item.settings, book: { ...t.item.settings.book, ...b } },
   });
 }
-export function capture(props: Props, fromSend = false) {
+export function capture(
+  props: Props,
+  fromSend = false,
+  original?: Tab["result"],
+) {
   const { t, c } = props,
     { request, settings } = fromSend && t.sent ? t.sent : t.item;
   const examples = t.item.settings.book?.examples ?? [];
-  const result = fromSend ? t.result : null;
+  const result = fromSend ? (original ?? t.result) : null;
   const e: Example = {
     id: uid(),
     publication: "None",
+    ...(result?.unmasked ? { protectedOutput: true } : {}),
     description: "",
     name: result
       ? "HTTP " + String(result.status)

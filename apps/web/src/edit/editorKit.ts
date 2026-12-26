@@ -53,7 +53,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { options, shortcut, context } from "./options";
 import { diagnostics } from "./language";
-import { help, suggestions, type Variables } from "./assist";
+import { matchesReference, help, suggestions, type Variables } from "./assist";
 import type { Phase } from "../../../../common/api/rest";
 import { jsonComments } from "../../../../common/api/json";
 
@@ -302,7 +302,7 @@ export function kit(
             const at = line.from + m.index;
             if (at > pos || at + m[0].length < pos) continue;
             const rows = m[1]
-              ? vars?.filter((v) => v.key === m[1]?.trim())
+              ? vars && matchesReference(vars, m[1].trim())
               : undefined;
             const msg = m[1]
               ? rows?.length

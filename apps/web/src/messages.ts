@@ -1,5 +1,77 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  Vault: ["Cofre", "Vault"],
+  "Variable already exists": ["A variável já existe", "変数が既に存在します"],
+  "Retain original responses in Desktop history": [
+    "Reter respostas originais no histórico do Desktop",
+    "元の応答を Desktop の履歴に保存",
+  ],
+  "Show original script output": [
+    "Mostrar saída original dos scripts",
+    "元のスクリプト出力を表示",
+  ],
+  "Move to Vault": ["Mover para o cofre", "Vault に移動"],
+  "No variables": ["Nenhuma variável", "変数なし"],
+  "Use imported value": ["Usar valor importado", "読み込んだ値を使用"],
+  "Keep existing": ["Manter existente", "既存の値を使用"],
+  Incoming: ["Importado", "読み込み元"],
+  Existing: ["Existente", "既存"],
+  "Different storage": ["Armazenamento diferente", "保存方式の相違"],
+  "Used by": ["Usada por", "使用箇所"],
+  "Written by script": ["Gravada por script", "スクリプトによる書き込み"],
+  "Import personal overrides": [
+    "Importar substituições pessoais",
+    "個人用の上書きを読み込む",
+  ],
+  "Create or update Model": [
+    "Criar ou atualizar Model",
+    "Model を作成または更新",
+  ],
+  "Include my personal overrides": [
+    "Incluir minhas substituições pessoais",
+    "個人用の上書きを含める",
+  ],
+  "Include Secure values": ["Incluir valores seguros", "セキュアな値を含める"],
+  "Streaming is unavailable with protected credentials.": [
+    "Streaming indisponível com credenciais protegidas.",
+    "保護された認証情報を使用する場合、ストリーミングは利用できません。",
+  ],
+  Destinations: ["Destinos", "送信先"],
+  "Remember for me": ["Lembrar para mim", "自分用に記憶"],
+  "New list": ["Nova lista", "新しいリスト"],
+  "Save list": ["Salvar lista", "リストを保存"],
+  "Shared lists": ["Listas compartilhadas", "共有リスト"],
+  "Saving a list updates all linked uses in this workspace.": [
+    "Salvar uma lista atualiza todos os usos vinculados neste espaço de trabalho.",
+    "保存すると、このワークスペース内のすべてのリンク先に反映されます。",
+  ],
+  "Reset my remembered destinations": [
+    "Redefinir meus destinos lembrados",
+    "記憶した送信先をリセット",
+  ],
+  "Show reflected secrets in interactive responses": [
+    "Mostrar segredos refletidos em respostas interativas",
+    "対話的な送信で応答に含まれるシークレットを表示",
+  ],
+  "Destination list unavailable. Review Destinations.": [
+    "Lista indisponível. Revise Destinos.",
+    "リストを利用できません。送信先を確認してください。",
+  ],
+  "Enter an HTTP or HTTPS origin.": [
+    "Insira uma origem HTTP ou HTTPS.",
+    "HTTP または HTTPS のオリジンを入力してください。",
+  ],
+  "Choose a different list name.": [
+    "Escolha outro nome para a lista.",
+    "別のリスト名を選択してください。",
+  ],
+  "Unresolved Vault reference.": [
+    "Referência ao Vault não resolvida.",
+    "Vault 参照を解決できません。",
+  ],
+  "Vault references": ["Referências ao Vault", "Vault 参照"],
+  "Leave unresolved": ["Deixar sem resolução", "未解決のままにする"],
+
   "Current Windows session": [
     "Sessão atual do Windows",
     "現在の Windows セッション",
@@ -4011,6 +4083,11 @@ export const messages = {
   ],
   "Save all (": ["Salvar tudo (", "すべて保存 ("],
   "Save as copy": ["Salvar como cópia", "コピーとして保存"],
+  "This response may include secrets. Workspace members can read saved examples, and exports can include them.":
+    [
+      "Esta resposta pode incluir segredos. Os membros do espaço de trabalho podem ler os exemplos salvos, que também podem ser exportados.",
+      "応答にシークレットが含まれる場合があります。保存した例はワークスペースのメンバーが閲覧でき、エクスポートにも含まれます。",
+    ],
   "Save as example": ["Salvar como exemplo", "例として保存"],
   "Save changes": ["Salvar alterações", "変更内容を保存"],
   "Save changes?": ["Salvar as alterações?", "変更を保存しますか？"],

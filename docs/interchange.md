@@ -61,7 +61,7 @@ ask for confirmation. **Cancel** leaves the workspace untouched.
 | TGAM Native JSON        | 1.0 through 1.3       | 1.3                         | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
 | Postman Collection JSON | 2.0, 2.1              | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
 | Requestly JSON          | 1.0.0 and 1.1.0       | 1.0.0                       | Records and environments. Exclude QUERY or use Native. Check example and script limitations in the export log.                                                                       |
-| Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Shared values only. Check strings, types and missing values.                                                                                     |
+| Environment JSON        | Postman and Requestly | Postman and Requestly       | Select one environment for Postman. Check types and missing values. Personal overrides are optional.                                                                                 |
 | OpenAPI JSON or YAML    | 3.0, 3.1, 3.2         | 3.1.0, **3.2.0** by default | Describes published operations. Use 3.2 for QUERY.                                                                                                                                   |
 | Swagger JSON or YAML    | 2.0                   | —                           | Best effort conversion of paths, body parameters, responses and definitions. Review security schemes and media.                                                                      |
 | Swagger UI              | —                     | Static ZIP                  | Reviewed OpenAPI 3.2, embedded data, renderer, notices and instructions. Extract all files and open index.html.                                                                      |
@@ -138,19 +138,8 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
   for supported patterns and gaps. Export to the original vendor includes
   available original sources by default. Check warnings about edits, missing
   sources and activation in the receiving client.
-- **Review sensitive values** is optional on import and export. Shared
-  variable definitions, including shared values marked secret, are retained.
-  The review groups repeated inline credentials and skips existing references.
-  Reveal a value or review its occurrences. **Keep**, **Extract to variable**
-  and **Clear** work on a single occurrence, a group or all eligible values.
-  Keep restores the original. Extraction stores the original text in a shared
-  folder or collection variable. It is visible to members and travels with
-  the collection. Clear removes the selected literal. Other copies, scripts
-  and unsupported fields can still contain the value. Review those manually.
-  Changes apply to this operation only. Turning off review discards its choices.
-  Personal overrides, OAuth grants, private client secrets, installation
-  credentials, sessions, TLS preferences, drafts and history are excluded.
-  A literal pasted into shared text or a captured example is shared data.
+- **Review sensitive values** controls the separate scan for inline credentials. Keep, extract or clear individual occurrences or groups. Turning off review discards those choices. The **Variables** review remains available without this scan.
+- OAuth grants, private client secrets, installation credentials, sessions, TLS preferences, drafts and history stay outside the file. Check literals and captured examples separately.
 
 ## Repeat imports and collaboration
 
@@ -283,3 +272,19 @@ When reviewing a Swagger UI ZIP or OpenAPI export, click the yellow triangle bes
 In export review, resolve conflicting operations by correcting the public path or explicitly omitting a request. Changes stay in the export unless you choose **Apply to drafts** or **Save to documentation**. Check the affected requests before changing shared settings. Deleting an obsolete request opens the normal deletion workflow. It removes the TGAM definition only. The consistency review can copy a path or add missing query parameter names in either direction after review. Check the destination before sending. No comparison contacts the API or changes its implementation.
 
 Checks include path collisions, missing parameters, security schemes and requirements, media types, response keys, references, selected version differences and OpenAPI 3.1 and 3.2 schema dialects. TGAM generates missing path parameters as required strings and can retain unresolved local references with warnings. External references stay blocked. A successful export does not certify conformance, verify a live server, validate every example against its model or guarantee identical behavior in other renderers.
+
+## Variables and Vault references
+
+Open **Variables** during import, even with a collection alone. TGAM retains collection, folder and request declarations. Review remaining names by use, including direct script writes with a literal key. Dynamic keys and unsupported vendor Vault calls need manual review.
+
+- **Create or update Model** defaults on. This environment belongs to the imported collection root. It starts with empty values for missing references and imported environment keys. A Secure declaration in any source environment suggests Secure in Model. Duplicate Model for each user or target and select the environment to use. Repeat imports preserve existing Model values and add new names. Duplicates evolve independently.
+- Choose the collection, folder, request or environment where a name belongs. When merging, review environments attached to the target collection. **Different storage** flags an existing classification that differs from the suggestion.
+- Ordinary `{{key}}` uses normal lookup. `{{vault:key}}` requires a Secure variable. Both forms initially share one key. Rename the Vault key to separate them, select a particular Secure definition to pin its identity, or choose **Leave unresolved**. An unresolved `{{vault?:key}}` stops Send. A pinned definition must be available when sending. Files cannot grant access to private definitions.
+- Imported secret declarations and supported Postman local and shared Vault sources default to Secure. Reveal an incoming value, edit it, clear it or switch the declaration to regular storage. Empty Secure values are valid. When Secure definitions collide, compare both values. **Keep existing** is the default.
+- Native personal overrides import into your account by default. Existing overrides win unless you select the incoming value or clear it. Disable **Import personal overrides** to skip them. Only the importer can undo a batch with personal changes.
+
+### Export choices
+
+Secure declarations and references travel without their values by default. **Include Secure values** is available to the workspace owner for shared definitions and the owner of a private environment for that environment. Files with values contain readable credentials. **Include my personal overrides** is independent. Native keeps those rows separate. Vendor environment exports apply them to the exported values.
+
+Native includes Model by default. Vendor exports omit it by default. TGAM preserves ordinary references and supported source identifiers where the target format allows. Pinned references travel as portable names. Vendor Vault services and permissions do not transfer. Native destination list IDs refer to the source workspace. Select a local list when transferring across workspaces.
