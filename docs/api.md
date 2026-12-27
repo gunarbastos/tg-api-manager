@@ -289,25 +289,27 @@ session, origin and desktop checks apply. See the [shared contracts](../common/a
 
 | Method | Route               | Input and result                                                                                                                                    |
 | ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/exchange`         | Snapshot of version, saved shared items, public OAuth definitions and prior import associations.                                                    |
+| GET    | `/exchange`         | Snapshot of version, saved shared items, and public OAuth definitions.                                                                              |
 | POST   | `/exchange-values`  | Supply version, selected item IDs (`ids`), `secure` and `overrides` booleans. Returns authorized variable rows and the caller’s selected overrides. |
-| POST   | `/exchange`         | ImportPlan with version, label, changes, remove and links. Returns the advanced workspace version.                                                  |
+| POST   | `/exchange`         | ImportPlan with version, label, changes and remove. Returns the advanced workspace version.                                                         |
 | GET    | `/imports`          | Last 100 import records including version and undo state.                                                                                           |
 | POST   | `/imports/:id/undo` | Empty object. Returns undone on success. Requires the importer or owner and the unchanged post-import version.                                      |
 | POST   | `/transfer`         | Prepared method, absolute address, header pairs and text body. Returns a target Result. Desktop intercepts locally.                                 |
 
 A Unit includes position and uses the local item ID inside a plan. New items
-use revision zero. An association records a portable UID, source, local ID
-and incoming base. The client resolves identities and reviews edits before
+use revision zero. Shared records expose `externalId` on exchange. New definitions
+can supply a nonblank ID with the prefix `tgam-`, `postman-`, `requestly-`,
+`swagger-` or `openapi-`. It defaults to `tgam-<local UUID>` and stays fixed
+on updates. The client resolves identities and reviews edits before
 submitting anything. The server validates final parentage, references,
 revisions, deletion rights and item constraints inside the workspace lock.
 Version conflicts return HTTP 409. Rebuild the preview from a fresh snapshot.
-An exchange plan has a 256 MiB request ceiling including merge bases. The
+An exchange plan has a 256 MiB request ceiling. The
 per-definition editor and execution limits apply independently.
 
 The exchange snapshot carries an `owner` flag and empty Secure placeholders. Interactive exports can request shared Secure values as workspace owner and private environment values as their owner. Automation cannot use `/exchange-values`.
 
-The import plan carries explicit `variableEdits` separately from merge bases. Each edit has an item `id`, `key` and `secure` flag. Omit `value` to keep the existing value or send an empty string to clear it. The optional `privateEnvironments` and revisioned `overrides` arrays apply to the importer. Undo snapshots are encrypted. Undo with personal changes requires the original importer and unchanged revisions.
+The import plan carries explicit `variableEdits`. Each edit has an item `id`, `key` and `secure` flag. Omit `value` to keep the existing value or send an empty string to clear it. The optional `privateEnvironments` and revisioned `overrides` arrays apply to the importer. Undo snapshots are encrypted. Undo with personal changes requires the original importer and unchanged revisions.
 
 Definitions optionally carry path values with unset and literal flags.
 Shared settings can carry a book containing internal Markdown, schemas,

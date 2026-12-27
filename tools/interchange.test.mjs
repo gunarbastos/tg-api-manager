@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer } from "vite";
 import { samples } from "./interchange-lab.mjs";
 import { plan, pack } from "../dist/api/common/api/merge.js";
-import { newItem } from "../dist/api/common/api/rest.js";
+import { newItem, field } from "../dist/api/common/api/rest.js";
 import { resolveBase, urlText } from "../dist/api/common/api/prepare.js";
 const server = await createServer({
   configFile: false,
@@ -90,13 +90,13 @@ const blank = {
       id: "ws",
     },
   ],
-  links: [],
+
   version: 0,
 };
 const sent = plan(blank, native, {}, new Map());
 const snapshot = {
   items: [...blank.items, ...sent.output.changes],
-  links: sent.output.links,
+
   version: 1,
 };
 const ids = new Set(snapshot.items.map((x) => x.id));
@@ -142,11 +142,14 @@ test("native imports detect versions 1.0 through 1.3 and always re-export as 1.3
   for (const version of ["1.0", "1.1", "1.2", "1.3"]) {
     const batch = parse(version);
     assert.equal(batch.source, sample.source);
-    assert.deepEqual(batch.items, sample.items);
+    assert.deepEqual(
+      batch.items,
+      sample.items.map((i) => ({ ...i, externalId: "tgam-" + i.id })),
+    );
     const { output: imported } = plan(blank, batch, {}, new Map());
     const items = [...blank.items, ...imported.changes];
     const result = generate(
-      { ...blank, items, links: imported.links },
+      { ...blank, items },
       new Set(items.map((i) => i.id)),
       initial,
     );
@@ -157,7 +160,7 @@ test("native imports detect versions 1.0 through 1.3 and always re-export as 1.3
     assert.deepEqual(
       read([{ name: "roundtrip.tgam.json", content: result.source }], defaults)
         .items,
-      doc.items,
+      doc.items.map((i) => ({ ...i, externalId: "tgam-" + i.id })),
     );
   }
   for (const version of [undefined, 1.3, "1.4"]) {
@@ -178,11 +181,10 @@ test("preview links and path fixes identify the right request even when names ma
   first.settings.book = { publish: { included: true, path: "/products" } };
   second.settings.book = { publish: { included: true } };
   const build = () =>
-    generate(
-      { items, links: [], version: 1 },
-      new Set(items.map((x) => x.id)),
-      { ...initial, format: "OpenAPI 3.2.0" },
-    );
+    generate({ items, version: 1 }, new Set(items.map((x) => x.id)), {
+      ...initial,
+      format: "OpenAPI 3.2.0",
+    });
   const failsAt = (section) =>
     assert.throws(
       build,
@@ -237,9 +239,9 @@ test("native round trip remaps OAuth, preserves QUERY and respects explicit acti
   assert.equal(q.request.params.at(-1).enabled, false);
   const repeated = plan(snapshot, native, {}, new Map());
   assert.deepEqual(repeated.output.changes, []);
-  assert.deepEqual(repeated.output.links, []);
+  assert.ok(!("links" in repeated.output));
   const again = pack(snapshot, ids);
-  assert.equal(again.items.at(-1).settings.auth.key, "oauth");
+  assert.equal(again.items.at(-1).settings.auth.key, a.id);
   assert.equal(again.items[3].settings.book.examples[0].publication, "Full");
   assert.ok(
     !output(initial.format, { omit: ["OAuth", "Scripts"] }).source.includes(
@@ -247,7 +249,7 @@ test("native round trip remaps OAuth, preserves QUERY and respects explicit acti
     ),
   );
 });
-test("independent changes merge and conflicts require choices, absence never silently deletes", () => {
+test("two-way review requires explicit choices and leaves local-only requests untouched", () => {
   const incoming = study("02-changes.tgam.json");
   const local = structuredClone(snapshot);
   local.items[3].description = "local";
@@ -259,18 +261,31 @@ test("independent changes merge and conflicts require choices, absence never sil
     local,
     incoming,
     {
-      find: { fields: { "request.body": "incoming" } },
-      ping: { mode: "delete" },
+      find: {
+        fields: {
+          "request.body": "incoming",
+          "settings.book.examples": "local",
+          name: "incoming",
+          description: "local",
+        },
+      },
     },
     new Map(),
   );
-  assert.ok(next.rows.every((r) => !r.blocked));
+  assert.ok(
+    next.rows.every((r) => !r.blocked),
+    JSON.stringify(
+      next.rows
+        .filter((r) => r.blocked)
+        .map((r) => [r.uid, r.blocked, r.diff.map((d) => d.path)]),
+    ),
+  );
   const changed = next.output.changes.find(
     (u) => u.name === "Find matching products",
   );
   assert.equal(changed.description, "local");
   assert.match(changed.request.body, /tools/);
-  assert.equal(next.output.remove.length, 1);
+  assert.equal(next.output.remove.length, 0);
 });
 test("publication respects audience and preserves method, paths and schema closure", () => {
   const { source, data } = output("OpenAPI 3.2.0");
@@ -301,7 +316,8 @@ test("vendor import separates scripts, URL choices, unsupported bodies and crede
     /\/\/ pm.sessionUnsupported/,
   );
   assert.match(b.items[1].settings.scripts.post.code, /tgam.environment.set/);
-  assert.match(b.items[2].settings.book.originalBody, /placeholder.txt/);
+  assert.equal(b.items[2].settings.book?.originalBody, undefined);
+  assert.equal(b.items[2].request.payload.parts[0].kind, "File");
   assert.equal(b.items[2].request.mode, "Multipart");
   assert.equal(b.items[4].request.body, "hello");
   assert.match(JSON.stringify(b), /EXCLUDE-ME/);
@@ -346,12 +362,17 @@ test("references stay local and bad inputs produce diagnostics", () => {
   );
 });
 
-test("reimport cannot enable edited code, and a skipped item has no base update", () => {
+test("reimport cannot enable edited code and skip leaves the request alone", () => {
   const local = structuredClone(snapshot);
   const incoming = structuredClone(native);
   local.items[3].settings.scripts.pre.enabled = true;
   incoming.items[2].settings.scripts.pre.code = "throw new Error('edited')";
-  const updated = plan(local, incoming, {}, new Map());
+  const updated = plan(
+    local,
+    incoming,
+    { find: { mode: "replace" } },
+    new Map(),
+  );
   assert.equal(
     updated.rows.find((x) => x.uid === "find").result.settings.scripts.pre
       .enabled,
@@ -359,7 +380,7 @@ test("reimport cannot enable edited code, and a skipped item has no base update"
   );
   const skipped = plan(local, incoming, { find: { mode: "skip" } }, new Map());
   assert.equal(skipped.output.changes.length, 0);
-  assert.equal(skipped.output.links.length, 0);
+  assert.ok(!("links" in skipped.output));
   assert.ok(
     plan(blank, native, {}, new Map(), true).output.changes[2].settings.scripts
       .pre.enabled,
@@ -376,7 +397,7 @@ test("export and reimport of environment files and supported Requestly records",
     "Postman Environment",
     "Requestly Environment",
   ]) {
-    const exp = generate({ items, links: [] }, picked, { ...initial, format });
+    const exp = generate({ items }, picked, { ...initial, format });
     assert.deepEqual(
       exp.included,
       new Set(
@@ -459,7 +480,7 @@ test("multipart interchange keeps duplicate slots without granting a file bindin
     }),
     u.request,
   );
-  const packet = { items: [...blank.items, ...items], links: [], version: 1 },
+  const packet = { items: [...blank.items, ...items], version: 1 },
     selected = new Set(items.map((x) => x.id));
   const write = (format) => generate(packet, selected, { ...initial, format });
   for (const format of [
@@ -1009,7 +1030,7 @@ test("Postman preserves activation and exports current scripts as written by def
     defaults,
   );
   const exported = generate(
-    { items: b.items, links: [] },
+    { items: b.items },
     new Set(b.items.map((i) => i.id)),
     { ...initial, format: "Postman Collection 2.1" },
   );
@@ -1019,10 +1040,7 @@ test("Postman preserves activation and exports current scripts as written by def
   );
   assert.equal(again.items[1].settings.scripts.pre.enabled, false);
   assert.equal(again.items[1].settings.scripts.post.enabled, true);
-  assert.equal(
-    again.items[1].settings.book.foreign.pre.source,
-    b.items[1].settings.scripts.pre.code,
-  );
+  assert.equal(again.items[1].settings.book?.foreign, undefined);
 });
 
 test("mixed Postman events preserve disabled code without running it", () => {
@@ -1044,7 +1062,7 @@ test("mixed Postman events preserve disabled code without running it", () => {
   assert.match(hook.code, /\/\/ throw Error/);
   assert.equal(run("", hook.code).at(-1).failure, undefined);
   const exported = generate(
-    { items: b.items, links: [] },
+    { items: b.items },
     new Set(b.items.map((i) => i.id)),
     { ...initial, format: "Postman Collection 2.1" },
   );
@@ -1055,7 +1073,7 @@ test("mixed Postman events preserve disabled code without running it", () => {
 });
 test("opt-in extraction on export stores the value once and keeps the saved source intact", () => {
   const items = study("03-postman.json").items;
-  const snapshot = { items: [blank.items[0], ...items], links: [] };
+  const snapshot = { items: [blank.items[0], ...items] };
   const ids = new Set(items.map((i) => i.id));
   const source = JSON.stringify(items);
   for (const format of ["TGAM Native JSON", "Postman Collection 2.1"]) {
@@ -1088,7 +1106,7 @@ test("opt-in extraction on export stores the value once and keeps the saved sour
   }
 });
 
-test("scoped environments retain identity and merge moves independently of edits", () => {
+test("scoped environments match only under the resolved parent", () => {
   const unit = (kind, id, parent = null) => ({
     ...newItem(kind, parent, id),
     id,
@@ -1133,11 +1151,10 @@ test("scoped environments retain identity and merge moves independently of edits
   assert.ok(result.rows.every((r) => !r.blocked));
   const local = {
     items: [...blank.items, ...result.output.changes],
-    links: result.output.links,
+
     version: 1,
   };
-  const byId = (uid) =>
-    local.items.find((i) => i.id === local.links.find((l) => l.uid === uid).id);
+  const byId = (uid) => local.items.find((i) => i.externalId === "tgam-" + uid);
   const saved = byId(env.id);
   assert.equal(saved.parent, byId(a.id).id);
   assert.equal(plan(local, parsed, {}, new Map()).output.changes.length, 0);
@@ -1145,25 +1162,11 @@ test("scoped environments retain identity and merge moves independently of edits
   const incoming = parsed.items.find((i) => i.id === env.id);
   incoming.parent = b.id;
   const merged = plan(local, parsed, {}, new Map());
-  const moved = merged.output.changes.find((i) => i.id === saved.id);
+  const moved = merged.output.changes.find((i) => i.name === env.name);
+  assert.notEqual(moved.id, saved.id);
   assert.equal(moved.parent, byId(b.id).id);
-  assert.equal(moved.description, "local edit");
-  saved.parent = null;
-  const conflict = plan(local, parsed, {}, new Map()).rows.find(
-    (r) => r.uid === env.id,
-  );
-  assert.ok(conflict.blocked);
-  assert.equal(conflict.diff[0].path, "parent");
-  const resolved = plan(
-    local,
-    parsed,
-    { env: { fields: { parent: "incoming" } } },
-    new Map(),
-  );
-  assert.equal(
-    resolved.output.changes.find((i) => i.id === saved.id).parent,
-    byId(b.id).id,
-  );
+  assert.equal(saved.description, "local edit");
+  assert.deepEqual(merged.output.remove, []);
 });
 
 test("external imports use the single folder, collection or reviewed destination", () => {
@@ -1346,7 +1349,7 @@ test("disabled Requestly scripts stay inert, stored originals never replace curr
       pre: { source: "raw", converted: "private-pre", format: "Requestly" },
     },
   };
-  const packet = { items: [root, request], links: [] };
+  const packet = { items: [root, request] };
   const write = (extra = {}) =>
     generate(packet, new Set(["account"]), {
       ...initial,
@@ -1362,7 +1365,7 @@ test("disabled Requestly scripts stay inert, stored originals never replace curr
   assert.doesNotMatch(JSON.stringify(write().issues), /private-/);
   request.request.method = "QUERY";
   request.settings.book.unsupportedAuth = "unsupported";
-  assert.throws(() => write(), /Account .*Unsupported definition/);
+  assert.doesNotMatch(write().source, /unsupported/);
 });
 
 function setupFixture() {
@@ -1442,7 +1445,7 @@ test("Swagger setup prepares a publishable draft from templates, JSON and public
   const next = stage(items, plans, all, names);
   assert.deepEqual(items, original);
   assert(next.every((i) => i.settings.book.publish.included));
-  const out = generate({ items: next, links: [], version: 0 }, new Set(["2"]), {
+  const out = generate({ items: next, version: 0 }, new Set(["2"]), {
     ...initial,
     format: "OpenAPI 3.2.0",
   });
@@ -1555,7 +1558,7 @@ test("single-request setup checks siblings exposed by its ancestors", () => {
 });
 
 function swaggerContext(items, scope = "2") {
-  const snapshot = { items, version: 1, links: [] };
+  const snapshot = { items, version: 1 };
   return {
     snapshot,
     saved: snapshot,
@@ -1781,7 +1784,7 @@ test("revising a path retires obsolete choices and a renamed model stays consist
 
 test("Swagger draft reads select one workspace context and include live example edits", async () => {
   const items = setupFixture(),
-    api = { call: async () => ({ items, version: 2, links: [] }) };
+    api = { call: async () => ({ items, version: 2 }) };
   const example = structuredClone(items[2]);
   example.settings.book.examples[0].publication = "Response Only";
   const client = {
@@ -2103,7 +2106,7 @@ const asSnapshot = (batch) => {
   );
   return {
     items: [...blank.items, ...result.output.changes],
-    links: result.output.links,
+
     version: 1,
   };
 };
@@ -2273,7 +2276,8 @@ test("unsupported OAuth review never retains nested credentials, including legac
   );
   assert.doesNotMatch(JSON.stringify(b), /private-marker/);
   const container = b.items.find((x) => x.kind === "collection");
-  assert.ok(container.settings.book.unsupportedAuth);
+  assert.equal(container.settings.book?.unsupportedAuth, undefined);
+  container.settings.book ??= {};
   container.settings.book.unsupportedAuth = JSON.stringify({
     type: "oauth2",
     options: { tokenRequestParams: "private-marker" },
@@ -2324,7 +2328,8 @@ test("OpenAPI OAuth uses required scopes, shares identical configurations and pr
   const requests = b.items.filter((x) => x.kind === "request");
   assert.equal(requests[0].settings.auth.key, requests[1].settings.auth.key);
   assert.equal(requests[3].settings.auth.mode, "No Auth");
-  assert.ok(requests[4].settings.book.unsupportedAuth);
+  assert.equal(requests[4].settings.book?.unsupportedAuth, undefined);
+  assert.equal(requests[4].settings.auth.mode, "No Auth");
   const c = b.items.find((x) => x.oauth).oauth;
   assert.equal(c.grant, "Device Authorization");
   c.desktop.client = "private-marker";
@@ -2478,7 +2483,7 @@ test("native round trips scoped library code and omitting scripts removes librar
   owner.settings.libraries = [
     { name: "helpers", code: 'exports.greet = () => "hi";' },
   ];
-  const packet = { items: [...blank.items, ...items], links: [], version: 1 };
+  const packet = { items: [...blank.items, ...items], version: 1 };
   const selected = new Set(items.map((x) => x.id));
   const exportData = (omit = []) =>
     generate(packet, selected, { ...initial, format: "TGAM Native JSON", omit })
@@ -2523,7 +2528,7 @@ test("SOAP exports preserve native settings and materialize HTTP headers for raw
   });
   const source = {
     items: [blank.items[0], collection, request],
-    links: [],
+
     version: 1,
   };
   const selected = new Set(source.items.map((i) => i.id));
@@ -2571,19 +2576,25 @@ test("WSDL exchange creates SOAP containers with no Swagger publication", async 
     ),
   );
   const all = new Set(packet.items.map((i) => i.id));
-  const snapshot = { version: 0, items: packet.items, links: [] };
+  const snapshot = { version: 0, items: packet.items };
   assert.throws(
     () => generate(snapshot, all, { ...initial, format: "Swagger UI ZIP" }),
     /REST collection/,
   );
-  const planned = plan(
-    { version: 0, items: [], links: [] },
+  const planned = plan({ version: 0, items: [] }, packet, {}, new Map());
+  assert.equal(planned.rows.filter((r) => r.blocked).length, 0);
+  assert.equal(planned.output.changes.length, 5);
+  const repeat = plan(
+    { version: 1, items: planned.output.changes },
     packet,
     {},
     new Map(),
   );
-  assert.equal(planned.rows.filter((r) => r.blocked).length, 0);
-  assert.equal(planned.output.changes.length, 5);
+  assert.ok(repeat.rows.every((r) => !r.local));
+  assert.deepEqual(repeat.output.remove, []);
+  assert.ok(
+    repeat.rows.every((r) => r.item.externalId === "tgam-" + r.item.id),
+  );
 });
 
 test("WSDL Web publishes both SOAP versions and round-trips public documentation", async () => {
@@ -2592,7 +2603,7 @@ test("WSDL Web publishes both SOAP versions and round-trips public documentation
     [{ name: "store.wsdl", content: sampleWsdl("https://store.test") }],
     defaults,
   );
-  const snapshot = { version: 0, items, links: [] };
+  const snapshot = { version: 0, items };
   const ids = new Set(items.map((i) => i.id));
   const root = items[0];
   root.settings.book.wsdl.description = "Store & catalogue";
@@ -2631,6 +2642,27 @@ test("WSDL Web publishes both SOAP versions and round-trips public documentation
     generate(snapshot, ids, { ...initial, format: "WSDL Web ZIP" }).source,
     file.source,
   );
+  const nativeFile = generate(
+    { ...snapshot, items: [...blank.items, ...items] },
+    ids,
+    initial,
+  );
+  const restoredNative = read(
+    [{ name: "service.tgam.json", content: nativeFile.source }],
+    defaults,
+  );
+  assert.deepEqual(
+    restoredNative.items.find((i) => i.id === req.id).settings.book.wsdl,
+    book.wsdl,
+  );
+  const legacy = structuredClone(snapshot);
+  legacy.items[2].externalId = "requestly-old";
+  legacy.items[2].settings.book.originalBody = "old vendor body";
+  for (const format of ["WSDL", "WSDL Web ZIP"])
+    assert.equal(
+      generate(legacy, ids, { ...initial, format }).source,
+      file.source,
+    );
   const next = read(
     [{ name: "roundtrip.wsdl", content: file.source }],
     defaults,
@@ -2802,7 +2834,7 @@ test("Vault exports omit stored values and import mapping pins a chosen definiti
           u,
           req,
         ],
-        links: [],
+
         version: 0,
       },
       new Set([u.id, req.id]),
@@ -2818,7 +2850,7 @@ test("Vault exports omit stored values and import mapping pins a chosen definiti
     );
     const incoming = batch.items.find((x) => x.kind === "request");
     assert.ok(incoming, JSON.stringify(batch.issues));
-    const snap = { version: 0, items: [], links: [] };
+    const snap = { version: 0, items: [] };
     const group = variableReview(batch, snap, {}, new Map()).groups[0];
     const pending = group.rows.find((r) => r.n.key === "apiKey");
     assert.ok(pending.n.explicit);
@@ -2865,6 +2897,7 @@ test("Variables review builds Model, merges classifications and tracks script wr
       item: [
         {
           name: "Read",
+          id: "read-orders",
           request: {
             method: "GET",
             url: "{{baseUrl}}/orders",
@@ -2899,7 +2932,7 @@ test("Variables review builds Model, merges classifications and tracks script wr
     ),
   ];
   const packet = read(src, defaults);
-  const snap = { version: 0, items: [], links: [] },
+  const snap = { version: 0, items: [] },
     ids = new Map();
   const review = variableReview(packet, snap, {}, new Map());
   const g = review.groups[0];
@@ -2920,7 +2953,7 @@ test("Variables review builds Model, merges classifications and tracks script wr
     [],
     review,
   );
-  assert.ok(!JSON.stringify(output.links).includes("disposable-Prod"));
+  assert.ok(!JSON.stringify(output.changes).includes("disposable-Prod"));
   assert.ok(output.variableEdits.some((v) => v.value === "disposable-Prod"));
   assert.deepEqual(
     output.changes
@@ -2931,7 +2964,6 @@ test("Variables review builds Model, merges classifications and tracks script wr
   const previous = {
     version: 1,
     items: structuredClone(output.changes),
-    links: output.links,
   };
   const model = previous.items.find((i) => i.settings.model);
   model.settings.variables.find((v) => v.key === "baseUrl").value = "custom";
@@ -3007,7 +3039,7 @@ test("Variables review builds Model, merges classifications and tracks script wr
   ).output;
   const repeat = variableReview(
     collectionOnly,
-    { version: 1, items: placed.changes, links: placed.links },
+    { version: 1, items: placed.changes },
     {},
     new Map(),
   );
@@ -3036,7 +3068,7 @@ test("Variables review builds Model, merges classifications and tracks script wr
       (v) => v.id === clone.id && v.key === "token" && v.secure,
     ),
   );
-  assert.ok(!update.output.links.some((l) => l.id === clone.id));
+  assert.ok(!("links" in update.output));
   assert.equal(clone.settings.variables.length, 0);
   const off = variableReview(
     packet,
@@ -3071,7 +3103,7 @@ test("Export opt-ins separate native personal values and overlay vendor environm
   const input = {
     version: 0,
     owner: true,
-    links: [],
+
     items: [workspace, env],
     overrides: [
       { environment: env.id, key: "token", value: "personal-credential" },
@@ -3111,7 +3143,7 @@ test("Export opt-ins separate native personal values and overlay vendor environm
   }
 });
 
-test("Shared Vault source metadata, request scope and ordinary references survive conversion", async () => {
+test("Vault declarations keep protection and scope without retaining vendor metadata", async () => {
   const { variableReview } = await load("variableReview");
   const { prepare } = await import("../dist/api/common/api/prepare.js");
   const source = {
@@ -3145,7 +3177,7 @@ test("Shared Vault source metadata, request scope and ordinary references surviv
     ],
     defaults,
   );
-  const snap = { version: 0, links: [], items: [] };
+  const snap = { version: 0, items: [] };
   const review = variableReview(packet, snap, {}, new Map());
   const item = review.units.find((u) => u.kind === "request");
   assert.ok(item.settings.variables[0].secure);
@@ -3159,8 +3191,8 @@ test("Shared Vault source metadata, request scope and ordinary references surviv
     new Set(review.units.map((i) => i.id)),
     { ...initial, format: "Postman Collection 2.1" },
   );
-  assert.equal(out.data.info._postman_id, "acc");
-  assert.deepEqual(out.data.item[0].variable[0].source, source);
+  assert.equal(out.data.info._postman_id, review.units[0].id);
+  assert.equal(out.data.item[0].variable[0].source, undefined);
   assert.equal(out.data.item[0].request.header[0].value, "{{password}}");
   assert.ok(!out.source.includes("private-credential"));
 });
@@ -3188,7 +3220,7 @@ test("Secure literal data stays opaque and standalone references require a local
   return load("variableReview").then(({ variableReview }) => {
     const { units } = variableReview(
       { items: [env] },
-      { items: [], links: [], version: 0 },
+      { items: [], version: 0 },
       {},
       new Map(),
     );
@@ -3222,7 +3254,7 @@ function vendorFixture() {
   const workspace = structuredClone(blank.items[0]);
   const items = [workspace, group, folder, login, orders];
   const write = (format, opts = {}) =>
-    generate({ items, links: [] }, new Set(items.map((x) => x.id)), {
+    generate({ items }, new Set(items.map((x) => x.id)), {
       ...initial,
       format,
       ...opts,
@@ -3346,7 +3378,7 @@ test("current code wins, choices are export-only and MCP uses the same conversio
   assert.equal(orders.settings.scripts.pre.code, code);
   const { output: exportDefs } = await load("../mcp/exchange");
   const out = await exportDefs(
-    { items, links: [] },
+    { items },
     { format: rqFormat, options: { translate: true } },
   );
   assert.match(out.content, /rq.environment.set/);
@@ -3567,4 +3599,318 @@ test("workspace header suppression survives both export strategies", () => {
       const owner = format === rqFormat && strategy !== "Flatten" ? root : a;
       assert.ok(owner.settings.headers.some((row) => row.key === "X-Group"));
     }
+});
+
+const parseDoc = (doc, options = {}) =>
+  read([{ name: "test.json", content: JSON.stringify(doc) }], {
+    ...defaults,
+    ...options,
+  });
+const postmanDoc = (item) => ({
+  info: JSON.parse(files["03-postman.json"]).info,
+  item,
+});
+const pmItem = (id) => ({
+  id,
+  name: "Get",
+  request: { method: "GET", url: "https://example.invalid" },
+});
+const imported = (batch, base = blank, destination = "") => {
+  const first = plan(base, batch, {}, new Map(), true, destination);
+  assert.deepEqual(
+    first.rows.filter((row) => row.blocked).map((row) => row.blocked),
+    [],
+  );
+  return { version: 1, items: [...base.items, ...first.output.changes] };
+};
+test("request IDs follow the destination path, including repeated vendor IDs in neighboring folders", () => {
+  const batch = parseDoc(
+    postmanDoc(["A", "B"].map((name) => ({ name, item: [pmItem("same-id")] }))),
+  );
+  const roots = ["west", "east"].map((id) => ({
+    ...newItem("collection", null, id),
+    id,
+    position: 0,
+  }));
+  const base = { ...blank, items: [...blank.items, ...roots] };
+  const state = imported(batch, base, "west");
+  const again = plan(state, batch, {}, new Map(), true, "west");
+  const matches = again.rows.filter((r) => r.item.kind === "request");
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].local.externalId, "postman-same-id");
+  assert.notEqual(matches[0].local.id, matches[1].local.id);
+  assert.ok(again.rows.every((r) => r.status === "Unchanged"));
+  assert.ok(
+    plan(state, batch, {}, new Map(), true, "east").rows.every((r) => !r.local),
+  );
+  const clash = structuredClone(matches[0].local);
+  clash.id = "another";
+  state.items.push(clash);
+  assert.match(
+    plan(state, batch, {}, new Map(), true, "west").rows.find(
+      (r) => r.uid === matches[0].uid,
+    ).blocked,
+    /Multiple matches/,
+  );
+  const copy = plan(
+    state,
+    batch,
+    { [matches[0].uid]: { mode: "copy" } },
+    new Map(),
+    true,
+    "west",
+  ).output.changes[0];
+  assert.equal(copy.externalId, "tgam-" + copy.id);
+  assert.throws(
+    () => pack(state, new Set(state.items.map((i) => i.id)), true),
+    /duplicate export ID/,
+  );
+});
+test("blank vendor IDs get local identities, never name or content matches", () => {
+  const batch = parseDoc(
+    postmanDoc([
+      pmItem(null),
+      pmItem(undefined),
+      pmItem("  "),
+      { ...pmItem(""), _postman_id: "secondary-id" },
+    ]),
+  );
+  const state = imported(batch);
+  const rows = plan(state, batch, {}, new Map(), true).rows.filter(
+    (r) => r.item.kind === "request",
+  );
+  assert.equal(rows.length, 4);
+  for (const r of rows.slice(0, 3)) {
+    assert.equal(r.local, undefined);
+    assert.equal(r.result.externalId, "tgam-" + r.result.id);
+  }
+  assert.equal(rows[3].local.externalId, "postman-secondary-id");
+  const duplicate = parseDoc(postmanDoc([pmItem("a"), pmItem("a")]));
+  assert.ok(
+    plan(blank, duplicate, {}, new Map()).rows.some((r) =>
+      r.blocked.includes("Multiple inputs"),
+    ),
+  );
+});
+test("record IDs change only on request, with remapped parents and no original content", () => {
+  const state = imported(study("04-requestly.json"));
+  const u = state.items.find((i) => i.kind === "request");
+  assert.equal(u.externalId, "requestly-example");
+  u.settings.book = {
+    foreign: { pre: { source: "old-code", format: "Postman" } },
+    originalBody: "old-body",
+    unsupportedAuth: "old-auth",
+  };
+  const selection = new Set(state.items.map((i) => i.id));
+  function emit(format, externalIds) {
+    const x = generate(state, selection, { ...initial, format, externalIds });
+    assert.doesNotMatch(
+      x.source,
+      /old-code|old-body|old-auth|externalId|requestly-example/,
+    );
+    return JSON.parse(x.source);
+  }
+  for (const external of [false, true]) {
+    const expected = external ? "example" : u.id;
+    const parent = external ? "group" : u.parent;
+    assert.equal(emit("Postman Collection 2.1", external).item[0].id, expected);
+    const request = emit("Requestly Collection 1.1.0", external).records.find(
+      (r) => r.type === "api",
+    );
+    assert.equal(request.id, expected);
+    assert.equal(request.parentId, parent);
+    const doc = emit("TGAM Native JSON", external);
+    const item = doc.items.find((i) => i.kind === "request");
+    assert.equal(item.id, expected);
+    assert.equal(item.parent, parent);
+    assert.equal(
+      parseDoc(doc).items.find((i) => i.kind === "request").externalId,
+      "tgam-" + expected,
+    );
+  }
+});
+test("Swagger and OpenAPI require explicit merge and nonempty operation IDs", () => {
+  for (const header of [
+    { swagger: "2.0" },
+    { openapi: "3.0.3" },
+    { openapi: "3.1.1" },
+    { openapi: "3.2.0" },
+  ]) {
+    const doc = {
+      ...header,
+      info: { title: "Regional" },
+      paths: {
+        "/a": { get: { operationId: "get-users" } },
+        "/b": { get: { operationId: " " } },
+      },
+    };
+    const batch = parseDoc(doc);
+    const state = imported(batch);
+    assert.ok(plan(state, batch, {}, new Map()).rows.every((r) => !r.local));
+    const again = plan(
+      state,
+      parseDoc(doc, { mergeSpec: true }),
+      {},
+      new Map(),
+    ).rows.filter((r) => r.item.kind === "request");
+    assert.equal(
+      again[0].local.externalId,
+      (header.swagger ? "swagger" : "openapi") + "-get-users",
+    );
+    assert.equal(again[1].local, undefined);
+    assert.equal(again[0].item.settings.book.publish.operationId, "get-users");
+  }
+});
+test("review keeps each script, body and ordered list intact and resolves variables by key", () => {
+  const batch = parseDoc(postmanDoc([pmItem("one")]));
+  const state = imported(batch);
+  const q = batch.items[1],
+    local = state.items.at(-1);
+  const variable = (key, value) => ({
+    key,
+    value,
+    description: "",
+    enabled: true,
+  });
+  local.settings.variables = [
+    variable("region", "here"),
+    variable("token", "local"),
+  ];
+  q.settings.variables = [
+    variable("region", "there"),
+    variable("token", "other"),
+  ];
+  q.settings.headers = [variable("A", "first"), variable("A", "second")];
+  q.settings.scripts = {
+    pre: { code: "console.log(1)", enabled: true, inheritance: {} },
+  };
+  Object.assign(q.request, {
+    mode: "Form",
+    form: [variable("a", "b")],
+    body: "draft",
+  });
+  const fields = {
+    'settings.variables["region"]': "incoming",
+    'settings.variables["token"]': "local",
+    "settings.headers": "incoming",
+    "settings.scripts.pre": "local",
+    "request.body": "incoming",
+  };
+  const row = plan(
+    state,
+    batch,
+    { [q.id]: { fields } },
+    new Map(),
+    true,
+  ).rows.at(-1);
+  assert.deepEqual(
+    row.diff.map((d) => d.path).sort(),
+    Object.keys(fields).sort(),
+  );
+  assert.equal(row.blocked, "");
+  assert.deepEqual(
+    row.result.settings.variables.map((v) => v.value),
+    ["there", "local"],
+  );
+  assert.equal(row.result.settings.scripts, undefined);
+  assert.deepEqual(row.result.request.form, q.request.form);
+  assert.deepEqual(row.result.settings.headers, q.settings.headers);
+});
+
+test("a dangling file parent cannot silently redirect a match to another local folder", () => {
+  const batch = parseDoc(postmanDoc([pmItem("same")]));
+  const state = imported(batch);
+  const outside = state.items.at(-1).parent;
+  const request = batch.items[1];
+  request.parent = outside;
+  const row = plan(state, batch, {}, new Map(), true, "other").rows.at(-1);
+  assert.equal(row.local, undefined);
+  assert.ok(row.blocked);
+});
+test("Native import reports discarded references and never trusts embedded adapter identities", () => {
+  const packet = JSON.parse(files["01-lab.tgam.json"]);
+  const q = packet.items.find((i) => i.kind === "request");
+  q.externalId = "postman-override";
+  q.settings.book = {
+    ...q.settings.book,
+    media: "discard",
+    originalBody: "discard",
+    unsupportedAuth: "discard",
+    foreign: { pre: { source: "discard", format: "Postman" } },
+  };
+  q.request.original = "discard";
+  const reviewed = parseDoc(packet);
+  const clean = reviewed.items.find((i) => i.id === q.id);
+  assert.equal(clean.externalId, "tgam-" + q.id);
+  assert.doesNotMatch(JSON.stringify(clean), /discard/);
+  assert.match(reviewed.issues.join(" "), /metadata omitted/);
+});
+
+test("saved edits drive preparation and every export equally with or without legacy originals", async () => {
+  const { prepare } = await import("../dist/api/common/api/prepare.js");
+  const unit = (kind, parent, id) => ({
+    ...newItem(kind, parent, id),
+    position: 0,
+    id,
+    externalId: "tgam-" + id,
+  });
+  const root = unit("workspace", null, "workspace"),
+    collection = unit("collection", null, "Products"),
+    request = unit("request", "Products", "Search"),
+    environment = unit("environment", null, "Stage");
+  collection.settings.book = {
+    publish: {
+      title: "Products",
+      version: "1.0",
+      included: true,
+      servers: '[{"url":"https://api.example.invalid"}]',
+    },
+  };
+  root.settings.variables = [field("region", "EU")];
+  environment.settings.variables = [field("host", "api.example.invalid")];
+  Object.assign(request.request, {
+    method: "POST",
+    base: "https://api.example.invalid/search",
+    body: '{"edited":true}',
+    mode: "JSON",
+  });
+  request.settings.book = {
+    publish: {
+      included: true,
+      operationId: "publicSearch",
+      path: "/search",
+      summary: "Edited",
+      responses: '{"200":{"description":"OK"}}',
+    },
+  };
+  request.settings.headers = [field("Accept", "application/json")];
+  request.settings.scripts = {
+    pre: { enabled: true, code: "console.log('edited')", inheritance: {} },
+  };
+  const state = { version: 1, items: [root, collection, request, environment] },
+    sel = new Set(state.items.map((i) => i.id));
+  const before = structuredClone(state),
+    legacy = before.items[2];
+  legacy.externalId = "postman-very-different-id";
+  Object.assign(legacy.settings.book, {
+    unsupportedAuth: "old vendor auth",
+    originalBody: "old vendor body",
+    foreign: { pre: { source: "old vendor hook", format: "Postman" } },
+  });
+  assert.deepEqual(
+    prepare(legacy, [root, collection], [], []),
+    prepare(request, [root, collection], [], []),
+  );
+
+  for (const format of formats) {
+    // The WSDL Web test covers SOAP-only outputs with a SOAP collection.
+    if (format.startsWith("WSDL")) continue;
+    const exportFrom = (s) => generate(s, sel, { ...initial, format });
+    const a = exportFrom(state),
+      b = exportFrom(before);
+    assert.deepEqual(a.data, b.data, format);
+    assert.deepEqual(a.issues, b.issues, format);
+    if (format.startsWith("OpenAPI") || format === "Swagger UI ZIP")
+      assert.equal(b.data.paths["/search"].post.operationId, "publicSearch");
+  }
 });

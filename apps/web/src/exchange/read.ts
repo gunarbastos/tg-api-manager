@@ -3,7 +3,7 @@ import { editUrl } from "../../../../common/api/prepare";
 import { unit, append } from "./data";
 import { portableReferences } from "./vault";
 import { validDatasets, validLibraries } from "../../../../common/api/scripts";
-import { scrubLegacyOAuth } from "./oauth";
+import { normalizeItem } from "../../../../common/api/import-data";
 import { validate } from "./convert";
 import { parseDocument } from "yaml";
 import { validTree, type Unit } from "../../../../common/api/interchange";
@@ -170,6 +170,7 @@ export function read(
         }
       }
     }
+    b.noMerge = b.items.map((i) => i.id);
     return b;
   }
   const docs = new Map<string, unknown>(),
@@ -247,7 +248,12 @@ export function read(
             ["constructor", "__proto__", "prototype"].includes(u.id)
           )
             throw Error("Invalid native definition.");
-          scrubLegacyOAuth(u);
+          for (const v of u.settings.variables)
+            if (v.valueType === "secret") v.secure = true;
+          if (normalizeItem(u, false))
+            b.issues.push(u.name + " · Unsupported import metadata omitted.");
+          delete u.externalId;
+          if (u.id.trim()) u.externalId = "tgam-" + u.id;
           b.items.push(u);
           for (const phase of ["pre", "post"] as const) {
             const hook = u.settings.scripts?.[phase];
@@ -259,6 +265,8 @@ export function read(
       } else if (d.openapi || d.swagger) {
         bundle(name, d, docs, b, used);
         openapi(d, b, options, id);
+        (b.specItems ??= []).push(...b.items.slice(start).map((i) => i.id));
+        b.mergeSpec = options.mergeSpec;
       } else if (d.info || d.schema_version || d.values || requestly11(d))
         collection(d, b, options, id);
       else continue;
@@ -317,7 +325,11 @@ export function read(
     )
       throw Error("Invalid definition in " + u.name);
   }
-  b.items = b.items.map((u) => portableReferences(u, true));
+  b.items = b.items.map((u) => {
+    const clean = portableReferences(u, true);
+    normalizeItem(clean, false);
+    return clean;
+  });
   return b;
 }
 function placeEnvironments(items: Unit[], candidates: Unit[]) {

@@ -1,3 +1,7 @@
+import {
+  normalizeItem,
+  retainReferences,
+} from "../../../common/api/import-data.js";
 import { isSoap } from "../../../common/api/rest.js";
 import { personalDetail, savePersonal } from "./personal-environments.js";
 import {
@@ -19,7 +23,6 @@ import {
   type Snapshot,
   type Unit,
   type ImportPlan,
-  type Link,
 } from "../../../common/api/interchange.js";
 import {
   clearUnavailableChoices,
@@ -43,7 +46,7 @@ export async function snapshot(
   internal = false,
 ): Promise<Snapshot> {
   const rows = await db.query<Unit>(
-    `SELECT id,parent,name,kind,description,revision,settings,position,
+    `SELECT id,parent,name,kind,description,revision,settings,position,external_id AS "externalId",
  (json_build_object('base',base,'paths',path_values,'method',method,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END || CASE WHEN soap IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('soap',soap) END) AS request FROM rest_items WHERE workspace_id=$1 ORDER BY position,id`,
     [w],
   );
@@ -54,13 +57,8 @@ export async function snapshot(
     `SELECT definition || jsonb_build_object('id',id,'revision',revision,'name',name) AS o FROM oauth_configurations WHERE workspace_id=$1 ORDER BY id`,
     [w],
   );
-  const { rows: links } = await db.query<Link>(
-    "SELECT id,uid,source,base FROM import_links WHERE workspace_id=$1",
-    [w],
-  );
   return {
     version: rights.version,
-    links,
     items: [
       ...rows.rows,
       ...configs.rows.map(({ o }): Unit => ({
@@ -153,7 +151,7 @@ async function write(
   undo = false,
 ) {
   const { db, w, user, rights } = c;
-  const { changes, remove, links } = plan;
+  const { changes, remove } = plan;
   const edits = Map.groupBy(plan.variableEdits ?? [], (v) => v.id);
   const prior = new Map(old.items.map((i) => [i.id, i]));
   const next = new Map(prior);
@@ -193,7 +191,19 @@ async function write(
     )
       invalid("Invalid import target.");
     if (!undo && (prev?.revision ?? 0) !== i.revision) conflict();
-    if (i.kind !== "oauth") validate(i as Item);
+    if (i.kind !== "oauth") {
+      if (
+        i.externalId !== undefined &&
+        (!isText(i.externalId, 4096) ||
+          !/^(?:tgam|postman|requestly|openapi|swagger)-[\s\S]*\S/.test(
+            i.externalId,
+          ))
+      )
+        invalid("Invalid external ID.");
+      validate(i as Item);
+      normalizeItem(i, undo);
+      if (!undo) retainReferences(i.settings, prev?.settings);
+    }
     if (prev && isSoap(prev) !== isSoap(i))
       invalid("Cannot change the saved protocol.");
     if (!undo && i.kind !== "oauth") {
@@ -297,9 +307,9 @@ async function write(
   // One statement keeps sibling order and permits child-before-parent files.
   if (items.length) {
     const result = await db.query(
-      `INSERT INTO rest_items(workspace_id,id,parent,kind,name,description,creator,revision,position,settings,method,base,fragment,params,mode,body,form,path_values,payload,strip_comments,soap)
- SELECT $1,x.id,x.parent,x.kind,btrim(x.name),x.description,$2,$4,x.position,x.settings,x.request->>'method',x.request->>'base',x.request->>'fragment',x.request->'params',x.request->>'mode',x.request->>'body',x.request->'form',coalesce(x.request->'paths','[]'::jsonb),x.request->'payload',(x.request->>'stripComments')::boolean,x.request->'soap'
- FROM jsonb_to_recordset($3) AS x(id uuid,parent uuid,kind text,name text,description text,position integer,settings jsonb,request jsonb)
+      `INSERT INTO rest_items(workspace_id,id,parent,kind,name,description,creator,revision,position,settings,method,base,fragment,params,mode,body,form,path_values,payload,strip_comments,soap,external_id)
+ SELECT $1,x.id,x.parent,x.kind,btrim(x.name),x.description,$2,$4,x.position,x.settings,x.request->>'method',x.request->>'base',x.request->>'fragment',x.request->'params',x.request->>'mode',x.request->>'body',x.request->'form',coalesce(x.request->'paths','[]'::jsonb),x.request->'payload',(x.request->>'stripComments')::boolean,x.request->'soap',x."externalId"
+ FROM jsonb_to_recordset($3) AS x(id uuid,parent uuid,kind text,name text,description text,position integer,settings jsonb,request jsonb,"externalId" text)
  ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent=excluded.parent,description=excluded.description,position=excluded.position,settings=excluded.settings,method=excluded.method,base=excluded.base,fragment=excluded.fragment,params=excluded.params,mode=excluded.mode,body=excluded.body,form=excluded.form,path_values=excluded.path_values,payload=excluded.payload,strip_comments=excluded.strip_comments,soap=excluded.soap,revision=rest_items.revision+1
  WHERE rest_items.workspace_id=$1`,
       [w, user, JSON.stringify(items), rights.version + 1],
@@ -327,55 +337,8 @@ async function write(
       [w, remove],
     );
   }
-  for (const l of links) {
-    if (!undo && l.base) {
-      const protectedKeys = new Set(
-        next
-          .get(l.id)
-          ?.settings.variables.filter((v) => v.secure)
-          .map((v) => v.key),
-      );
-      l.base.settings.variables = l.base.settings.variables.map((v) =>
-        protectedKeys.has(v.key)
-          ? {
-              key: v.key,
-              enabled: v.enabled,
-              description: v.description,
-              value: "",
-              secure: true,
-            }
-          : v,
-      );
-    }
-    if (
-      !undo &&
-      l.base?.settings.variables.some(
-        (v) => v.secure && (v.value || "sealed" in v),
-      )
-    )
-      invalid("Cannot import secure values.");
-    if (
-      !uuid.test(l.id) ||
-      !isText(l.uid, 1024) ||
-      !l.uid ||
-      !isText(l.source, 1024) ||
-      (!next.has(l.id) &&
-        !prior.has(l.id) &&
-        !old.links.some((b) => b.id === l.id)) ||
-      (l.base && l.base.id !== l.id)
-    )
-      invalid("Invalid import association.");
-  }
-  if (links.length)
-    await db.query(
-      `INSERT INTO import_links(workspace_id,id,uid,source,base)
- SELECT $1,x.* FROM jsonb_to_recordset($2) AS x(id uuid,uid text,source text,base jsonb)
- ON CONFLICT(workspace_id,id) DO UPDATE SET base=excluded.base,source=excluded.source,uid=excluded.uid`,
-      [w, JSON.stringify(links)],
-    );
 }
 interface Reverse extends ImportPlan {
-  unlink: string[];
   created?: string[];
   personal?: {
     key: string;
@@ -396,11 +359,9 @@ export async function applyImport(
   if (
     !validTree(plan) ||
     !isText(plan.label, 200) ||
-    !Array.isArray(plan.links) ||
     !Array.isArray(plan.changes) ||
     !Array.isArray(plan.remove) ||
     !plan.changes.every((i: unknown) => !!i && typeof i === "object") ||
-    !plan.links.every((l: unknown) => !!l && typeof l === "object") ||
     !plan.remove.every((id) => typeof id === "string" && uuid.test(id)) ||
     ![
       plan.variableEdits ?? [],
@@ -414,17 +375,14 @@ export async function applyImport(
     !(
       plan.changes.length ||
       plan.remove.length ||
-      plan.links.length ||
       plan.overrides?.length ||
       plan.privateEnvironments?.length
     ) ||
-    plan.changes.length + plan.remove.length > 10000 ||
-    plan.links.length > 10000
+    plan.changes.length + plan.remove.length > 10000
   )
     invalid("Invalid import plan.");
   const previous = await snapshot(c, true);
   const ids = new Set([...plan.changes.map((i) => i.id), ...plan.remove]);
-  const touched = new Set(plan.links.map((l) => l.id));
   const reverse: Reverse = {
     version: previous.version,
     label: plan.label,
@@ -432,8 +390,6 @@ export async function applyImport(
     remove: plan.changes
       .filter((i) => !previous.items.some((b) => b.id === i.id))
       .map((i) => i.id),
-    links: previous.links.filter((l) => touched.has(l.id)),
-    unlink: [...touched],
   };
   await write(c, previous, plan, master);
   const privateIds = new Map<string, string>();
@@ -477,6 +433,7 @@ export async function applyImport(
       plan.label,
       previous.version + 1,
       {
+        version: 2,
         encrypted: sealPersonal(
           master,
           undoKey(c, previous.version + 1),
@@ -548,14 +505,47 @@ export async function undoImport(c: Context, id: string, master: Buffer) {
     )
       conflict();
   }
-  await c.db.query(
-    "DELETE FROM import_links WHERE workspace_id=$1 AND id=ANY($2::uuid[])",
-    [c.w, reverse.unlink],
-  );
   await write(c, await snapshot(c, true), reverse, master, true);
   await c.db.query(
     "UPDATE import_log SET undone=true,snapshot=NULL WHERE id=$1",
     [id],
   );
   return { undone: true };
+}
+
+// Undo is encrypted with the installation key, available only after provision.
+// Migrate once, under row locks, without retaining historical merge data.
+export async function upgradeImportUndo(db: PoolClient, master: Buffer) {
+  const logs = await db.query<{
+    id: string;
+    workspace_id: string;
+    version: number;
+    snapshot: Reverse | { encrypted: string };
+  }>(
+    "SELECT id,workspace_id,version,snapshot FROM import_log WHERE snapshot IS NOT NULL AND (snapshot->>'version' IS DISTINCT FROM '2' OR NOT (snapshot ? 'encrypted')) FOR UPDATE",
+  );
+  for (const log of logs.rows) {
+    const key = Buffer.from(
+      JSON.stringify(["exchange", log.workspace_id, log.version]),
+    );
+    const old = log.snapshot;
+    const reverse =
+      "encrypted" in old
+        ? (JSON.parse(
+            openPersonal(master, key, Buffer.from(old.encrypted, "base64")),
+          ) as Reverse)
+        : old;
+    Reflect.deleteProperty(reverse, "links");
+    Reflect.deleteProperty(reverse, "unlink");
+    for (const item of reverse.changes) normalizeItem(item, true);
+    await db.query("UPDATE import_log SET snapshot=$1 WHERE id=$2", [
+      {
+        version: 2,
+        encrypted: sealPersonal(master, key, JSON.stringify(reverse)).toString(
+          "base64",
+        ),
+      },
+      log.id,
+    ]);
+  }
 }

@@ -2,7 +2,7 @@ import type { Unit } from "../../../../common/api/interchange";
 import { vaultReference } from "../../../../common/api/vault-references";
 
 // Transform strings, never serialized JSON. This also covers encoded auth
-// options, templates inside scripts, examples and the vendor source copy.
+// options, templates inside scripts and examples.
 export function references(
   unit: Unit,
   convert: (name: string, raw: string) => string,
@@ -25,7 +25,12 @@ export function references(
     }
     return value;
   }
-  return visit(unit) as Unit;
+  const result = visit(unit) as Unit;
+  // Identifiers are opaque even when their spelling resembles a template.
+  result.id = unit.id;
+  result.parent = unit.parent;
+  if (unit.externalId !== undefined) result.externalId = unit.externalId;
+  return result;
 }
 
 // Ordinary {{key}} lookups must remain ordinary even when a selected

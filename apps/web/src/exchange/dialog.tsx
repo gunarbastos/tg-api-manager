@@ -20,6 +20,7 @@ import {
 import {
   type Choice,
   type Decisions,
+  matchItems,
   plan,
 } from "../../../../common/api/merge";
 import { type Result } from "../../../../common/api/rest";
@@ -174,15 +175,6 @@ function ImportSource({
                 configure({ registration });
               },
             )}
-          </label>
-          <label>
-            {tr("Stable OpenAPI identity (optional)")}
-            <input
-              value={options.apiKey}
-              onChange={(e) => {
-                configure({ apiKey: e.target.value });
-              }}
-            />
           </label>
         </div>
         <div className="x-row">
@@ -351,8 +343,25 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   function close() {
     c.dismissExchange();
   }
+  function retarget(next: Decisions, updated = batch) {
+    if (snapshot && batch && updated) {
+      const before = matchItems(snapshot, batch, choices, destination).linked;
+      const after = matchItems(snapshot, updated, next, destination).linked;
+      for (const [id, value] of Object.entries(next)) {
+        if (before.get(id) === after.get(id)) continue;
+        const choice = { ...value };
+        delete choice.fields;
+        if (choice.mode === "keep" || choice.mode === "replace")
+          delete choice.mode;
+        next[id] = choice;
+      }
+    }
+    choose(next);
+  }
   function change(id: string, patch: Choice) {
-    choose({ ...choices, [id]: { ...choices[id], ...patch } });
+    const next = { ...choices, [id]: { ...choices[id], ...patch } };
+    if (patch.fields) choose(next);
+    else retarget(next);
     advance();
   }
   function task(action: () => Promise<void>) {
@@ -443,7 +452,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     };
     w.postMessage({
       sources: input,
-      options: nextOptions,
+      options: { ...nextOptions, mergeSpec: refresh && !!batch?.mergeSpec },
       generated: refresh ? generatedIds.current : new Map<string, string>(),
     });
   }
@@ -505,9 +514,9 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
   const review = useMemo(
     () =>
       snapshot && reviewed
-        ? variableReview(reviewed, snapshot, choices, edits)
+        ? variableReview(reviewed, snapshot, choices, edits, destination)
         : undefined,
-    [snapshot, reviewed, choices, edits],
+    [snapshot, reviewed, choices, edits, destination],
   );
   const valuePanel = (
     <Sensitive
@@ -633,10 +642,17 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     show(i.id);
     if (i.id === focus) advance();
     if (!batch) return;
-    setBatch({
+    const updated = {
       ...batch,
       items: batch.items.map((v) => (v.id === i.id ? i : v)),
-    });
+    };
+    const choice = { ...choices[i.id] };
+    delete choice.fields;
+    if (i.parent && items.some((v) => v.id === i.parent))
+      choice.localParent = i.parent;
+    else delete choice.localParent;
+    retarget({ ...choices, [i.id]: choice }, updated);
+    setBatch(updated);
   };
   async function commit(undo = "") {
     if (!snapshot || drafts.length) return;
@@ -680,7 +696,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     (out?.overrides?.filter((v) => v.revision).length ?? 0);
   const actionable = !!(
     affected.size ||
-    out?.links.length ||
     out?.overrides?.length ||
     out?.privateEnvironments?.length
   );
@@ -757,6 +772,27 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             ? tr("Workspace revision") + " " + String(snapshot.version)
             : tr("Loading…")}
         </span>
+        {importing && batch && !sourcing && !!batch.specItems?.length && (
+          <div className="spec-merge">
+            {check(
+              "Merge Swagger and OpenAPI requests",
+              !!batch.mergeSpec,
+              (mergeSpec) => {
+                setBatch({ ...batch, mergeSpec });
+                setOptions({ ...options, mergeSpec });
+                choose({});
+                editVariables(new Map());
+                setFilter("");
+                show("");
+              },
+            )}
+            <small>
+              {tr(
+                "A changed or reused operationId can cause a missed or incorrect match.",
+              )}
+            </small>
+          </div>
+        )}
         {importing && batch && !sourcing && (
           <button
             disabled={busy}
@@ -794,6 +830,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
             items={items}
             into={(id) => {
               into(id);
+              choose({});
+              editVariables(new Map());
             }}
             analyze={() => {
               parse([
@@ -1051,45 +1089,23 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     ))}
                     <div className="x-row">
                       {select(
-                        choices[focus]?.mode ??
-                          (row.deletion ? "keep" : "merge"),
-                        row.deletion
-                          ? ["keep", "delete"]
-                          : [
-                              "merge",
-                              "skip",
-                              ...(row.local ? ["keep", "replace"] : []),
-                              ...(row.item.kind === "workspace"
-                                ? []
-                                : ["copy"]),
-                            ],
+                        choices[focus]?.mode === "merge" && !row.local
+                          ? "Import"
+                          : (choices[focus]?.mode ??
+                              (row.local ? "merge" : "Import")),
+                        [
+                          ...(row.local ? ["merge"] : ["Import"]),
+                          "skip",
+                          ...(row.local ? ["keep", "replace"] : []),
+                          ...(row.item.kind === "workspace" ? [] : ["copy"]),
+                        ],
                         (v) => {
                           change(focus, {
-                            mode: v as NonNullable<Choice["mode"]>,
+                            mode: (v === "Import" ? "merge" : v) as NonNullable<
+                              Choice["mode"]
+                            >,
                           });
                         },
-                      )}
-                      {!row.deletion && row.item.kind !== "workspace" && (
-                        <select
-                          aria-label={tr("Associate with existing")}
-                          value={choices[focus]?.target ?? ""}
-                          onChange={(e) => {
-                            choose({
-                              ...choices,
-                              [focus]: { target: e.target.value },
-                            });
-                            advance();
-                          }}
-                        >
-                          <option value="">{tr("Automatic identity")}</option>
-                          {items
-                            .filter((i) => i.kind === row.item.kind)
-                            .map((i) => (
-                              <option value={i.id} key={i.id}>
-                                {i.name} · {i.id.slice(0, 8)}
-                              </option>
-                            ))}
-                        </select>
                       )}
                     </div>
                     {u && (
@@ -1169,36 +1185,30 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                     {row.diff.map((d) => (
                       <article key={d.path}>
                         <strong>{d.path}</strong>
-                        <details>
-                          <summary>{tr("Common base")}</summary>
-                          <pre>{json(d.base)}</pre>
-                        </details>
                         <div className="versions">
                           {(["local", "incoming"] as const).map((side) => (
                             <div key={side}>
-                              <pre>{json(d[side])}</pre>
+                              <pre>
+                                {d[side] === undefined
+                                  ? tr("Absent")
+                                  : json(d[side])}
+                              </pre>
                               <button
+                                aria-pressed={
+                                  choices[focus]?.fields?.[d.path] === side
+                                }
                                 className={
                                   choices[focus]?.fields?.[d.path] === side
                                     ? "primary"
                                     : ""
                                 }
                                 onClick={() => {
-                                  if (
-                                    d.path === "Entire item" ||
-                                    d.path === "Deleted locally"
-                                  )
-                                    change(focus, {
-                                      mode:
-                                        side === "local" ? "keep" : "replace",
-                                    });
-                                  else
-                                    change(focus, {
-                                      fields: {
-                                        ...choices[focus]?.fields,
-                                        [d.path]: side,
-                                      },
-                                    });
+                                  change(focus, {
+                                    fields: {
+                                      ...choices[focus]?.fields,
+                                      [d.path]: side,
+                                    },
+                                  });
                                 }}
                               >
                                 {tr("Use") + " "}
@@ -1273,19 +1283,6 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                 </ul>
               </details>
             )}
-            {!!out?.remove.length && (
-              <details>
-                <summary>
-                  {tr("Delete") + " "}
-                  {out.remove.length}
-                </summary>
-                <ul>
-                  {out.remove.map((id) => (
-                    <li key={id}>{path(id)}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
             <button
               onClick={() => {
                 confirmation.current?.close();
@@ -1317,8 +1314,7 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                   (out.privateEnvironments?.length ?? 0) +
                   (out.overrides?.length ?? 0)}
                 {" " + tr("changes ·") + " "}
-                {out.remove.length}
-                {" " + tr("deletions ·")} {problems}
+                {problems}
                 {" " + tr("unresolved")}
               </>
             )}
@@ -1386,6 +1382,7 @@ function Incoming({
               !validTree(candidate) ||
               !definition(candidate) ||
               candidate.id !== u.id ||
+              candidate.externalId !== u.externalId ||
               candidate.kind !== u.kind
             )
               throw Error("Keep the item identity and type.");

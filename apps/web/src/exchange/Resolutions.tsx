@@ -325,7 +325,6 @@ export function DocumentationReview({
         version: data.version,
         changes: changed,
         remove: [],
-        links: [],
       });
       await c.refresh();
     }

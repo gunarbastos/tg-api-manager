@@ -33,8 +33,8 @@ web origin as a server. Leave the active environment unset initially.
    YAML. Try 3.1 and Requestly with QUERY selected. OpenAPI 3.1 should block. Requestly should retain QUERY and warn about execution.
 5. Reanalyze **01-lab.tgam.json**. Expect no duplicate collection. Save a
    different QUERY body locally, then preview **02-changes.tgam.json**.
-   The incoming name can merge. Resolve the competing body explicitly.
-   The absent echo is local only until deletion is selected. Cancel once.
+   Choose the incoming name and local body. Confirm the absent echo stays
+   untouched and has no removal action. Cancel once.
    Repeat with a dirty request and check that an affected import is blocked.
 6. With the preview open, save a different body as Bob. Apply as Alice.
    Expect revision rejection and another review. No partial rename should
@@ -46,7 +46,7 @@ web origin as a server. Leave the active environment unset initially.
    **Needs review** selected. Choose between URL and qryParams on the affected
    request. Confirm the count drops to zero and **Apply import** becomes
    available. Check the **Script warnings** filter and **Import log**. Inspect
-   the enabled script and original source. Open **Change source**, expand
+   the converted hook and warnings. Open **Change source**, expand
    **Import options**, enable **Review sensitive values** and click **Apply**.
    Verify the URL choice survived. Try Extract all, Clear all and Keep all and
    inspect the proposed changes. Confirm the bearer value and other request

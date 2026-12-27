@@ -63,6 +63,8 @@ Para SOAP, envie o texto dos documentos WSDL e XSD locais a `preview_import` com
 
 Use `preview_import` com conteúdo de código fonte incorporado e revise quaisquer conflitos antes de aplicá-lo. `export_definitions` retorna uma representação mascarada ou um arquivo ZIP com a documentação em formato Base64. Analise os avisos e o público-alvo relacionados à exportação antes de distribuí-la. As exportações mascaradas não são adequadas como backups sem perda de dados.
 
+Use `parent` para definir o destino. Em `fields`, escolha `local` ou `incoming` para cada caminho. Ative `options.mergeSpec` para comparar IDs de operação estáveis em Swagger e OpenAPI. WSDL sempre cria requisições. Use `options.externalIds` para exportar IDs externos sem prefixo.
+
 Para usar a versão atual do formato nativo, omita `format` ou informe `TGAM Native JSON` em `export_definitions`. Os arquivos incluem `"format": "TGAM"` e `"version": "1.3"`. A ferramenta `preview_import` detecta automaticamente as versões de 1.0 a 1.3.
 
 Para coleções do Postman e do Requestly, `export_definitions` envia os scripts como foram salvos por padrão. Use `options.translate=true` para traduzir. Em `options.scriptChoices`, use cada chave `scripts[].key` retornada com a ação `action` definida como `Translate`, `As written`, `Comment out` ou `Omit`. O campo opcional `code` substitui a cópia de saída apenas nessa chamada. Confira os avisos antes de usar o arquivo.

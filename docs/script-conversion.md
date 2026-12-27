@@ -3,8 +3,7 @@
 TGAM translates JavaScript during file analysis. The importer does not execute
 the source. Filter by **Script warnings** to find affected items. Each item
 shows the phase, expression and explanation for each warning. Warnings do
-not prevent import. The original is stored
-alongside the converted hook. TGAM runs enabled hooks on Send.
+not prevent import. Only the resulting hook is saved. Previously visible originals remain read-only after upgrade. TGAM runs enabled hooks on Send.
 
 For behavior across clients, see the [HTTP scripting capability review](scripting-capabilities.md).
 It covers phase, lifetime, duplicate handling and other differences that can

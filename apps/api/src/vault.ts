@@ -126,15 +126,9 @@ export async function prepareVariables(
     }
   }
   if (converted && previous && !item.personal) {
-    // Undo is already invalid once the workspace version advances. A merge
-    // base can retain old names and raw representations of a converted value.
     await db.query(
       "UPDATE import_log SET snapshot=NULL WHERE workspace_id=$1 AND snapshot IS NOT NULL",
       [w],
-    );
-    await db.query(
-      "UPDATE import_links SET base=NULL WHERE workspace_id=$1 AND id=$2",
-      [w, item.id],
     );
   }
 }

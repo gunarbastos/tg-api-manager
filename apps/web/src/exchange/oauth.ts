@@ -11,16 +11,7 @@ import {
 } from "../../../../common/api/oauth";
 import { field, type Field } from "../../../../common/api/rest";
 import type { Unit } from "../../../../common/api/interchange";
-import {
-  append,
-  unit,
-  str,
-  obj,
-  list,
-  json,
-  type Obj,
-  type Batch,
-} from "./data";
+import { append, unit, str, obj, list, type Obj, type Batch } from "./data";
 
 export function attachOAuth(u: Unit, b: Batch, c: OAuth) {
   const previous = b.items.find((x) => x.id === c.id);
@@ -91,16 +82,8 @@ export function readOAuth(
     (target !== "header" && !queryToken)
   ) {
     u.settings.auth.mode = "No Auth";
-    (u.settings.book ??= {}).unsupportedAuth = json({
-      type: "oauth2",
-      grant: grant ?? "unknown",
-      ...(method === "plain" ? { challenge: "plain" } : {}),
-      ...(target !== "header" && !queryToken
-        ? { placement: "unsupported" }
-        : {}),
-    });
     warn(
-      "Unsupported OAuth grant, challenge or placement. Choose authentication before sending.",
+      "Unsupported OAuth grant, challenge or placement. Imported as No Auth.",
     );
     return;
   }
@@ -408,23 +391,6 @@ export function writeOAuth(
       ...parameters([...c.tokenHeaders, ...c.refreshHeaders], "header"),
     ],
   };
-}
-
-// Older TGAM files can contain whole unrecognized OAuth parameter tables
-// in the shared review text, including credentials nested in JSON strings.
-export function scrubLegacyOAuth(u: Unit) {
-  const book = u.settings.book;
-  if (!book?.unsupportedAuth) return;
-  try {
-    const r = obj(JSON.parse(book.unsupportedAuth));
-    if (
-      str(r.type).toLowerCase().replaceAll(/[_ -]/g, "").includes("oauth2") &&
-      r.options !== undefined
-    )
-      book.unsupportedAuth = json({ type: "oauth2" });
-  } catch {
-    /* Some notices are plain text. */
-  }
 }
 
 export function openApiOAuth(

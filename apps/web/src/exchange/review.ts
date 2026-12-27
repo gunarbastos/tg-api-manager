@@ -42,7 +42,8 @@ export function scan(items: Unit[]) {
       if (!data || typeof data !== "object") return;
       const o = obj(data);
       for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
-        if (["variables", "assets", "foreign", "raw"].includes(k)) continue;
+        if (["variables", "assets", "foreign", "raw", "externalId"].includes(k))
+          continue;
         const next = [...path, k];
         if (typeof v !== "string") {
           visit(v, next);

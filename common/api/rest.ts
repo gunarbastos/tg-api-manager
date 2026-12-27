@@ -141,12 +141,6 @@ export interface SoapContract {
   documentation: string;
   policies: string[];
   schemas: string[];
-  baseline: {
-    body: string;
-    address: string;
-    action: string;
-    version: "1.1" | "1.2";
-  };
 }
 export interface SoapSettings {
   contract?: SoapContract;

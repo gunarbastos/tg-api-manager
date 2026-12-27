@@ -76,8 +76,8 @@ in both. Repeat the transfer checks on each. The inspector should report
 
 1. Import the supplied Postman sample. Review two tags and two file slots.
    Check that the original paths do not select anything. Import the legacy
-   Native sample separately. Inspect raw source, review conversion and
-   explicitly convert to Multipart. Inspect the retained original and Save.
+   Native sample separately. Check the conversion warnings and
+   resulting editable body. Save it and verify the reopened content.
 2. Confirm that **TGAM Native JSON** is the only native export choice. Export
    the collection and inspect the JSON for version 1.3, slot definitions and
    the absence of local bindings, paths from the picker and credentials.

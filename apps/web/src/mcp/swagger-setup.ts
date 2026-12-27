@@ -290,7 +290,6 @@ export function reviewSetup(
     version: saved.version,
     changes: changed,
     remove: [],
-    links: [],
   };
   const after = new Map(changed.map((u) => [u.id, u]));
   const next = overlay(

@@ -944,8 +944,6 @@ export class Runtime {
           ...describe(t, client),
           item: t.item,
           files: a.methods.includes("use_files") ? bindings(t) : undefined,
-          override: t.alternative,
-          authChoice: t.authChoice,
           timeout: t.timeout,
           verify: t.verify,
         });
@@ -1127,22 +1125,6 @@ export class Runtime {
     )
       throw Error("Stale saved revision.");
     const item = patch(original, args.patch);
-    if (
-      live?.t.alternative &&
-      args.patch &&
-      ["body", "mode", "payload", "form"].some((k) =>
-        Object.hasOwn((args.patch as Args).request ?? {}, k),
-      )
-    )
-      throw Error("Clear the draft’s temporary body before patching its body.");
-    if (
-      live?.t.authChoice &&
-      (args.patch as { settings?: { auth?: unknown } } | undefined)?.settings
-        ?.auth
-    )
-      throw Error(
-        "Clear the draft’s temporary authorization before patching authentication.",
-      );
     fields(a, original, item);
     if (item.kind !== "request") throw Error("Choose a request.");
     const t = makeTab(item, false);
@@ -1155,31 +1137,11 @@ export class Runtime {
           ? null
           : (args.environment as string);
     if (live) {
-      t.authChoice = live.t.authChoice;
-      t.alternative = live.t.alternative;
       t.verify = live.t.verify;
       t.timeout = live.t.timeout;
       c.sessions = live.client.sessions;
     }
     if (typeof args.timeout === "number") t.timeout = args.timeout;
-    if (t.authChoice)
-      t.item = {
-        ...t.item,
-        settings: { ...t.item.settings, auth: t.authChoice },
-      };
-    if (t.alternative) {
-      const { body, mode, form, payload } = t.alternative;
-      t.item = {
-        ...t.item,
-        request: {
-          ...t.item.request,
-          body,
-          mode,
-          form,
-          ...(payload ? { payload } : {}),
-        },
-      };
-    }
     const env = c.environmentFor(item);
     if (name === "oauth_status" || name === "oauth_grant") {
       const auth = (op: string, stamp?: string, attempt?: string) =>
@@ -1277,13 +1239,13 @@ export class Runtime {
     if (a.methods.includes("use_files")) {
       if (live) {
         t.files = new Map(live.t.files);
-        for (const slot of slots(t.alternative ?? item.request)) {
+        for (const slot of slots(item.request)) {
           const once = live.t.next.get(slot);
           if (once && !t.next.has(slot)) t.next.set(slot, once);
         }
       } else await restoreBindings(c, t);
     }
-    const missing = slots(t.alternative ?? item.request).filter(
+    const missing = slots(item.request).filter(
       (slot) => !t.next.has(slot) && !t.files.has(slot),
     );
     if (missing.length) {

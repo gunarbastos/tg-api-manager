@@ -58,7 +58,7 @@ export function native<T = void>(
 }
 const record = (t: Tab, id: string) => (t.item.id || t.key) + ":" + id;
 export async function remember(c: Client, t: Tab, id: string, b?: Binding) {
-  if (localExecution() && platform.access && !t.alternative)
+  if (localExecution() && platform.access)
     await native(
       c,
       "remember",
@@ -155,7 +155,7 @@ export function fileSend(
 ) {
   const bindings = new Map([...t.files, ...t.next]),
     overrides = new Map(t.next),
-    initial = t.alternative ?? t.item.request;
+    initial = t.item.request;
   if (t.next.size) t.generation = (t.generation ?? 0) + 1;
   t.next.clear();
   const transfer: NonNullable<Execution["transfer"]> = {

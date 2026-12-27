@@ -1880,14 +1880,15 @@ export async function smoke({
     if (el(".exchange .tag")?.textContent === "Unchanged") {
       await click(".exchange footer button");
     } else await confirmExchange("Apply import");
-    // Reimporting a changed collection prompts before committing. Back keeps the plan.
+    // Reimporting a changed request prompts before committing. Back keeps the plan.
     (await wait(() => button("Import"), "reimport action")).click();
     await pasteSource();
     const reimport = await wait(
       () => el('.exchange [aria-label="Paste JSON or YAML"]'),
       "reimport dialog",
     );
-    packet.items.find((i) => i.kind === "collection").name += " changed";
+    const renamed = packet.items.find((i) => i.name === request);
+    renamed.name += " changed";
     replaceCode(reimport, JSON.stringify(packet));
     (
       await wait(
@@ -1896,6 +1897,26 @@ export async function smoke({
         "reimport analysis",
       )
     ).click();
+    (
+      await wait(
+        () =>
+          [...document.querySelectorAll(".item-list [data-import-id]")].find(
+            (e) => e.dataset.importId === renamed.id,
+          ),
+        "matching request",
+      )
+    ).click();
+    const nameChange = await wait(
+      () =>
+        [...document.querySelectorAll(".exchange .item-review > article")].find(
+          (e) => e.querySelector("strong")?.textContent === "name",
+        ),
+      "two-way name review",
+    );
+    const sides = nameChange.querySelectorAll("button");
+    if (sides.length !== 2 || !button("Apply import").disabled)
+      throw Error("Expected two alternatives and a required decision");
+    sides[1].click();
     (
       await wait(
         () =>

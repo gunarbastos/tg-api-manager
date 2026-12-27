@@ -1,5 +1,4 @@
 import { parse, type AnyNode } from "acorn";
-import type { Book } from "../../../../common/api/interchange";
 import type { Phase, Settings } from "../../../../common/api/rest";
 import { members } from "../edit/members";
 
@@ -711,15 +710,8 @@ export function addScript(
           : x.code,
     )
     .join("\n");
-  const source = parts.map((x) => x.code).join("\n");
+
   const { code, warnings } = translate(input, format, phase);
-  const b: Book = (s.book ??= {});
-  (b.foreign ??= {})[phase] = {
-    source,
-    format,
-    converted: code,
-    ...(parts.length > 1 ? { events: parts } : {}),
-  };
   (s.scripts ??= {})[phase] = { code, enabled, inheritance: {} };
   return warnings;
 }

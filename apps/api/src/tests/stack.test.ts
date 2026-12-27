@@ -1,6 +1,6 @@
 import { transaction } from "../database/transaction.js";
 import { exportWorkspace, importWorkspace } from "../workspace-transfer.js";
-import { readValues } from "../personal.js";
+import { readValues, openPersonal, sealPersonal } from "../personal.js";
 import { detail } from "../library.js";
 import { blankOAuth } from "../../../../common/api/oauth.js";
 import { provider } from "../oauth-fixture.js";
@@ -304,6 +304,131 @@ void test("fixture access, direct links, concurrent duplicate names and owner sc
     { code: "23503" },
   );
   assert.deepEqual(await list(await login("charlie")), [workspace]);
+});
+
+void test("import upgrade keeps visible references and identities without retaining merge data", async () => {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    const schema = "upgrade_" + randomBytes(8).toString("hex");
+    await client.query("CREATE SCHEMA " + schema);
+    await client.query("SET LOCAL search_path TO " + schema);
+    await client.query(`CREATE TABLE rest_items(id uuid DEFAULT gen_random_uuid(),workspace_id uuid,kind text,settings jsonb,soap jsonb,params jsonb,path_values jsonb,form jsonb);
+      CREATE TABLE import_links(workspace_id uuid,id uuid,source text,uid text,base jsonb);
+      INSERT INTO rest_items(workspace_id,kind,settings,soap,params) VALUES(gen_random_uuid(),'request',
+      '{"book":{"foreign":{"pre":{"source":"original","format":"Postman","events":[{}],"converted":"draft"}},"originalBody":"visible","media":"hidden"},"variables":[{"key":"foo","value":"bar","enabled":true,"valueType":"string"}]}',
+      '{"contract":{"operation":"Find","baseline":"old"}}','[]');
+      INSERT INTO import_links SELECT workspace_id,id,'external','pm:collection:example-id','{"source":"obsolete"}' FROM rest_items`);
+    await client.query(
+      await readFile(
+        new URL("../../migrations/027_import_identity.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const row = await client.query<{
+      external_id: string;
+      settings: unknown;
+      soap: unknown;
+    }>("SELECT external_id,settings,soap FROM rest_items");
+    assert.deepEqual(row.rows[0], {
+      external_id: "postman-example-id",
+      settings: {
+        book: {
+          foreign: { pre: { source: "original", format: "Postman" } },
+          originalBody: "visible",
+        },
+        variables: [{ key: "foo", value: "bar", enabled: true }],
+      },
+      soap: { contract: { operation: "Find" } },
+    });
+    assert.equal(
+      (
+        await client.query<{ gone: boolean }>(
+          "SELECT to_regclass('import_links') IS NULL AS gone",
+        )
+      ).rows[0]?.gone,
+      true,
+    );
+    assert.equal(
+      (
+        await client.query<{ ok: boolean }>(
+          "INSERT INTO rest_items DEFAULT VALUES RETURNING external_id='tgam-'||id AS ok",
+        )
+      ).rows[0]?.ok,
+      true,
+    );
+  } finally {
+    await client.query("ROLLBACK");
+    await client.end();
+  }
+});
+
+void test("startup removes obsolete data from encrypted undo without losing visible references", async (t) => {
+  const { db, dir } = await instance(t, "multi-user");
+  const { master } = await provision(db, dir, "multi-user", true);
+  const workspace = (
+    await db.query<{ id: string }>("SELECT id FROM workspaces LIMIT 1")
+  ).rows[0];
+  assert.ok(workspace);
+  const key = Buffer.from(JSON.stringify(["exchange", workspace.id, 1]));
+  const item = { ...newItem("request"), id: randomUUID(), position: 0 };
+  const old = {
+    version: 0,
+    label: "Test",
+    changes: [
+      {
+        ...item,
+        settings: {
+          ...item.settings,
+          book: {
+            originalBody: "visible",
+            foreign: {
+              post: {
+                format: "Postman",
+                source: "hook",
+                events: ["discard"],
+                converted: "discard",
+              },
+            },
+          },
+        },
+      },
+    ],
+    remove: [],
+    links: [{ base: "discard" }],
+    unlink: ["discard"],
+  };
+  const snapshot = {
+    encrypted: sealPersonal(master, key, JSON.stringify(old)).toString(
+      "base64",
+    ),
+  };
+  await db.query(
+    "INSERT INTO import_log(workspace_id,actor,label,version,snapshot) SELECT id,owner_id,'Test',1,$2 FROM workspaces WHERE id=$1",
+    [workspace.id, snapshot],
+  );
+  await provision(db, dir, "multi-user", true);
+  const log = async () =>
+    (
+      await db.query<{ snapshot: { version: number; encrypted: string } }>(
+        "SELECT snapshot FROM import_log WHERE workspace_id=$1 AND label='Test'",
+        [workspace.id],
+      )
+    ).rows[0]?.snapshot;
+  const upgraded = await log();
+  assert.equal(upgraded?.version, 2);
+  assert.ok(upgraded.encrypted);
+  const text = openPersonal(
+    master,
+    key,
+    Buffer.from(upgraded.encrypted, "base64"),
+  );
+  assert.doesNotMatch(text, /discard|links|unlink/);
+  assert.match(text, /visible/);
+  assert.match(text, /hook/);
+  await provision(db, dir, "multi-user", true);
+  assert.deepEqual(await log(), upgraded);
 });
 
 void test("appearance migration preserves original colors including supplementary Unicode", async () => {
@@ -1886,6 +2011,7 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   };
   const q = {
     ...newItem("request", root.id, "Find"),
+    externalId: "postman-example-id",
     position: 2,
     id: randomUUID(),
   };
@@ -1906,7 +2032,7 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
       },
       root,
     ],
-    links: [{ id: q.id, uid: "remote", source: "test", base: q }],
+
     remove: [],
   };
   const bad = {
@@ -1922,6 +2048,15 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   assert.equal(accepted.statusCode, 200, accepted.body);
   const saved = await snapshot();
   assert.equal(saved.version, start.version + 1);
+  assert.equal(
+    saved.items.find((x) => x.id === q.id)?.externalId,
+    q.externalId,
+  );
+  assert.equal(
+    saved.items.find((x) => x.id === root.id)?.externalId,
+    "tgam-" + root.id,
+  );
+  assert.ok(!("links" in saved));
   assert.deepEqual(saved.items.find((x) => x.id === q.id)?.request, q.request);
   assert.equal(saved.items.find((x) => x.name === "Imported")?.parent, root.id);
   assert.equal((await post(endpoint, batch, bob)).statusCode, 409);
@@ -1932,7 +2067,7 @@ void test("interchange is scoped, atomic, revision checked and reversible", asyn
   const restored = await post(undo, {}, alice);
   assert.equal(restored.statusCode, 200, restored.body);
   assert.deepEqual((await snapshot()).items, start.items);
-  assert.deepEqual((await snapshot()).links, start.links);
+  assert.ok(!("links" in (await snapshot())));
   batch.version = (await snapshot()).version;
   assert.equal((await post(endpoint, batch, alice)).statusCode, 200);
   await save(newItem("collection", null, "Concurrent edit"), bob);
@@ -2687,7 +2822,6 @@ void test("undoing a shared import retains private environments under their orig
     label: "New API",
     changes: [root, child],
     remove: [],
-    links: [],
   };
   const result = await post(path + "/exchange", batch, alice);
   assert.equal(result.statusCode, 200, result.body);
@@ -2938,7 +3072,7 @@ void test("Vault protects conversions, script writes, private renames, moves, co
       label: "before",
       version: await version(),
       changes: [base],
-      links: [{ id: item.id, base, uid: randomUUID(), source: "fixture" }],
+
       remove: [],
     },
     alice,
@@ -2951,7 +3085,7 @@ void test("Vault protects conversions, script writes, private renames, moves, co
   item = await save(item);
   const inspect = async () => {
     const rows = await db.query(
-      "SELECT settings AS data FROM rest_items UNION ALL SELECT snapshot FROM import_log UNION ALL SELECT base FROM import_links",
+      "SELECT settings AS data FROM rest_items UNION ALL SELECT snapshot FROM import_log",
     );
     for (const text of [
       JSON.stringify(rows.rows),
@@ -3031,7 +3165,7 @@ void test("Vault protects conversions, script writes, private renames, moves, co
     label: "after",
     version: snap.version,
     changes: [unit],
-    links: [],
+
     remove: [],
   };
   const apply = await post(path + "/exchange", plan, alice);
@@ -3751,7 +3885,7 @@ void test("Exchange enforces ownership, separates overrides and encrypts undo", 
     label: "Vault import",
     version: await version(),
     changes: [item],
-    links: [{ uid: "environment", id, base: item, source: "external" }],
+
     remove: [],
     variableEdits: [{ id, key: "key", secure: true, value: shared }],
     overrides: [{ environment: id, key: "key", value: mine, revision: 0 }],
@@ -3780,7 +3914,7 @@ void test("Exchange enforces ownership, separates overrides and encrypts undo", 
   assert.ok((await exportAs(bob, [privateId])).body.includes(own));
   assert.equal((await exportAs(alice, [privateId])).statusCode, 404);
   const records = await db.query(
-    "SELECT settings FROM rest_items UNION ALL SELECT base FROM import_links UNION ALL SELECT snapshot FROM import_log",
+    "SELECT settings FROM rest_items UNION ALL SELECT snapshot FROM import_log",
   );
   const recorded =
     JSON.stringify(records.rows) + (await get(path + "/exchange", alice)).body;

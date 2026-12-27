@@ -25,7 +25,7 @@ Only the browser, Desktop or Local Connector retrieves descriptions. Redirects a
 
 Choose a service, port, operation and template. Review the endpoint, action and generated XML before applying. Inherited request credentials and scripts can apply to the new endpoint. TGAM handles WSDL 1.1 and 2.0 SOAP HTTP bindings. Document and RPC templates, including encoded RPC, may require edits for service-specific arrays, derived types and policy requirements. Inspect the operation warnings. **Validate XML** checks body elements against saved schemas locally. Validation is advisory.
 
-The saved request contains operation metadata, selected schema declarations and a baseline. The original WSDL and retrieval credentials are discarded. To refresh several operations, open **From WSDL** on their collection or folder. Supply the updated documents, review conflicts and select operations. A local change to the URL, action, version or body preserves that entire field. A missing operation is removed only if selected for removal. The import history supports undo. On a single request **Replace URL and envelope** explicitly replaces the draft template.
+TGAM saves the displayed operation details and selected schema declarations. It discards the WSDL and retrieval credentials. Importing WSDL always creates new requests. Select the operations to add and use import history to undo an import. On a single request **Replace URL and envelope** explicitly replaces the draft template.
 
 ## Publish WSDL Web
 

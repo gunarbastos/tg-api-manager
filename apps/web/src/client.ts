@@ -75,8 +75,7 @@ export interface Tab {
   publicationSection?: string;
   fromPublication?: boolean;
   sent?: Item;
-  alternative?: Item["request"] | undefined;
-  authChoice?: Item["settings"]["auth"] | undefined;
+
   report?: Report | undefined;
   oauth?: { controller: AbortController; status?: OAuthStatus } | undefined;
   oauthVersion?: number;
@@ -744,9 +743,7 @@ export class Client {
     )
       this.cancelAuthorization(t);
     if (
-      ["item", "alternative", "authChoice", "timeout", "verify"].some((key) =>
-        Object.hasOwn(changes, key),
-      )
+      ["item", "timeout", "verify"].some((key) => Object.hasOwn(changes, key))
     )
       t.generation = (t.generation ?? 0) + 1;
     Object.assign(t, changes);

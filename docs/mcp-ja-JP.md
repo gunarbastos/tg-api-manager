@@ -63,6 +63,8 @@ SOAP ではローカルの WSDL と XSD のテキストを `{name, content}` の
 
 インラインでソースコードを含めて`preview_import`を使用し、適用する前に発生する矛盾を確認してください。`export_definitions`はマスク処理されたデータやBase64形式で圧縮されたドキュメントZIPファイルを返します。配布する前に、そのエクスポートデータに含まれる警告内容や対象読者層を確認してください。マスク処理されたデータはロスレスバックアップとしては適していません。
 
+取り込み先は `parent` で指定します。`fields` の各パスで `local` または `incoming` を選択します。Swagger と OpenAPI の操作 ID が安定している場合は `options.mergeSpec` で照合を有効にできます。WSDL では常に新しいリクエストが作成されます。`options.externalIds` で接頭辞を除いた外部 ID を出力できます。
+
 最新のネイティブ形式でエクスポートするには、`format` を省略するか、`TGAM Native JSON` を `export_definitions` に指定します。ファイルには `"format": "TGAM"` と `"version": "1.3"` が含まれます。`preview_import` はバージョン 1.0 から 1.3 までを自動判別します。
 
 Postman と Requestly のコレクションでは、既定で `export_definitions` は保存されたスクリプトをそのまま出力します。変換するには `options.translate=true` を指定します。`options.scriptChoices` では返された `scripts[].key` ごとに `action` を `Translate`、`As written`、`Comment out`、`Omit` から選びます。任意の `code` で今回の出力だけを置き換えられます。ファイルを使う前に警告を確認してください。

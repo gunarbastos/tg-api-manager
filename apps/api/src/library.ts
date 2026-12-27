@@ -1,3 +1,4 @@
+import { retainReferences } from "../../../common/api/import-data.js";
 import { validDatasets, validLibraries } from "../../../common/api/scripts.js";
 import { randomUUID } from "node:crypto";
 import { pack, unpack, prepareVariables } from "./vault.js";
@@ -132,19 +133,7 @@ function validBook(b: unknown) {
       if (
         !record(value) ||
         !Object.values(value).every(
-          (p) =>
-            record(p) &&
-            text(p.format) &&
-            text(p.source) &&
-            text(p.converted) &&
-            (p.events === undefined ||
-              (Array.isArray(p.events) &&
-                p.events.every(
-                  (event: unknown) =>
-                    record(event) &&
-                    text(event.code) &&
-                    typeof event.enabled === "boolean",
-                ))),
+          (p) => record(p) && text(p.format) && text(p.source),
         )
       )
         return false;
@@ -210,8 +199,7 @@ function validBook(b: unknown) {
 }
 
 function validContract(c: unknown) {
-  if (!record(c) || !record(c.baseline)) return false;
-  const b = c.baseline;
+  if (!record(c) || "baseline" in c) return false;
   return (
     ["operation", "service", "port", "binding", "style", "documentation"].every(
       (k) => isText(c[k], 32768),
@@ -222,10 +210,6 @@ function validContract(c: unknown) {
         v.length <= 128 &&
         v.every((x) => isText(x, 1048576)),
     ) &&
-    isText(b.body, 1048576) &&
-    isText(b.address, 32768) &&
-    isText(b.action, 32768) &&
-    (b.version === "1.1" || b.version === "1.2") &&
     JSON.stringify(c).length <= 2097152
   );
 }
@@ -606,6 +590,18 @@ export async function save(
     throw new Problem("Invalid item type.");
   if (old && isSoap(old) !== isSoap(item))
     throw new Problem("Cannot change the saved protocol.");
+  if (old && item.kind === "request") {
+    // The tree omits request settings. Read only the legacy reference fields.
+    const existing = await db.query<{ book: Item["settings"]["book"] | null }>(
+      "SELECT settings->'book' AS book FROM rest_items WHERE workspace_id=$1 AND id=$2 AND settings->'book' ?| ARRAY['foreign','originalBody','unsupportedBody','unsupportedAuth']",
+      [w, old.id],
+    );
+    const book = existing.rows[0]?.book;
+    retainReferences(
+      item.settings,
+      book ? { ...item.settings, book } : undefined,
+    );
+  } else retainReferences(item.settings, old?.settings);
   destination(tree, item, item.parent);
   const siblings = tree.filter((e) => e.parent === item.parent);
   const pos = old && item.parent === old.parent ? null : siblings.length;

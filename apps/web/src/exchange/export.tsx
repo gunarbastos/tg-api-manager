@@ -577,6 +577,13 @@ export function ExportFlow({
                 })}
               {!publishing && (
                 <>
+                  {check(
+                    "Use external IDs when exporting",
+                    !!settings.externalIds,
+                    (externalIds) => {
+                      exportOptions({ externalIds });
+                    },
+                  )}
                   {(snapshot.owner ||
                     items.some((i) => i.personal && selected.has(i.id))) &&
                     check(

@@ -10,6 +10,19 @@ These instructions apply to the entire repository.
 - Keep direct dependency versions exact and review updates deliberately.
 - Prefer existing platform capabilities and repository code over new packages.
 
+## Imported data
+
+- Every saved request is a TGAM request. Apply the same editing, validation,
+  execution and per-format export rules regardless of how it was created.
+- Map imported information to user-visible TGAM fields. Report conversion
+  losses in review. Do not persist source documents, adapter state, hidden
+  fields or merge baselines. Any additional information that users cannot
+  reach in the UI requires explicit owner approval before storage.
+- The approved exception is one namespaced external ID per record for
+  destination-scoped matching and optional record-ID export. Never use its
+  prefix to select request behavior. Upgraded originals are read-only
+  references. Keep undo separate from matching.
+
 ## UI copy and feedback
 
 Assume the user works with APIs every day. Review every new string in context,

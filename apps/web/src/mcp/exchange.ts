@@ -155,7 +155,7 @@ export async function prepareChanges(
   const removed = snapshot.items
     .filter((i) => changes.remove.includes(i.id))
     .map((i) => ({ id: i.id, name: i.name }));
-  if (!changes.changes.length && !removed.length && !changes.links.length)
+  if (!changes.changes.length && !removed.length)
     return { issues: safe(issues), details, unchanged: true };
   const proposal = storeProposal(proposals, {
     w: c.workspace,

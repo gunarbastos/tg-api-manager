@@ -13,7 +13,6 @@ import {
   rows,
   list,
   obj,
-  json,
   reserved,
   type Obj,
   type Batch,
@@ -32,11 +31,6 @@ function postmanVariables(v: unknown) {
       typeof meta.secretId !== "string"
     )
       return row;
-    row.vaultSource = {
-      type: meta.type,
-      secretId: meta.secretId,
-      ...(typeof meta.vaultId === "string" ? { vaultId: meta.vaultId } : {}),
-    };
     row.secure = true;
     return row;
   });
@@ -97,20 +91,11 @@ function auth(u: Unit, input: unknown, b: Batch, opts: Options) {
       return;
     }
     a.mode = "No Auth";
-    (u.settings.book ??= {}).unsupportedAuth = json({
-      type: mode,
-      options: Object.fromEntries(
-        Object.entries(r).filter(
-          ([k]) =>
-            !/(secret|token$|password|credential|private|verifier)/i.test(k),
-        ),
-      ),
-    });
     b.issues.push(
       u.name +
         " · unsupported authorization " +
         mode +
-        ". Choose before sending.",
+        ". Imported as No Auth.",
     );
   }
 }
@@ -142,7 +127,7 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
       )[language],
       mode === "urlencoded" ? "application/x-www-form-urlencoded" : "",
     );
-  if (type) (s.book ??= {}).media = type;
+
   if (mode === "raw") {
     d.mode = type.includes("json")
       ? "JSON"
@@ -171,7 +156,6 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
       (!rq || media.toLowerCase().startsWith("multipart/form-data")) &&
       promote(clean, d);
     if (promoted) {
-      (s.book ??= {}).originalBody = clean;
       Object.assign(d, promoted);
       b.issues.push(
         u.name +
@@ -180,14 +164,13 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
           " definition converted. Review fields and reselect local files.",
       );
     } else {
-      (s.book ??= {}).unsupportedBody = clean;
       d.mode = "Text";
       d.body = clean;
       b.issues.push(
         u.name +
           " · unsupported " +
           mode +
-          " preserved. Defaults to raw text. File references are inert.",
+          " imported as text. File references are inert.",
       );
     }
   }
@@ -453,6 +436,17 @@ export function collection(
   uid: () => string,
 ) {
   const info = obj(input.info);
+  // Keep duplicate source IDs addressable in review. The planner decides
+  // whether the records collide after resolving their actual parents.
+  const handles = new Set(b.items.map((i) => i.id));
+  function requestHandle(key: string) {
+    if (handles.has(key)) return uid();
+    handles.add(key);
+    return key;
+  }
+  function identify(u: Unit, format: string, id: unknown) {
+    if (typeof id === "string" && id.trim()) u.externalId = format + "-" + id;
+  }
   if (
     input._postman_variable_scope === "environment" ||
     input._postman_variable_scope === "globals" ||
@@ -466,9 +460,10 @@ export function collection(
           : "environment",
         str(input.name, "Environment"),
         null,
-        "postman:env:" + str(input.id, uid()),
+        "postman:env:" + (str(input.id).trim() || uid()),
       ),
     );
+    identify(u, "postman", input.id);
     u.settings.variables = variables(input.values);
     return;
   }
@@ -481,9 +476,10 @@ export function collection(
           env.isGlobal ? "workspace" : "environment",
           str(env.name, "Environment"),
           null,
-          "rq:" + str(env.id, uid()),
+          "rq:" + (str(env.id).trim() || uid()),
         ),
       );
+      identify(u, "requestly", env.id);
       u.settings.variables = variables(env.variables);
     }
     const records = list(input.records)
@@ -515,8 +511,11 @@ export function collection(
           : "request",
         str(r.name),
         parent,
-        "rq:" + str(r.id, uid()),
+        r.type === "collection"
+          ? "rq:" + (str(r.id).trim() || uid())
+          : requestHandle("rq:" + (str(r.id).trim() || uid())),
       );
+      identify(u, "requestly", r.id);
       u.description = text(r.description);
       if (modern && u.description.length > 4000) {
         (u.settings.book ??= {}).docs = u.description;
@@ -567,7 +566,7 @@ export function collection(
         const output = responseExample(data.response);
         ((owner.settings.book ??= {}).examples ??= []).push({
           ...(output ? { output } : {}),
-          id: str(r.id, uid()),
+          id: str(r.id).trim() || uid(),
           name: sample.name,
           description: [text(r.description), sample.settings.book?.docs]
             .filter(Boolean)
@@ -596,7 +595,14 @@ export function collection(
       !parent ? "collection" : Array.isArray(r.item) ? "folder" : "request",
       str(parent ? r.name : info.name),
       parent,
-      parent ? prefix + ":" + str(r.id, uid()) : prefix,
+      parent
+        ? requestHandle(prefix + ":" + (str(r.id).trim() || uid()))
+        : prefix,
+    );
+    identify(
+      u,
+      "postman",
+      parent ? (str(r.id).trim() ? r.id : r._postman_id) : info._postman_id,
     );
     u.description = text(
       parent ? (r.description ?? obj(r.request).description) : info.description,

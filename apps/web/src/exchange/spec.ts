@@ -55,10 +55,7 @@ export function openapi(
   const info = obj(doc.info),
     components = obj(doc.components),
     title = str(info.title, "API"),
-    c = append(
-      b,
-      unit("collection", title, null, o.apiKey ? "api:" + o.apiKey : uid()),
-    );
+    c = append(b, unit("collection", title, null, uid()));
   const servers =
     v2 && doc.host
       ? [
@@ -98,10 +95,7 @@ export function openapi(
     const key = parent + "/" + name;
     let f = folders.get(key);
     if (!f) {
-      f = append(
-        b,
-        unit("folder", name, parent, o.apiKey ? key : uid("folder:" + key)),
-      );
+      f = append(b, unit("folder", name, parent, uid("folder:" + key)));
       folders.set(key, f);
     }
     return f.id;
@@ -142,13 +136,12 @@ export function openapi(
         b,
         unit(
           "request",
-          str(op.summary) || id || path,
+          str(op.summary).trim() || id.trim() || path,
           parent,
-          o.apiKey && id
-            ? c.id + "#" + id
-            : uid(JSON.stringify([method, path])),
+          uid(JSON.stringify([method, path])),
         ),
       );
+      if (id.trim()) r.externalId = (v2 ? "swagger-" : "openapi-") + id;
       const pub: Publication = {
         included: false,
         operationId: id,
@@ -237,9 +230,8 @@ export function openapi(
           Object.assign(d, parsed);
           b.issues.push(path + " · review generated payload and select files.");
         } else if (type.startsWith("multipart/")) {
-          Object.assign(book, { unsupportedBody: json(body) });
           d.body = json(body);
-          b.issues.push(path + " · multipart schema preserved for review.");
+          b.issues.push(path + " · multipart schema imported as text.");
         }
         if (o.media && (d.mode as string) !== "Multipart")
           r.settings.headers.push(field("Content-Type", type));
@@ -328,7 +320,7 @@ export function openapi(
       if (requirements.length) {
         if (oauth) {
           const identity = json(["oauth", schemeName, oauth.scope]);
-          oauth.id = o.apiKey ? c.id + "#" + identity : uid(identity);
+          oauth.id = uid(identity);
           const first = !b.items.some((x) => x.id === oauth.id);
           attachOAuth(r, b, oauth);
           if (first)
@@ -359,7 +351,7 @@ export function openapi(
           }
         } else {
           a.mode = "No Auth";
-          r.settings.book.unsupportedAuth = json({ requirements, scheme });
+
           b.issues.push(path + " · Unsupported authentication omitted.");
         }
       } else a.mode = "No Auth";

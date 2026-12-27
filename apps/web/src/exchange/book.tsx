@@ -14,14 +14,13 @@ import { CategoryPane } from "../CategoryPane";
 import { Code } from "../edit/Code";
 import { detect } from "../edit/language";
 import { binary } from "../files";
-import { promote } from "./payload";
+
 import { useState } from "react";
 import { Markdown, Description } from "../edit/Markdown";
 import type { Client, Tab } from "../client";
-import { Body, Auth } from "../fields";
+
 import {
   field,
-  newItem,
   type Definition,
   type Entry,
   type Field,
@@ -158,15 +157,7 @@ export function exampleDraft(
       },
     });
 }
-export function Alternatives({
-  c,
-  t,
-  parents,
-}: {
-  c: Client;
-  t: Tab;
-  parents: Entry[];
-}) {
+export function Alternatives({ c, t }: Props) {
   const book = t.item.settings.book;
   const [preview, show] = useState("");
   if (t.pane === "Scripts")
@@ -188,183 +179,73 @@ export function Alternatives({
         ))}
       </>
     );
-  if (t.pane === "Authorization") {
-    const inherited = [...parents, t.item]
-      .reverse()
-      .find((x) => x.settings.auth.mode !== "Inherit");
-    const code = inherited?.settings.book?.unsupportedAuth;
-    if (!code) return null;
+  if (t.pane === "Authorization" && book?.unsupportedAuth)
     return (
-      <div className="book">
-        <details>
-          <summary>{tr("Unsupported authentication · review")}</summary>
-          <Code
-            label={tr("Original authentication")}
-            value={code}
-            lang={detect("", code)}
-          />
-        </details>
-        <button
-          onClick={() => {
-            c.patch(t, {
-              authChoice: t.authChoice
-                ? undefined
-                : { ...newItem("collection").settings.auth },
-            });
-          }}
-        >
-          {t.authChoice
-            ? tr("Clear temporary authorization")
-            : tr("Use temporary authorization (starts with No Auth)")}
-        </button>
-        {t.authChoice && (
-          <Auth
-            collection
-            parents={[]}
-            settings={{ ...t.item.settings, auth: t.authChoice }}
-            change={(v) => {
-              c.patch(t, { authChoice: v.auth });
-            }}
-          />
-        )}
-        {book?.unsupportedAuth && (
-          <button
-            onClick={() => {
-              const b = { ...book };
-              delete b.unsupportedAuth;
-              update({ c, t }, b);
-              c.edit(t, { settings: { ...t.item.settings, book: b } });
-            }}
-          >
-            {tr("Replace with settings below")}
-          </button>
-        )}
-      </div>
+      <details>
+        <summary>{tr("Original authentication")}</summary>
+        <Code
+          value={book.unsupportedAuth}
+          label={tr("Original authentication")}
+          lang={detect("", book.unsupportedAuth)}
+          fixed
+        />
+      </details>
     );
-  }
   if (t.pane !== "Body") return null;
   const d = t.item.request;
-  if (book?.originalBody && !book.unsupportedBody)
-    return (
-      <details>
-        <summary>{tr("Original imported body")}</summary>
-        <Code
-          value={book.originalBody}
-          label={tr("Original body")}
-          lang="Text"
-        />
-      </details>
-    );
-  if (!book?.unsupportedBody)
-    return d.mode === "Text" && d.body ? (
-      <>
-        <button
-          onClick={() => {
-            show(new URLSearchParams(d.body).toString());
-          }}
-        >
-          {tr("Preview conversion to Form")}
-        </button>
-        {preview && (
-          <div>
-            <Code
-              label={tr("Conversion preview")}
-              value={preview}
-              lang={detect("", preview)}
-            />
-            <button
-              onClick={() => {
-                c.edit(t, {
-                  request: {
-                    ...d,
-                    mode: "Form",
-                    form: Array.from(new URLSearchParams(d.body), ([k, v]) =>
-                      field(k, v),
-                    ),
-                  },
-                });
-              }}
-            >
-              {tr("Convert")}
-            </button>
-          </div>
-        )}
-      </>
-    ) : null;
-  const converted = promote(book.unsupportedBody, d);
+  const originals = [book?.originalBody, book?.unsupportedBody];
   return (
-    <div className="book">
-      {converted && (
-        <details>
-          <summary>
-            {tr("Review conversion to") + " "}
-            {labelText(converted.mode)}
-          </summary>
-          <Code
-            label={tr("Converted payload")}
-            value={json(converted.payload)}
-            lang="JSON"
-          />
+    <>
+      {originals.map(
+        (reference, index) =>
+          reference && (
+            <details key={index}>
+              <summary>{tr("Original imported body")}</summary>
+              <Code
+                value={reference}
+                label={tr("Original body")}
+                lang="Text"
+                fixed
+              />
+            </details>
+          ),
+      )}
+      {d.mode === "Text" && d.body ? (
+        <>
           <button
             onClick={() => {
-              const b = { ...book, originalBody: book.unsupportedBody ?? "" };
-              delete b.unsupportedBody;
-              c.edit(t, {
-                settings: { ...t.item.settings, book: b },
-                request: converted,
-              });
-              c.patch(t, { alternative: undefined });
+              show(new URLSearchParams(d.body).toString());
             }}
           >
-            {tr("Convert to") + " "}
-            {labelText(converted.mode)}
+            {tr("Preview conversion to Form")}
           </button>
-        </details>
-      )}
-      <details>
-        <summary>{tr("Unsupported body · original definition")}</summary>
-        <Code
-          value={book.unsupportedBody}
-          label={tr("Unsupported body")}
-          lang="Text"
-        />
-      </details>
-      <button
-        onClick={() => {
-          c.patch(t, {
-            alternative: t.alternative
-              ? undefined
-              : { ...d, mode: d.body ? "Text" : "None" },
-          });
-        }}
-      >
-        {t.alternative
-          ? tr("Clear temporary body")
-          : tr("Use temporary body or send without body")}
-      </button>
-      <button
-        onClick={() => {
-          const b = { ...book };
-          delete b.unsupportedBody;
-          c.edit(t, {
-            settings: { ...t.item.settings, book: b },
-            request: t.alternative ?? d,
-          });
-          c.patch(t, { alternative: undefined });
-        }}
-      >
-        {tr("Replace original")}
-      </button>
-      {t.alternative && (
-        <Body
-          context={{ c, t }}
-          d={t.alternative}
-          change={(v) => {
-            c.patch(t, { alternative: { ...(t.alternative ?? d), ...v } });
-          }}
-        />
-      )}
-    </div>
+          {preview && (
+            <div>
+              <Code
+                label={tr("Conversion preview")}
+                value={preview}
+                lang={detect("", preview)}
+              />
+              <button
+                onClick={() => {
+                  c.edit(t, {
+                    request: {
+                      ...d,
+                      mode: "Form",
+                      form: Array.from(new URLSearchParams(d.body), ([k, v]) =>
+                        field(k, v),
+                      ),
+                    },
+                  });
+                }}
+              >
+                {tr("Convert")}
+              </button>
+            </div>
+          )}
+        </>
+      ) : null}
+    </>
   );
 }
 const types = [

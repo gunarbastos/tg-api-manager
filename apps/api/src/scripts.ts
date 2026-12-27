@@ -86,7 +86,7 @@ export async function commitVariables(
           throw new Problem("Invalid variable.");
       }
       // Use the editor's conversion path to allocate fresh identities and
-      // invalidate merge bases that may contain the old plaintext.
+      // invalidate undo data that may contain the old plaintext.
       await prepareVariables(db, w, master, item, previous);
       item.settings.variables = pack(rows, w, id, master);
       await db.query(

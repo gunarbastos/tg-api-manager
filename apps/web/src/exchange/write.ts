@@ -5,7 +5,7 @@ import {
 } from "./vendorScripts";
 import { typedRequest, typedAuth } from "./requestly";
 import { portableReferences } from "./vault";
-import { writeOAuth, scrubLegacyOAuth } from "./oauth";
+import { writeOAuth } from "./oauth";
 import {
   diagnose,
   type Diagnostic,
@@ -18,7 +18,8 @@ import { strToU8, zipSync } from "fflate";
 import { stringify } from "yaml";
 import { invoke } from "@tauri-apps/api/core";
 import { desktop, platform } from "../platform";
-import { pack } from "../../../../common/api/merge";
+import { normalizeItem } from "../../../../common/api/import-data";
+import { exportIds, pack } from "../../../../common/api/merge";
 import {
   effective,
   soapHeaders,
@@ -40,6 +41,7 @@ import { formats, nativeFormat } from "../../../../common/api/preferences";
 export { formats, nativeFormat };
 export type Format = (typeof formats)[number];
 export interface ExportOptions extends ScriptOptions {
+  externalIds?: boolean;
   secure?: boolean;
   overrides?: boolean;
   format: Format;
@@ -150,7 +152,7 @@ export function selectItems(
   for (const u of data) {
     const settings = u.settings,
       b = settings.book;
-    scrubLegacyOAuth(u);
+    normalizeItem(u, false);
     if (
       opts.strategy === "Flatten" &&
       ["collection", "folder"].includes(u.kind)
@@ -200,7 +202,6 @@ export function selectItems(
       warn(u.name + " · Datasets require TGAM Native JSON.", u.id);
     if (opts.omit.includes("OAuth") && settings.auth.mode === "OAuth 2.0") {
       settings.auth = { mode: "No Auth", key: "", value: "", query: false };
-      (settings.book ??= {}).unsupportedAuth = "OAuth configuration omitted";
     }
     if (opts.format !== nativeFormat) {
       const publishing =
@@ -227,7 +228,7 @@ export function selectItems(
     }
     if (b) {
       if (opts.omit.includes("Examples")) delete b.examples;
-      if (opts.omit.includes("Scripts")) delete b.foreign;
+
       if (opts.omit.includes("Schemas")) delete b.schemas;
       if (opts.omit.includes("Internal docs")) delete b.docs;
       if (opts.omit.includes("Publication")) {
@@ -264,7 +265,7 @@ function mapped(fields: Field[], rq: boolean) {
     ...(rq ? { id, isEnabled: f.enabled } : { disabled: !f.enabled }),
   }));
 }
-function req(d: Definition, headers: Field[], rq: boolean, media = "") {
+function req(d: Definition, headers: Field[], rq: boolean) {
   const special = external(d, rq);
   if (d.mode === "SOAP") {
     const automatic = soapHeaders(d, (key) =>
@@ -301,7 +302,6 @@ function req(d: Definition, headers: Field[], rq: boolean, media = "") {
         (d.mode === "Multipart" ? "multipart/form-data" : "") ||
         headers.find((h) => h.enabled && h.key.toLowerCase() === "content-type")
           ?.value ||
-        media ||
         (d.mode === "Form"
           ? "application/x-www-form-urlencoded"
           : ["GraphQL", "JSON"].includes(d.mode)
@@ -339,26 +339,29 @@ function foreign(
   issues: string[],
   previews: ScriptPreview[],
   warn: (message: string, id: string) => void,
-  links: Snapshot["links"],
 ) {
   const rq = opts.format.startsWith("Requestly");
   const modern =
     opts.format.includes("1.1.0") || opts.format === "Requestly Globals";
   const globals = opts.format.endsWith("Globals");
-  const originals = new Map(links.map((l) => [l.id, l.uid]));
-  function vendorId(id: string) {
-    const uid = originals.get(id) ?? id;
-    if (rq) return uid.startsWith("rq:") ? uid.slice(3) : id;
-    if (uid.startsWith("postman:env:")) return uid.slice("postman:env:".length);
-    return uid.startsWith("pm:") ? uid.slice(uid.lastIndexOf(":") + 1) : id;
-  }
+  const ids = exportIds(
+    items.filter((i) =>
+      globals
+        ? i.kind === "workspace"
+        : opts.format.endsWith("Environment")
+          ? i.kind === "environment"
+          : ["request", "folder", "collection"].includes(i.kind),
+    ),
+    opts.externalIds,
+  );
+  const vendorId = (id: string) => ids.get(id) ?? id;
   const vars = (s: Settings) =>
     Object.fromEntries(
       s.variables.map((v, id) => [
         v.key,
         {
           id,
-          type: v.secure ? "secret" : (v.valueType ?? "string"),
+          type: v.secure ? "secret" : "string",
           syncValue: v.value,
           isEnabled: v.enabled,
           description: v.description,
@@ -396,10 +399,7 @@ function foreign(
           key: f.key,
           value: f.value,
           enabled: f.enabled,
-          ...(f.vaultSource
-            ? { source: { provider: "postman", postman: f.vaultSource } }
-            : {}),
-          type: f.secure || f.valueType === "secret" ? "secret" : "default",
+          type: f.secure ? "secret" : "default",
         })),
         _postman_variable_scope: globals ? "globals" : "environment",
       }
@@ -545,7 +545,7 @@ function foreign(
           ];
       }
     }
-    const payload = req(d, headers, rq, book?.media);
+    const payload = req(d, headers, rq);
     if (rq) {
       if (!modern && book?.examples?.length)
         issues.push(u.name + " · examples omitted.");
@@ -580,14 +580,7 @@ function foreign(
       const v = s.variables[index];
       return {
         ...row,
-        ...(v?.secure
-          ? { type: "secret" }
-          : v?.valueType
-            ? { type: v.valueType }
-            : {}),
-        ...(v?.vaultSource
-          ? { source: { provider: "postman", postman: v.vaultSource } }
-          : {}),
+        ...(v?.secure ? { type: "secret" } : {}),
       };
     });
     if (request)
@@ -648,8 +641,6 @@ function foreign(
     const book = item.settings.book;
     if (rq && item.kind === "request" && item.request.method === "QUERY")
       warn(path + " · Requestly may not send QUERY requests.", item.id);
-    if (book?.unsupportedBody || book?.unsupportedAuth)
-      blockers.push(path + " · Unsupported definition.");
     const candidates = [
       { label: path, definition: item.request },
       ...(rq && !modern
@@ -794,11 +785,12 @@ export function compileDocument(
         items: s.items.map((u) => items.find((i) => i.id === u.id) ?? u),
       },
       included,
+      opts.externalIds,
     );
     if (opts.omit.length || opts.strategy !== "Preserve hierarchy")
       packet.complete = false;
     if (opts.overrides && s.overrides?.length) {
-      const portableIds = new Map(s.links.map((l) => [l.id, l.uid]));
+      const portableIds = exportIds(items, opts.externalIds);
       packet.overrides = s.overrides
         .filter((v) => v.environment === null || included.has(v.environment))
         .map((v) => ({
@@ -810,7 +802,7 @@ export function compileDocument(
     }
     data = packet;
   } else {
-    data = foreign(items, opts, issues, scriptPreviews, warn, s.links);
+    data = foreign(items, opts, issues, scriptPreviews, warn);
     included = new Set(
       items
         .filter((i) =>

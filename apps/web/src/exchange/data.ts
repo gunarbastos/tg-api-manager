@@ -67,7 +67,7 @@ export interface Options {
   group: "Tags" | "Paths" | "Flat";
   registration: string;
   url: "Ask" | "Raw" | "Structured";
-  apiKey: string;
+  mergeSpec: boolean;
 }
 export const defaults: Options = {
   implicit: true,
@@ -76,7 +76,7 @@ export const defaults: Options = {
   group: "Tags",
   registration: "Both",
   url: "Ask",
-  apiKey: "",
+  mergeSpec: false,
 };
 export interface Mismatch {
   id: string;
@@ -92,6 +92,9 @@ export interface ScriptIssue {
   message: string;
 }
 export interface Batch {
+  specItems?: string[];
+  noMerge?: string[];
+  mergeSpec?: boolean;
   overrides?: import("../../../../common/api/interchange").PortableOverride[];
   items: Unit[];
   issues: string[];

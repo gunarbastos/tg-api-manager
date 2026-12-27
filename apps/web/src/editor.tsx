@@ -684,7 +684,7 @@ export function Editor({
                   </button>
                 ))}
               </div>
-              <Alternatives c={c} t={t} parents={parents} />
+              <Alternatives c={c} t={t} />
               {soap &&
                 t.pane === "SOAP" &&
                 (request ? (
@@ -755,7 +755,7 @@ export function Editor({
                   />
                 </>
               )}
-              {t.pane === "Body" && !s.book?.unsupportedBody && (
+              {t.pane === "Body" && (
                 <Body key={t.key} d={d} change={change} context={{ c, t }} />
               )}
               {t.pane === "Headers" && item.kind === "request" && (

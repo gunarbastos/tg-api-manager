@@ -315,14 +315,14 @@ const list = [
   [
     "Interchange",
     "preview_import",
-    "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.",
+    "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. For merge, set fields by returned path to local or incoming. Matching is relative to parent. Set options.mergeSpec=true to match Swagger/OpenAPI operationIds. WSDL always creates items.",
     "sources! choices activate parent options",
     false,
   ],
   [
     "Interchange",
     "export_definitions",
-    "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.",
+    "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.externalIds=true to export unprefixed external record IDs. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.",
     "ids format yaml options",
     false,
   ],
@@ -678,7 +678,7 @@ export function batch(a: Access, s: Snapshot, args: Args): ImportPlan {
     changes,
     version: s.version,
     label: "MCP changes",
-    links: [],
+
     remove: s.items.filter((i) => !items.has(i.id)).map((i) => i.id),
   };
   checkPlan(a, s, plan);

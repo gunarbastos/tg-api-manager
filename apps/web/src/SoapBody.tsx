@@ -18,7 +18,7 @@ import {
   type Settings,
   messageFields,
 } from "../../../common/api/rest";
-import { compareOperation, operations } from "../../../common/api/soap-import";
+import { operations } from "../../../common/api/soap-import";
 import type { Client } from "./client";
 import type {
   Snapshot,
@@ -356,7 +356,7 @@ function WsdlDialog({
     defaults: true,
   });
   const [busy, reading] = useState(false);
-  const [remove, drop] = useState<string[]>([]);
+
   const [selected, pick] = useState<number[]>([]);
   const [[s, p, o], select] = useState<[number, number, number]>([0, 0, 0]);
   const service = data?.services[s],
@@ -369,7 +369,7 @@ function WsdlDialog({
     reading(true);
     set(undefined);
     pick([]);
-    drop([]);
+
     try {
       if (files.length > 32 || files.reduce((n, f) => n + f.size, 0) > 2097152)
         throw Error("WSDL and schemas exceed the import limit.");
@@ -396,7 +396,7 @@ function WsdlDialog({
     reading(true);
     report("");
     pick([]);
-    drop([]);
+
     configure(next);
     select([service, endpoint, 0]);
     try {
@@ -408,80 +408,34 @@ function WsdlDialog({
       reading(false);
     }
   }
-  const existing = useMemo(
-    () =>
-      destination
-        ? operations(destination.snapshot.items, destination.item.id)
-        : [],
-    [destination],
-  );
-  const scoped = existing.filter((i) => {
-    const old = i.request.soap?.contract;
-    return (
-      old &&
-      old.port === port?.name &&
-      old.service === service?.name.split(" · ")[0]
-    );
-  });
-  const missing = scoped.filter(
-    (i) =>
-      !port?.operations.some(
-        (op) => op.name === i.request.soap?.contract?.operation,
-      ),
-  );
-  function match(soap: Definition["soap"]) {
-    const info = soap?.contract;
-    return scoped.filter((i) => {
-      const old = i.request.soap?.contract;
-      return (
-        old &&
-        info &&
-        old.service === info.service &&
-        old.port === info.port &&
-        old.operation === info.operation
-      );
-    });
-  }
   async function apply() {
     if (!port || !destination) return;
     const { c, item, snapshot } = destination;
     const changes: Unit[] = [];
-    if (c.tabs.some((t) => t.modified && remove.includes(t.item.id)))
-      throw Error("Save changes before importing.");
-    const parents = new Set(scoped.map((i) => i.parent));
     for (const index of selected) {
       const fresh = port.operations[index]?.draft;
       if (!fresh) continue;
-      const old = match(fresh.soap)[0];
-      if (old && c.tabs.some((t) => t.item.id === old.id && t.modified))
-        throw Error("Save changes before importing.");
-      const unit = old ?? {
-        ...newItem(
-          "request",
-          parents.size === 1 ? (scoped[0]?.parent ?? item.id) : item.id,
-          fresh.soap.contract.operation,
-        ),
-        id: crypto.randomUUID(),
-        position: snapshot.items.length + changes.length,
-      };
+      const unit = newItem("request", item.id, fresh.soap.contract.operation);
+      unit.settings.protocol = "SOAP";
+      unit.settings.book = { wsdl: fresh.wsdl };
       changes.push({
         ...unit,
-        settings: {
-          ...unit.settings,
-          book: {
-            ...unit.settings.book,
-            wsdl: { ...fresh.wsdl, ...unit.settings.book?.wsdl },
-          },
+        id: crypto.randomUUID(),
+        position: snapshot.items.length + changes.length,
+        request: {
+          ...editUrl(unit.request, port.address),
+          method: "POST",
+          mode: "SOAP",
+          body: fresh.body,
+          soap: fresh.soap,
         },
-        request: compareOperation(unit.request, fresh.soap.contract).request,
       });
     }
     await c.call("/exchange", {
       version: snapshot.version,
       label: "WSDL · " + item.name,
       changes,
-      remove,
-      links: [],
+      remove: [],
     } satisfies ImportPlan);
     close();
     await c.refresh();
@@ -688,22 +642,11 @@ function WsdlDialog({
             </div>
             {destination &&
               port?.operations.map((op, i) => {
-                const found = match(op.draft?.soap),
-                  old = found[0]?.request,
-                  base = old?.soap?.contract?.baseline;
-                const diff =
-                  old && op.draft?.soap.contract
-                    ? compareOperation(old, op.draft.soap.contract)
-                    : undefined;
-                const unchanged =
-                  base &&
-                  JSON.stringify(old.soap?.contract) ===
-                    JSON.stringify(op.draft?.soap.contract);
                 return (
                   <label className="check" key={i}>
                     <input
                       type="checkbox"
-                      disabled={!op.draft || found.length > 1}
+                      disabled={!op.draft}
                       checked={selected.includes(i)}
                       onChange={(e) => {
                         pick(
@@ -713,38 +656,10 @@ function WsdlDialog({
                         );
                       }}
                     />
-                    {op.name} ·{" "}
-                    {found.length > 1
-                      ? tr("Conflict")
-                      : op.problem
-                        ? labelText(op.problem)
-                        : unchanged
-                          ? tr("Unchanged")
-                          : old
-                            ? tr("Update")
-                            : tr("New")}{" "}
-                    {!!diff?.conflicts.length &&
-                      tr("Conflict") + " (" + diff.conflicts.join(", ") + ") "}
-                    {!!diff?.edited.length && tr("Keep local edits")}
+                    {op.name} · {op.problem ? labelText(op.problem) : tr("New")}
                   </label>
                 );
               })}
-            {missing.map((i) => (
-              <label className="check" key={i.id}>
-                <input
-                  type="checkbox"
-                  checked={remove.includes(i.id)}
-                  onChange={(e) => {
-                    drop(
-                      e.target.checked
-                        ? [...remove, i.id]
-                        : remove.filter((id) => id !== i.id),
-                    );
-                  }}
-                />
-                {tr("Remove")} · {i.name} · {tr("Missing from WSDL")}
-              </label>
-            ))}
             {draft && port && (
               <>
                 <p>{"POST " + port.address}</p>
@@ -765,10 +680,7 @@ function WsdlDialog({
           <button
             className="primary"
             disabled={
-              busy ||
-              (destination
-                ? !selected.length && !remove.length
-                : !draft || !port)
+              busy || (destination ? !selected.length : !draft || !port)
             }
             onClick={() => {
               if (destination) {

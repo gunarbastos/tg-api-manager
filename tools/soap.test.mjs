@@ -382,26 +382,15 @@ test("post-signing hook edits the secured bytes before the response phase", () =
   assert.equal(post.failure, undefined);
 });
 
-test("reimport targets nested operations and preserves changes, bindings and attachments", async () => {
-  const { compareOperation, operations } =
-    await import("../dist/api/common/api/soap-import.js");
+test("nested operations retain visible SOAP contracts without merge history", async () => {
+  const { operations } = await import("../dist/api/common/api/soap-import.js");
   const draft = generate(wsdl);
   const folder = { ...newItem("folder", "root", "SOAP11"), id: "folder" };
   const unit = { ...newItem("request", "folder", "Lookup"), id: "lookup" };
-  unit.request = compareOperation(unit.request, draft.soap.contract).request;
+  unit.request.soap = draft.soap;
   assert.deepEqual(operations([folder, unit], "root"), [unit]);
-  const saved = unit.request;
-  saved.body = "local edits";
-  saved.soap.attachments = [{ id: "1", type: "text/plain", data: "MQ==" }];
-  const next = structuredClone(draft.soap.contract);
-  next.baseline.body = "upstream";
-  next.baseline.action = "new action";
-  const diff = compareOperation(saved, next);
-  assert.deepEqual(diff.conflicts, ["body"]);
-  assert.equal(diff.request.body, saved.body);
-  assert.equal(diff.request.soap.action, "new action");
-  assert.deepEqual(diff.request.soap.attachments, saved.soap.attachments);
-  assert.equal(diff.request.soap.contract.baseline.body, "upstream");
+  assert.ok(!("baseline" in draft.soap.contract));
+  assert.ok(draft.soap.contract.schemas.length);
 });
 
 test("WS-Trust extracts exactly one issued token with namespace context", () => {

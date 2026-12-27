@@ -4,7 +4,7 @@ import type {
   Unit,
   PortableOverride,
 } from "../../../../common/api/interchange";
-import { plan, type Decisions } from "../../../../common/api/merge";
+import { matchItems, plan, type Decisions } from "../../../../common/api/merge";
 import type { Batch } from "./data";
 import { references } from "./vault";
 
@@ -33,15 +33,19 @@ export function variableReview(
   s: Snapshot,
   choices: Decisions,
   edits: Edits,
+  destination = "",
 ) {
   const units = structuredClone(batch.items);
   const byId = new Map(units.map((u) => [u.id, u]));
   const existing = new Map(s.items.map((u) => [u.id, u]));
-  const linked = new Map(s.links.map((l) => [l.uid, l.id]));
+  const { linked } = matchItems(s, batch, choices, destination);
   const local = (u: Unit) =>
     choices[u.id]?.mode === "copy" || u.personal
       ? undefined
-      : existing.get(choices[u.id]?.target ?? linked.get(u.id) ?? u.id);
+      : existing.get(
+          linked.get(u.id) ??
+            (attached.has(u.id) || u.settings.model ? u.id : ""),
+        );
   const tree = new Map<string, Unit[]>();
   for (const u of units) {
     const parent = choices[u.id]?.environmentParent;
@@ -84,10 +88,7 @@ export function variableReview(
     const model: Unit = imported ?? {
       ...newItem("environment", rootId, previous?.name ?? "Model"),
       position: group.length,
-      id:
-        (previous && s.links.find((l) => l.id === previous.id)?.uid) ??
-        previous?.id ??
-        modelId,
+      id: previous?.id ?? modelId,
     };
     model.settings.model = true;
     if (!imported && previous) {
@@ -388,8 +389,6 @@ export function importPlan(
     destination,
   );
   const { output, rows } = result;
-  // Adding a missing variable to an existing target doesn't change its import identity.
-  output.links = output.links.filter((l) => !review.attached.has(l.id));
   const mapped = new Map(
     rows.filter((r) => r.status !== "Skipped").map((r) => [r.uid, r.item.id]),
   );
@@ -397,6 +396,14 @@ export function importPlan(
     if (d.unit.personal || (!d.secure && !d.old?.secure)) continue;
     const row = rows.find((r) => r.uid === d.unit.id);
     if (!row || row.status === "Skipped" || row.status === "Keep local")
+      continue;
+    const choice = choices[d.unit.id];
+    if (
+      choice?.mode !== "replace" &&
+      choice?.fields?.[
+        "settings.variables[" + JSON.stringify(d.row.key) + "]"
+      ] === "local"
+    )
       continue;
     if (d.source === "existing" && d.secure === !!d.old?.secure) continue;
     if (!row.result && row.local) {

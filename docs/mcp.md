@@ -61,7 +61,9 @@ Patches merge object fields and replace arrays in order. Omit unchanged and mask
 
 For SOAP, pass the WSDL and XSD text to `preview_import` in `sources` as `{name, content}` pairs. Supply the documents locally. The tool never asks TGAM's server to download metadata. Select a SOAP collection for generated requests. A SOAP Fault can fail the verdict independently of HTTP status. Use TGAM Native JSON for a round trip.
 
-Use `preview_import` with inline source content and review conflicts before applying. `export_definitions` returns a masked representation or a base64 documentation ZIP. Review the export's warnings and audience before distribution. Masked exports are unsuitable as lossless backups.
+Use `preview_import` with inline source content. Set `parent` to the destination. Review differences by returned incoming ID and choose `local` or `incoming` for each path in `fields`. Enable Swagger and OpenAPI matching with `options.mergeSpec` only when operation IDs are stable. WSDL always creates requests. Set `options.externalIds` on export to use unprefixed external record IDs.
+
+`export_definitions` returns a masked representation or a base64 documentation ZIP. Review the export's warnings and audience before distribution. Masked exports are unsuitable as lossless backups.
 
 Omit `format` or pass `TGAM Native JSON` to `export_definitions` for the current native format. Files include `"format": "TGAM"` and `"version": "1.3"`. `preview_import` detects versions 1.0 through 1.3 automatically.
 

@@ -1,6 +1,6 @@
 import { equal } from "../../../../common/api/interchange";
 import {
-  reconcile,
+  compareItems,
   type Decisions,
   type PreviewRow,
 } from "../../../../common/api/merge";
@@ -18,11 +18,6 @@ export function refreshAnalysis(
   const prior = new Map(original.mismatches.map((m) => [m.id, m]));
   const resolved = new Set<string>();
   const retained: Decisions = {};
-  if (original.complete && fresh.complete && original.source === fresh.source) {
-    for (const [id, decision] of Object.entries(choices))
-      if (!previous.has(id) && decision.mode === "delete")
-        retained[id] = decision;
-  }
   for (const m of fresh.mismatches) {
     if (!pending.has(m.id) && equal(prior.get(m.id), m)) resolved.add(m.id);
   }
@@ -38,7 +33,11 @@ export function refreshAnalysis(
     // Keep manual edits on untouched fields. Refreshed input wins where the
     // selected import options changed the same field.
     if (base === local) return item;
-    const merged = reconcile(base, item, local) as typeof item;
+    const refreshed = new Set(compareItems(base, item).diff.map((d) => d.path));
+    const fields: NonNullable<Decisions[string]["fields"]> = {};
+    for (const d of compareItems(item, local).diff)
+      if (!refreshed.has(d.path)) fields[d.path] = "incoming";
+    const merged = compareItems(item, local, { fields }).result;
     // Changing the URL policy takes precedence over an earlier per-item choice.
     if (prior.has(item.id) && !resolved.has(item.id) && !pending.has(item.id))
       return {

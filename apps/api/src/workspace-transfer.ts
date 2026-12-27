@@ -19,7 +19,6 @@ const tables = [
   "personal_tls",
   "oauth_private",
   "environment_choices",
-  "import_links",
   "import_log",
   "mcp_changes",
   "swagger_dismissals",

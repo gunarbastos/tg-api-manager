@@ -66,7 +66,7 @@ ask for confirmation. **Cancel** leaves the workspace untouched.
 
 | Files                   | Read                    | Write                       | What to expect                                                                                                                                                                       |
 | ----------------------- | ----------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| TGAM Native JSON        | 1.0 through 1.3         | 1.3                         | Shared definitions, order, scripts and their sources, references, documentation and example choices. Enabled and disabled scripts retain their states.                               |
+| TGAM Native JSON        | 1.0 through 1.3         | 1.3                         | Shared definitions, order, scripts, references, documentation and example choices. Enabled and disabled scripts retain their states.                                                 |
 | Postman Collection JSON | 2.0, 2.1                | 2.1                         | One collection per output file. Check OAuth, script APIs, inherited headers, URL spelling and path variables. QUERY survives the file. Check execution in the receiving application. |
 | Requestly JSON          | 1.0.0 and 1.1.0         | 1.0.0 and 1.1.0             | Collections, environments and globals. QUERY travels with a compatibility warning. 1.1 includes HTTP examples.                                                                       |
 | Environment JSON        | Postman and Requestly   | Postman and Requestly       | Select one environment for Postman. Check types and missing values. Personal overrides are optional.                                                                                 |
@@ -134,12 +134,10 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
   appropriate. The normal variable lookup order still applies. For conflicting
   values, choose the URL or qryParams.
   Turn off Content-Type inference to test a missing header.
-- Review recognized file slots and form fields before applying. A preserved
-  unsupported body can still be sent as raw text, replaced temporarily or
-  explicitly sent without a body. This can disclose the source text. Use
-  **Review conversion** on compatible older bodies to compare the proposed
-  rows before converting and saving. Original imported body retains the
-  source for inspection. No source grants access to a local file.
+- Review file slots, form fields and conversion warnings before applying.
+  Inspect the resulting body and authorization settings. Unsupported
+  authorization can become **No Auth** and an unsupported body can become
+  ordinary text. No source grants access to a local file.
 - Scripts keep their activation state in the import dialog. A missing flag
   means enabled. Analysis never executes scripts. On Send, inherited scripts
   can run, redirect a request and change shared variables. The converter
@@ -150,21 +148,45 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
 
 ## Repeat imports and collaboration
 
-TGAM matches portable IDs through workspace associations. A renamed or
-moved request keeps its identity. A name alone never associates items.
-Postman IDs, Requestly record IDs and an explicit stable OpenAPI identity
-with operation IDs allow some repeat matches. Without stable IDs expect new
-items. Associate explicitly or skip them. Review name collisions and target
-parent choices. Requests may share a display name.
+Choose a workspace, collection or folder. TGAM follows the collection and
+folder names from that destination. Under a collection or folder, the incoming
+collection becomes a folder. Within the resulting parent, a request matches
+by external ID. Changing its name or URL does not break a match. Moving it
+to a different path does. Matching never searches other folders for candidates.
+If several requests match, skip the item or import a separate copy.
 
-Select a row to examine local and proposed versions. A tracked item uses
-its preceding imported version as a common base. Independent edits merge.
-Choose local or incoming for conflicts. Ordered row arrays may require a
-whole-field choice. Edit incoming JSON to prepare a combined version.
-Keep retains local content while recording the incoming base. Skip leaves
-the association alone. Replace overwrites the item. Copy assigns a fresh
-identity. Review descendants separately. Missing items from a complete
-native import are candidates for explicit deletion only.
+| Format              | Request ID                               | Merge                                                                                       |
+| ------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| TGAM Native         | File item `id`                           | Enabled                                                                                     |
+| Postman             | Item `id`, falling back to `_postman_id` | Enabled                                                                                     |
+| Requestly           | Record `id`                              | Enabled                                                                                     |
+| Swagger and OpenAPI | Operation `operationId`                  | Off by default. A generator may change or reuse an ID. Enable it in review for this import. |
+| WSDL                | None                                     | Create new requests only                                                                    |
+
+New records receive local UUIDs. TGAM stores one external ID with a format
+prefix, for example `postman-abc-123` or `tgam-<file-id>` for a Native file
+from another server. Local creations, copies and missing, null or blank IDs
+use `tgam-<local-uuid>`. Reimporting an ID-less vendor request creates a new
+candidate even if its name and contents are identical.
+
+Review the current local and incoming values. Choose by field and variable
+key. Each script, body and ordered list is one choice. You can also keep the
+local item, replace it, import a copy or skip the input. Review descendants
+separately. Items absent from the file stay untouched. A deleted request
+can be imported again. TGAM keeps no previous version for comparison.
+
+Exports use this instance’s IDs by default. **Use external IDs when exporting**
+writes the portion after the first prefix separator and updates references
+in the file. If IDs collide, use local IDs or narrow the selection. This
+option applies to record IDs only. A configured public OpenAPI `operationId`
+stays as configured.
+
+On upgrade, TGAM removes import associations and comparison data. It recovers
+external IDs from recognizable links where possible. Some old links used
+generated IDs indistinguishable from vendor IDs. Review the first repeat
+import. Previously visible originals remain available as read-only references.
+They have no effect on execution or exported content. New imports save only
+the resulting TGAM fields and the external ID.
 
 Cancel leaves the workspace unchanged before apply. Applying a reviewed
 plan uses one transaction. If a collaborator saves first, the preview
@@ -227,9 +249,9 @@ document. API access control belongs on the target.
 ## Payload portability
 
 Use TGAM Native JSON for repeated names, explicit framing, disabled parts,
-inline hex, per-part headers, original source and examples. Slot IDs survive
+inline hex, per-part headers and examples. Slot IDs survive
 a native round trip.
-Imports still use workspace identity, version checks and conflict review.
+Imports still use destination-scoped matching, version checks and conflict review.
 Do not infer attachment identity from a matching name, ID or file path.
 A saved revision changed by another client requires fresh file selection.
 
@@ -239,8 +261,7 @@ vendor execution has not been verified. Postman can also represent a file
 body with an unbound source. Requestly export keeps QUERY with a warning and refuses raw binary.
 Advanced headers and custom filenames can require Native. Vendor source
 paths in supported file references are reduced to basenames or cleared.
-Legacy raw text can still contain paths or private data. Review it and
-any retained originals before sharing.
+Legacy raw text can still contain paths or private data. Review it before sharing.
 
 OpenAPI describes shapes. TGAM emits an ordered array with prefixEncoding
 for repeated multipart keys in 3.2. In 3.1 repeated properties become
@@ -294,4 +315,4 @@ Open **Variables** during import, even with a collection alone. TGAM retains col
 
 Secure declarations and references travel without their values by default. **Include Secure values** is available to the workspace owner for shared definitions and the owner of a private environment for that environment. Files with values contain readable credentials. **Include my personal overrides** is independent. Native keeps those rows separate. Vendor environment exports apply them to the exported values.
 
-Native includes Model by default. Vendor exports omit it by default. TGAM preserves ordinary references and supported source identifiers where the target format allows. Pinned references travel as portable names. Vendor Vault services and permissions do not transfer. Native destination list IDs refer to the source workspace. Select a local list when transferring across workspaces.
+Native includes Model by default. Vendor exports omit it by default. TGAM preserves ordinary references where the target format allows. Pinned references travel as portable names. Vendor Vault services and permissions do not transfer. Native destination list IDs refer to the source workspace. Select a local list when transferring across workspaces.

@@ -54,7 +54,7 @@ void test("MCP plans retain identities, invalid wire text and revision guards ac
   const request = { ...newItem("request"), id: "q", revision: 4, position: 1 };
   request.request.method = "QUERY";
   request.request.body = "  {bad json\n";
-  const snapshot = { version: 6, links: [], items: [request] };
+  const snapshot = { version: 6, items: [request] };
   const edit = {
     op: "update",
     id: "q",
@@ -179,7 +179,7 @@ void test("structured Swagger patches preserve unrelated values, identities and 
       () =>
         batch(
           { ...a, methods: a.methods.filter((v) => v !== k) },
-          { items: [item], links: [], version: 1 },
+          { items: [item], version: 1 },
           {
             version: 1,
             changes: [

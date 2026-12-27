@@ -439,7 +439,6 @@ function finish(
       .slice(0, 32768),
     schemas: render.schemas(),
     policies: [...policies].slice(0, 128),
-    baseline: { body, address, version: soap.version, action: soap.action },
   };
   if (JSON.stringify(contract).length > 2097152)
     throw Error("WSDL and schemas exceed the import limit.");

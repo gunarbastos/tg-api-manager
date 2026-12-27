@@ -82,19 +82,17 @@ export interface Book {
       {
         source: string;
         format: string;
-        converted: string;
-        events?: { code: string; enabled: boolean }[];
       }
     >
   >;
   originalBody?: string;
   unsupportedBody?: string;
   unsupportedAuth?: string;
-  media?: string;
 }
 export type Unit = Omit<Item, "kind"> & {
   kind: Kind | "oauth";
   position: number;
+  externalId?: string;
   oauth?: OAuth;
 };
 export interface PortableOverride {
@@ -120,19 +118,12 @@ export interface Packet {
   complete: boolean;
   items: Unit[];
 }
-export interface Link {
-  id: string;
-  uid: string;
-  source: string;
-  base: Unit | null;
-}
 export interface Snapshot {
   owner?: boolean;
   overrides?: PortableOverride[];
   dismissed?: string[];
   version: number;
   items: Unit[];
-  links: Link[];
 }
 export interface ImportPlan {
   variableEdits?: {
@@ -147,7 +138,6 @@ export interface ImportPlan {
   label: string;
   changes: Unit[];
   remove: string[];
-  links: Link[];
 }
 export interface ImportRecord {
   id: string;

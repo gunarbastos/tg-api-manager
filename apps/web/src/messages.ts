@@ -1,5 +1,43 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  merge: ["mesclar", "マージ"],
+  keep: ["manter", "保持"],
+  copy: ["copiar", "コピー"],
+  skip: ["ignorar", "スキップ"],
+  "Multiple inputs target this item. Skip one or import a copy.": [
+    "Várias entradas apontam para este item. Ignore uma ou importe uma cópia.",
+    "複数の入力がこの項目と一致します。一つをスキップするかコピーをインポートしてください。",
+  ],
+  "Invalid external ID.": ["ID externo inválido.", "外部 ID が無効です。"],
+  "Name conflict. Rename or skip this item.": [
+    "Conflito de nome. Renomeie ou ignore este item.",
+    "名前が重複しています。名前を変更するかスキップしてください。",
+  ],
+  "Use external IDs when exporting": [
+    "Usar IDs externos ao exportar",
+    "エクスポート時に外部 ID を使用",
+  ],
+  "Merge Swagger and OpenAPI requests": [
+    "Mesclar requisições Swagger e OpenAPI",
+    "Swagger と OpenAPI のリクエストをマージ",
+  ],
+  "A changed or reused operationId can cause a missed or incorrect match.": [
+    "Um operationId alterado ou reutilizado pode impedir uma correspondência ou associar a requisição errada.",
+    "operationId の変更や再利用で一致を見逃したり、別のリクエストと一致したりする場合があります。",
+  ],
+
+  "Multiple matches. Skip or import a copy.": [
+    "Várias correspondências. Ignore ou importe uma cópia.",
+    "複数の一致があります。スキップするかコピーをインポートしてください。",
+  ],
+  "Invalid or duplicate export ID:": [
+    "ID de exportação inválido ou duplicado:",
+    "無効または重複したエクスポート ID:",
+  ],
+  "Unsupported import metadata omitted.": [
+    "Metadados de importação incompatíveis omitidos.",
+    "未対応のインポートメタデータを除外しました。",
+  ],
   "Preview WSDL Web": ["Pré-visualizar WSDL Web", "WSDL Web をプレビュー"],
   "Preview WSDL Web for": [
     "Pré-visualizar WSDL Web de",
@@ -288,7 +326,6 @@ export const messages = {
     "Nenhuma operação importada.",
     "インポートされた操作はありません。",
   ],
-  "Missing from WSDL": ["Ausente no WSDL", "WSDL にありません"],
   "Validate XML": ["Validar XML", "XML を検証"],
   "No schema errors.": [
     "Nenhum erro de esquema.",
@@ -333,11 +370,6 @@ export const messages = {
   "Add reference URL": ["Adicionar URL de referência", "参照 URL を追加"],
   "Schema defaults": ["Padrões do esquema", "スキーマの既定値"],
   Placeholders: ["Marcadores", "プレースホルダー"],
-  "Keep local edits": ["Manter edições locais", "ローカルの編集を保持"],
-  "Missing from WSDL. Kept locally.": [
-    "Ausente no WSDL. Mantido localmente.",
-    "WSDL にないためローカルで保持します。",
-  ],
   "Browser access failed. Use Desktop, Local Connector or files.": [
     "Falha no navegador. Use o Desktop, Local Connector ou arquivos.",
     "ブラウザーで取得できません。Desktop、Local Connector またはファイルを使用してください。",
@@ -1106,10 +1138,6 @@ export const messages = {
     "Permitir respostas desmascaradas?",
     "非マスクされたレスポンスを許可する？",
   ],
-  "Already linked. Import a copy or use automatic identity.": [
-    "Já vinculado. Importe uma cópia ou use a autenticação automática.",
-    "既にリンクされています。コピーをインポートするか、自動認証を使用してください。",
-  ],
   "Always discard unsaved changes without asking": [
     "Sempre descarte alterações não salvadas sem perguntar",
     "未保存の変更内容は、確認を求めることなく常に破棄してください",
@@ -1169,10 +1197,6 @@ export const messages = {
       "「{action}」に {binding} を割り当て、「{conflicts}」から競合するショートカットを削除しますか？",
     ],
   Assisted: ["Assistido", "承認付き"],
-  "Associate with existing": [
-    "Associe com um existente",
-    "既存のものと関連付ける",
-  ],
   "At the end": ["No final", "最後に"],
   "Attach image": ["Anexar imagem", "画像を添付する"],
   "Attachment exceeds 4 MiB.": [
@@ -1255,7 +1279,6 @@ export const messages = {
     "許可された操作を自動化する",
   ],
   Automatic: ["Automático", "自動"],
-  "Automatic identity": ["Identidade automática", "自動認証"],
   "Automatic indentation": ["Indentação automática", "自動インデント"],
   "Automatically refresh before sending": [
     "Atualizar automaticamente antes de enviar",
@@ -1575,10 +1598,6 @@ export const messages = {
     "Escolha um ícone PNG pequeno.",
     "小さなPNGアイコンを選択してください。",
   ],
-  "Choose a temporary body or send without a body.": [
-    "Escolha um corpo temporário ou envie a requisição sem corpo.",
-    "一時的なデータ内容を選択するか、データ内容なしで送信するかを選択してください。",
-  ],
   "Choose a valid, unused": [
     "Escolha um espaço de trabalho válido e não utilizado",
     "有効で未使用のものを選択してください",
@@ -1638,19 +1657,6 @@ export const messages = {
   ],
   "Clear override": ["Limpar substituição", "オーバーライドをクリア"],
   "Clear selection": ["Limpar seleção", "選択を解除"],
-  "Clear temporary authorization": [
-    "Limpar autorização temporária",
-    "一時的な認証情報を削除する",
-  ],
-  "Clear temporary body": ["Limpar corpo temporário", "一時的なデータを削除"],
-  "Clear the draft’s temporary authorization before patching authentication.": [
-    "Limpe a autorização temporária do rascunho antes de atualizar a autenticação.",
-    "パッチ適用前に、ドラフト内容に含まれる一時的な認証情報を削除してください。",
-  ],
-  "Clear the draft’s temporary body before patching its body.": [
-    "Limpe o conteúdo temporário do rascunho antes de alterá-lo.",
-    "パッチを適用する前に、ドラフトの一時的な内容を削除してください。",
-  ],
   "Clear this workspace’s local history?": [
     "Limpar o histórico local deste espaço de trabalho?",
     "このワークスペースのローカル履歴を削除しますか？",
@@ -1726,7 +1732,6 @@ export const messages = {
       "Aplique pelo ID da proposta o lote, a importação ou a configuração do Swagger UI revisada para os dados salvos. Para rascunhos, use stage_swagger_setup.",
       "提案 ID を指定して、確認済みの一括変更、インポート、または保存済みデータへの Swagger UI 設定を適用します。下書きには stage_swagger_setup を使います。",
     ],
-  "Common base": ["Base Comum", "共通ベース"],
   Compact: ["Compactar", "圧縮"],
   "Companion mismatch. Extract both files from the same verified TGAM archive.":
     [
@@ -1793,7 +1798,6 @@ export const messages = {
   "Conversion preview": ["Pré-visualização da conversão", "変換プレビュー"],
   Convert: ["Converter", "変換"],
   "Convert to": ["Converta em", "変換する"],
-  "Converted payload": ["Carga útil convertida", "変換後のペイロード"],
   Copied: ["Copiado", "コピー済み"],
   Copy: ["Copiar", "コピー"],
   "Copy code": ["Copiar código", "コードをコピーする"],
@@ -2414,10 +2418,10 @@ export const messages = {
   ],
   "Export review": ["Revisão da exportação", "エクスポート内容の確認"],
   "Export saved": ["Exportação salva", "エクスポートを保存しました"],
-  "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.":
+  "Export selected item IDs or the workspace. TGAM Native JSON always uses the current version. Other formats include Postman Collection 2.1, Requestly Collection 1.1.0 or 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 or Swagger UI ZIP. Set options.externalIds=true to export unprefixed external record IDs. Set options.translate=true for script translation. Use options.scriptChoices by returned script key with action Translate, As written, Comment out or Omit and optional replacement code.":
     [
-      "Exporte os itens selecionados por ID ou o espaço de trabalho. TGAM Native JSON sempre usa a versão atual. Outros formatos disponíveis incluem Postman Collection 2.1, Requestly Collection 1.1.0 / 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP. Use options.translate=true para traduzir scripts. Em options.scriptChoices, use a chave retornada de cada script com a ação Translate, As written, Comment out ou Omit e, se quiser, o código de substituição.",
-      "ID で選択した項目またはワークスペースをエクスポートします。TGAM Native JSON は常に現行バージョンで出力されます。その他の形式はPostman Collection 2.1、Requestly Collection 1.1.0 / 1.0.0、Postman Environment、Requestly Environment、Requestly 1.1.0 Environment、Postman Globals、Requestly Globals、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。スクリプトを変換するには options.translate=true を指定します。options.scriptChoices には返されたスクリプトキーごとに操作（Translate、As written、Comment out、Omit）と任意の置換コードを指定できます。",
+      "Exporte os itens selecionados por ID ou o espaço de trabalho. TGAM Native JSON sempre usa a versão atual. Outros formatos disponíveis incluem Postman Collection 2.1, Requestly Collection 1.1.0 / 1.0.0, Postman Environment, Requestly Environment, Requestly 1.1.0 Environment, Postman Globals, Requestly Globals, OpenAPI 3.2.0, OpenAPI 3.1.0 ou Swagger UI ZIP. Use options.externalIds=true para exportar IDs externos sem prefixo. Use options.translate=true para traduzir scripts. Em options.scriptChoices, use a chave retornada de cada script com a ação Translate, As written, Comment out ou Omit e, se quiser, o código de substituição.",
+      "ID で選択した項目またはワークスペースをエクスポートします。TGAM Native JSON は常に現行バージョンで出力されます。その他の形式はPostman Collection 2.1、Requestly Collection 1.1.0 / 1.0.0、Postman Environment、Requestly Environment、Requestly 1.1.0 Environment、Postman Globals、Requestly Globals、OpenAPI 3.2.0、OpenAPI 3.1.0、またはSwagger UI ZIPです。外部 ID を接頭辞なしで出力するには options.externalIds=true を指定します。スクリプトを変換するには options.translate=true を指定します。options.scriptChoices には返されたスクリプトキーごとに操作（Translate、As written、Comment out、Omit）と任意の置換コードを指定できます。",
     ],
   "Export the saved version?": [
     "Exportar a versão salva?",
@@ -2906,10 +2910,6 @@ export const messages = {
     "Imagem inválida ou rascunho alterado. Tente novamente.",
     "画像が無効、またはドラフト内容が変更されました。再度試してください。",
   ],
-  "Invalid import association.": [
-    "Associação de importação inválida.",
-    "無効なインポート関連情報です。",
-  ],
   "Invalid import plan.": [
     "Plano de importação inválido.",
     "無効なインポートプランです。",
@@ -3245,7 +3245,6 @@ export const messages = {
   ],
   "Local headers": ["Cabeçalhos locais", "ローカルヘッダー"],
   "Local history": ["Histórico local", "ローカル履歴"],
-  "Local only": ["Apenas local", "ローカル専用"],
   "Local operation failed.": [
     "Operação local falhou.",
     "ローカル操作に失敗しました。",
@@ -3422,10 +3421,6 @@ export const messages = {
       "Várias coleções. Escolha o destino para cada ambiente não atribuído.",
       "複数のコレクションが存在する場合、未割り当ての各環境に対して目的のコレクションを選択してください。",
     ],
-  "Multiple inputs target this item. Skip one or import a copy.": [
-    "Várias entradas se referem a este item. Passe por cima de uma delas ou importe uma cópia.",
-    "このアイテムには複数の入力値が対応しています。1つを省略するか、コピーをインポートしてください。",
-  ],
   "My override": ["Minha sobrescrição", "オーバーライド設定"],
   "My override for": [
     "A minha sobrescrição para…",
@@ -3433,10 +3428,6 @@ export const messages = {
   ],
   "My overrides": ["Minhas substituições", "個人用の上書き設定"],
   Name: ["Nome", "リクエスト名"],
-  "Name conflict. Rename or associate with an existing item.": [
-    "Conflito de nomes. Renomeie ou associe com um item existente.",
-    "名前が重複しています。名前を変更するか、既存のアイテムと関連付けてください。",
-  ],
   "Needs review": ["Precisa de revisão", "レビューが必要です"],
   "Nested fields": ["Campos aninhados", "ネストされたフィールド"],
   New: ["Novo", "新規"],
@@ -3547,10 +3538,6 @@ export const messages = {
   "No matching variable": [
     "Sem variável correspondente",
     "一致する変数はありません",
-  ],
-  "No original script for this format": [
-    "Sem script original para este formato",
-    "この形式の元のスクリプトはありません",
   ],
   "No requests are included in": [
     "Nenhuma requisição incluída em",
@@ -3839,10 +3826,10 @@ export const messages = {
     "JSONを解析し、失敗した場合は例外をスローする",
   ],
   "Parse response": ["Analisar resposta", "レスポンスを解析する"],
-  "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. Re-preview to resolve conflicts.":
+  "Parse supplied sources [{name,content}] locally, including a .wsdl file and accompanying XSD files for SOAP collections. Detect the TGAM Native JSON version automatically. Review issues. Use choices by incoming ID, e.g. {mode: keep|replace|merge|copy|skip}. For merge, set fields by returned path to local or incoming. Matching is relative to parent. Set options.mergeSpec=true to match Swagger/OpenAPI operationIds. WSDL always creates items.":
     [
-      "Analise localmente as fontes fornecidas [{name, content}], incluindo o arquivo .wsdl e os XSD de coleções SOAP. O TGAM detecta automaticamente a versão do arquivo nativo. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Revisualize o conteúdo para resolver quaisquer conflitos.",
-      "SOAP コレクションの .wsdl と XSD ファイルを含むソース〔{name, content}〕をローカルで解析します。TGAM Native JSON のバージョンは自動的に検出されます。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。整合性の問題がある場合は、再度レビューを行って解決してください。",
+      "Analise localmente as fontes fornecidas [{name, content}], incluindo o arquivo .wsdl e os XSD de coleções SOAP. O TGAM detecta automaticamente a versão do arquivo nativo. Revise os problemas encontrados. Utilize as opções com base no ID recebido, por exemplo: {mode: keep|replace|merge|copy|skip}. Para mesclar, defina local ou incoming em fields por caminho retornado. A busca parte de parent. Use options.mergeSpec=true para comparar operationIds do Swagger e OpenAPI. WSDL sempre cria itens.",
+      "SOAP コレクションの .wsdl と XSD ファイルを含むソース〔{name, content}〕をローカルで解析します。TGAM Native JSON のバージョンは自動的に検出されます。問題点を確認し、{mode: keep|replace|merge|copy|skip}などのオプションを使用して処理を行います。マージ時は fields の各パスで local か incoming を選択します。parent からの相対パスで照合します。Swagger と OpenAPI の operationId で照合するには options.mergeSpec=true を指定します。WSDL は常に項目を新規作成します。",
     ],
   "Parsing exceeded 30 seconds. Select fewer files.": [
     "A análise dos arquivos demorou mais de 30 segundos. Selecione menos arquivos.",
@@ -4301,7 +4288,6 @@ export const messages = {
       "Substituir os registros locais atuais por este backup e recarregar o TGAM? As edições não salvadas podem ser perdidas.",
       "このバックアップデータでTGAMを置き換えて再読み込みしますか？未保存の変更内容は失われる場合があります。",
     ],
-  "Replace original": ["Substitua o original", "元のものを置き換える"],
   "Replace saved private value": [
     "Atualizar valor privado salvo",
     "保存されたプライベート値を置き換える",
@@ -4503,10 +4489,6 @@ export const messages = {
     "生成されたヘッダーを復元する",
   ],
   "Restore inherited": ["Restaurar herança", "継承設定の復元"],
-  "Restore original vendor scripts": [
-    "Restaurar os scripts originais do fornecedor",
-    "元のベンダースクリプトを復元する",
-  ],
   "Restore selected": ["Restaurar selecionado", "選択項目を復元"],
   "Restore the original desktop key before opening local data.": [
     "Restaure a chave original do aplicativo desktop antes de abrir os dados locais.",
@@ -4547,7 +4529,6 @@ export const messages = {
   ],
   "Review before acting": ["Revisar antes de agir", "実行前の確認"],
   "Review changes": ["Revisar alterações", "変更内容の確認"],
-  "Review conversion to": ["Revisar conversão para", "レビューの変換を…にする"],
   "Review destination and send again.": [
     "Reveja o destino e envie novamente.",
     "送信先を確認し、再度送信してください。",
@@ -4994,10 +4975,6 @@ export const messages = {
   ],
   Source: ["Origem", "ソース"],
   "Space separated": ["Espaços separados", "スペースで区切る"],
-  "Stable OpenAPI identity (optional)": [
-    "Identidade OpenAPI estável (opcional)",
-    "安定したOpenAPIアイデンティティ（オプション）",
-  ],
   "Stale saved revision.": [
     "Revisão salva e desatualizada.",
     "保存されたリビジョンが古くなっています。",
@@ -5412,15 +5389,7 @@ export const messages = {
     "Arquivo não suportado",
     "サポートされていないアーカイブ",
   ],
-  "Unsupported authentication · review": [
-    "Autenticação não suportada · revisar",
-    "サポートされていない認証方式 · レビュー",
-  ],
   "Unsupported body": ["Corpo não suportado", "サポートされていないボディ"],
-  "Unsupported body · original definition": [
-    "Corpo não suportado · definição original",
-    "サポートされていないボディ · 元の定義",
-  ],
   "Unsupported body. Use the TGAM editor.": [
     "Corpo não suportado. Utilize o editor TGAM.",
     "サポートされていないボディ内容です。TGAMエディタを使用してください。",
@@ -5593,14 +5562,6 @@ export const messages = {
   ],
   "Use qryParams": ["Use qryParams", "qryParamsを使用する"],
   "Use spaces": ["Use espaços", "スペースを使用してください"],
-  "Use temporary authorization (starts with No Auth)": [
-    "Use autorização temporária (começa com “No Auth”).",
-    "一時的な認証を使用する（「No Auth」で始まるオプション）",
-  ],
-  "Use temporary body or send without body": [
-    "Use um corpo temporário ou envie sem corpo",
-    "一時的なボディを使用するか、ボディなしで送信する",
-  ],
   "Use the request editor for payloads over 1 MiB.": [
     "Use o editor de requisições para cargas úteis com mais de 1 MiB.",
     "1 MiBを超えるペイロードには、リクエストエディタを使用してください。",
@@ -5835,7 +5796,6 @@ export const messages = {
     "A definição foi convertida. Revise os campos e selecione novamente os arquivos locais.",
     "定義の変更が完了しました。フィールドを確認した後、ローカルファイルを再度選択してください。",
   ],
-  "deletions ·": ["Exclusões ·", "削除操作 ·"],
   desktop: ["desktop", "デスクトップ"],
   disabled: ["desativado", "無効"],
   "display preview": ["Exibir pré-visualização", "プレビュー表示"],

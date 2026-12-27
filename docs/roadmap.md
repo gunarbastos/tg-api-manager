@@ -27,10 +27,10 @@ have settled designs.
      Generate and import OpenAPI 3.1 and 3.2 JSON/YAML (default output
      3.2.0). Also read Postman 2.0, OpenAPI 3.0 and Swagger 2.0.
    - Local file handling, reviewed external references, sensitive data review,
-     explicit loss reporting and assisted script conversion. Preserve QUERY,
-     unsupported source and private execution boundaries.
-   - Native identity and three-way merge, conflict review, atomic apply and
-     undo. Use only reliable external identities or manual associations.
+     explicit loss reporting and assisted script conversion. Preserve QUERY and
+     private execution boundaries.
+   - Destination-scoped two-way review, atomic apply and undo. Match requests
+     using namespaced IDs. WSDL creates new requests.
    - Dedicated path parameters, editable examples, reusable schemas, separate
      internal and external Markdown, inherited publication controls, embedded
      Swagger UI review and portable static documentation ZIP with optional

@@ -89,7 +89,7 @@ Before deleting folders, including through import and undo, the transaction reco
 
 ### Backend Vault
 
-Shared secure variables use the installation key and AES-256-GCM with a fresh nonce. The authenticated context includes a domain tag, workspace ID, item ID and server-assigned variable UUID. The name can change without moving the secret between identities. The JSONB variable holds an empty value, a presence flag and authenticated ciphertext. Conversion removes the previous merge base for this item and clears invalidated import undo data in the save transaction. Earlier database pages, WAL, copies made by scripts, backups and external files can retain pre-conversion values.
+Shared secure variables use the installation key and AES-256-GCM with a fresh nonce. The authenticated context includes a domain tag, workspace ID, item ID and server-assigned variable UUID. The name can change without moving the secret between identities. The JSONB variable holds an empty value, a presence flag and authenticated ciphertext. Conversion clears invalidated import undo data in the save transaction. Earlier database pages, WAL, copies made by scripts, backups and external files can retain pre-conversion values.
 
 An authorized editor can obtain the plaintext definition. Polls, exchange snapshots, completions and direct MCP reads omit the value. Execution opens only the applicable scopes. A running API or an operator with the key and database can read the values. Secure storage does not hide values from a workspace member who can edit that definition. Desktop continues to execute requests natively.
 
@@ -364,10 +364,20 @@ Markdown is parsed into a bounded ProseMirror projection. Raw HTML stays literal
 The client creates downloads locally. Native saves require a file dialog.
 
 Migration 008 stores path rows alongside the existing definition. Shared
-documentation is part of the parent item revision. Import links retain the
-reviewed incoming base separately from local edits. The merge compares
-base, local and incoming, maps identities before comparing references and
-treats ordered rows conservatively. One database transaction locks the
+documentation is part of the parent item revision. Migration 027 replaces import links with a single
+`external_id` on each record in `rest_items`. An insert trigger defaults it to
+`tgam-<local UUID>`. Path resolution starts at the selected destination.
+Only current and incoming values participate in review. The client maps
+references to local IDs before comparing fields. No missing item implies deletion.
+
+All saved requests use the same TGAM data model and code paths. Adapters
+must expose imported data in the UI or report losses before apply. Storing
+anything else requires explicit owner approval. The external ID is approved
+for matching and opt-in record ID export. Legacy visible originals survive
+as read-only references. The upgrade removes hidden adapter data, including
+from encrypted undo records after the installation key becomes available.
+
+One database transaction locks the
 workspace, validates and writes changes, records undo data and advances
 the workspace version once. No script, file or target operation runs inside
 that transaction. Undo uses a guarded inverse transaction. Import history

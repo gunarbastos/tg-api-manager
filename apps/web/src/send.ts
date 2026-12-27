@@ -72,13 +72,7 @@ function failure(r: Failure): TransferFailure {
   };
 }
 
-import {
-  choice,
-  restoreBindings,
-  fileSend,
-  InputFailure,
-  Cancelled,
-} from "./files";
+import { choice, restoreBindings, fileSend, Cancelled } from "./files";
 export async function send(
   c: Client,
   t: Tab,
@@ -119,15 +113,6 @@ async function run(
   let environment = c.environmentFor(t.item);
   const original = t.item;
   let item = structuredClone(t.item);
-  if (t.alternative)
-    item.request = {
-      ...item.request,
-      mode: t.alternative.mode,
-      body: t.alternative.body,
-      form: t.alternative.form,
-      ...(t.alternative.payload ? { payload: t.alternative.payload } : {}),
-      ...(t.alternative.soap ? { soap: t.alternative.soap } : {}),
-    };
   t.sent = structuredClone(item);
   if (item.request.mode === "JSON" && item.request.stripComments) {
     const parsed = jsonComments(item.request.body);
@@ -143,7 +128,7 @@ async function run(
     } else item.request.body = parsed.active;
     delete item.request.stripComments;
   }
-  if (t.authChoice) item.settings.auth = t.authChoice;
+
   const initialTimeout = t.timeout,
     initialVerify = t.verify,
     displayedPolicy = c.tls;
@@ -306,16 +291,6 @@ async function run(
         .map((p) => p.key),
     ],
   };
-  const authSource = [...parents, item]
-    .reverse()
-    .find((x) => x.settings.auth.mode !== "Inherit");
-  if (authSource?.settings.book?.unsupportedAuth && !t.authChoice)
-    throw new InputFailure("Choose temporary authentication.", "Authorization");
-  if (t.authChoice) t.sent.settings.auth = t.authChoice;
-  const missing =
-    !!item.settings.book?.unsupportedBody &&
-    !t.alternative &&
-    !item.request.body;
   item = { ...item, settings: { ...item.settings } };
   delete item.settings.book;
   if (item.request.mode === "SOAP") {
@@ -882,11 +857,6 @@ async function run(
         literal: false,
       };
     }
-    if (missing && request.item.request.mode === "None")
-      throw new InputFailure(
-        "Choose a temporary body or send without a body.",
-        "Body",
-      );
     for (let attempt = 1; attempt <= 2; attempt++) {
       signal.throwIfAborted();
       if (request.script) {
