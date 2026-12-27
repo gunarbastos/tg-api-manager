@@ -113,6 +113,7 @@ const paneIcons: Record<string, keyof typeof paths> = {
   Examples: "flask",
   Docs: "book",
   "Swagger UI": "swagger",
+  "WSDL Web": "code",
   Response: "import",
   Description: "book",
   Raw: "code",

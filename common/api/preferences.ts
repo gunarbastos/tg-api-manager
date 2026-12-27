@@ -13,6 +13,8 @@ export const formats = [
   "OpenAPI 3.2.0",
   "OpenAPI 3.1.0",
   "Swagger UI ZIP",
+  "WSDL",
+  "WSDL Web ZIP",
 ] as const;
 const requestTabs = [
   "Params",

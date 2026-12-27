@@ -5,7 +5,7 @@ import { muteWarning } from "./feedback";
 import { capture, exampleDraft } from "./exchange/book";
 import { openPreview } from "./exchange/openPreview";
 import { PreviewImages } from "./exchange/preview";
-import { exportZip } from "./exchange/publication";
+import { exportZip, rootOf } from "./exchange/publication";
 import { SetupWizard } from "./exchange/SetupWizard";
 import { Exchange } from "./exchange/dialog";
 import "./exchange/book.less";
@@ -690,6 +690,21 @@ function Tree({
     });
   }
   function row(e: Entry, level = 0): ReactNode {
+    const soap = isSoap(e);
+    const previewRoot = soap
+      ? rootOf(c, e)
+      : e.kind === "collection"
+        ? e.id
+        : "";
+    const preview = () => {
+      openPreview(
+        c,
+        previewRoot,
+        e.kind === "request" ? e.id : "",
+        false,
+        e.kind === "folder" ? e.id : previewRoot,
+      );
+    };
     const container = e.kind === "folder" || e.kind === "collection";
     if (query && !matches.has(e.id)) return null;
     const sub = branches.get(e.id) ?? [];
@@ -766,22 +781,22 @@ function Tree({
                   {tr("Import into…")}
                 </button>
               )}
-              {e.kind === "collection" && !isSoap(e) && (
+              {previewRoot && (
                 <>
                   <button
                     className="preview-action"
                     onClick={() => {
-                      openPreview(c, e.id);
+                      preview();
                     }}
                   >
-                    {tr("Preview Swagger UI")}
+                    {soap ? tr("Preview WSDL Web") : tr("Preview Swagger UI")}
                   </button>
                   <button
                     onClick={() => {
-                      exportZip(c, e.id);
+                      exportZip(c, previewRoot);
                     }}
                   >
-                    {tr("Export Swagger UI")}
+                    {soap ? tr("Export WSDL Web") : tr("Export Swagger UI")}
                   </button>
                 </>
               )}
@@ -974,16 +989,28 @@ function Tree({
             <span>{e.name}</span>
             {chosen && <Icon name="check" />}
           </button>
-          {e.kind === "collection" && !isSoap(e) && (
+          {previewRoot && (
             <button
               className="icon preview-api"
-              title={tr("Preview Swagger UI for") + " " + e.name}
-              aria-label={tr("Preview Swagger UI for") + " " + e.name}
+              title={
+                (soap
+                  ? tr("Preview WSDL Web for")
+                  : tr("Preview Swagger UI for")) +
+                " " +
+                e.name
+              }
+              aria-label={
+                (soap
+                  ? tr("Preview WSDL Web for")
+                  : tr("Preview Swagger UI for")) +
+                " " +
+                e.name
+              }
               onClick={() => {
-                openPreview(c, e.id);
+                preview();
               }}
             >
-              <Icon name="swagger" />
+              <Icon name={soap ? "code" : "swagger"} />
             </button>
           )}
           {environment && !chosen && (
@@ -1310,7 +1337,7 @@ export function LibraryView({
                       }}
                     >
                       {t.preview ? (
-                        <Icon name="swagger" />
+                        <Icon name={t.preview.wsdl ? "code" : "swagger"} />
                       ) : t.example ? (
                         <Icon name="flask" />
                       ) : (

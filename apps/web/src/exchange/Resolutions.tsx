@@ -180,7 +180,8 @@ export function DocumentationReview({
             return (
               <div className="resolution" key={u.id}>
                 {ids.size > 1 && <strong>{u.name}</strong>}
-                {u.id === d.id || d.code === "duplicate_operation" ? (
+                {d.code !== "wsdl" &&
+                (u.id === d.id || d.code === "duplicate_operation") ? (
                   <EditField
                     key={JSON.stringify([
                       d.key,

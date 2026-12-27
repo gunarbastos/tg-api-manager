@@ -1,5 +1,6 @@
 import { XMLSerializer, type Element } from "@xmldom/xmldom";
 import { child, children, envelope, parseXml, escapeXml } from "./soap.js";
+import type { WsdlPublication } from "./interchange.js";
 import type { SoapSettings } from "./rest.js";
 
 const wsdl2 = "http://www.w3.org/ns/wsdl";
@@ -45,11 +46,7 @@ function lookup(index: Index, kind: string, node: Element, field: string) {
 
 export interface Operation {
   name: string;
-  generate: (options?: Generation) => {
-    body: string;
-    soap: SoapSettings;
-    warnings: string[];
-  };
+  generate: (options?: Generation) => ReturnType<typeof finish>;
 }
 export interface Port {
   name: string;
@@ -273,6 +270,8 @@ function readPort(index: Index, port: Element): Port {
             xml,
             soap,
             render,
+            index,
+            matches[0] ?? op,
           );
         },
       });
@@ -359,6 +358,8 @@ function readEndpoint(index: Index, port: Element, service: Element): Port {
             xml,
             { version, action },
             render,
+            index,
+            operation,
           );
         },
       });
@@ -379,6 +380,8 @@ function finish(
   body: string,
   soap: SoapSettings,
   render: ReturnType<typeof xmlTemplate>,
+  index: Index,
+  abstract: Element,
 ) {
   if (body.length > 1048576 || soap.action.length > 32768)
     throw Error("Recursive or oversized schema.");
@@ -391,6 +394,36 @@ function finish(
       if (/securitypolicy|ws-policy|\/policy\/?$/i.test(e.namespaceURI ?? ""))
         policies.add(e.localName ?? "");
     }
+  // Resolve references while the source index is available. Only the public
+  // message elements and their reachable declarations are needed afterwards.
+  const ns = target(service.parentNode as Element);
+  function messageRef(node: Element | undefined) {
+    if (!node) return "";
+    try {
+      const part =
+        node.namespaceURI === wsdl2
+          ? node
+          : children(
+              lookup(index, "message", node, "message"),
+              wsdl,
+              "part",
+            ).find((p) => p.hasAttribute("element"));
+      if (!part || attr(part, "element").startsWith("#")) return "";
+      const element = lookup(index, "element", part, "element");
+      render.include(element);
+      const q = qname(part, "element");
+      return "{" + q.ns + "}" + q.local;
+    } catch {
+      return "";
+    }
+  }
+  const faults = children(abstract, wsdl, "fault")
+    .map((f) => [name(f), messageRef(f)])
+    .filter(([, ref]) => ref)
+    .map((pair) => pair.join(" "))
+    .join("\n");
+  const input = messageRef(child(abstract, abstract.namespaceURI, "input"));
+  const output = messageRef(child(abstract, abstract.namespaceURI, "output"));
   const contract = {
     service: name(service),
     port: name(port),
@@ -410,7 +443,52 @@ function finish(
   };
   if (JSON.stringify(contract).length > 2097152)
     throw Error("WSDL and schemas exceed the import limit.");
-  return { body, soap: { ...soap, contract }, warnings: [...render.warnings] };
+  const extension = "urn:tgam:wsdl-web";
+  const meta = child(operation, extension, "publication");
+  const examples = meta
+    ? children(meta, extension, "example").map((e) => {
+        const response = child(e, extension, "response");
+        return {
+          name: attr(e, "name"),
+          description: child(e, extension, "description")?.textContent ?? "",
+          input: child(e, extension, "request")?.textContent,
+          output: response?.textContent,
+          status: Number(response?.getAttribute("status")),
+        };
+      })
+    : [];
+  const documentation = (node: Element) =>
+    child(node, node.namespaceURI, "documentation")?.textContent?.trim() ?? "";
+  const publication = {
+    service: contract.service,
+    namespace: ns,
+    port: contract.port,
+    binding: contract.binding,
+    endpoint: address,
+    version: soap.version,
+    operation: contract.operation,
+    action: soap.action,
+    description: documentation(abstract) || documentation(operation),
+    ...(meta?.hasAttribute("tryIt")
+      ? { tryIt: attr(meta, "tryIt") === "true" }
+      : {}),
+    authentication:
+      (meta && child(meta, extension, "authentication")?.textContent) ||
+      contract.policies.join(", "),
+    input,
+    output,
+    faults,
+    schemas: contract.schemas.join("\n"),
+  };
+  return {
+    body,
+    wsdl: publication satisfies WsdlPublication,
+    serviceDescription: documentation(service),
+    portDescription: documentation(port),
+    examples,
+    soap: { ...soap, contract },
+    warnings: [...render.warnings],
+  };
 }
 
 // Retain the declarations reachable from this operation. Remove location

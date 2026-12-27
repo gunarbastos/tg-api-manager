@@ -127,7 +127,8 @@ export function scan(items: Unit[]) {
             }
           }
         } else if (
-          ["code", "body", "base", "originalBody", "source"].includes(k) &&
+          (["code", "body", "base", "originalBody", "source"].includes(k) ||
+            path.includes("wsdl")) &&
           embedded.test(v)
         )
           add("Check manually", v, 0, true);

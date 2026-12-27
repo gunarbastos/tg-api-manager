@@ -37,19 +37,20 @@ export function Examples({ c, t }: Props) {
     <div className="example-layout">
       {!t.example && (
         <nav aria-label={tr("Request examples")}>
-          {t.item.request.mode !== "SOAP" && t.fromPublication && (
+          {t.fromPublication && (
             <button
               className="mini"
               onClick={() => {
                 c.patch(t, {
-                  pane: "Swagger UI",
+                  pane:
+                    t.item.request.mode === "SOAP" ? "WSDL Web" : "Swagger UI",
                   fromPublication: false,
                   publicationSection: "Examples",
                 });
               }}
             >
               <Icon name="back" />
-              {tr("Swagger UI")}
+              {t.item.request.mode === "SOAP" ? "WSDL Web" : tr("Swagger UI")}
             </button>
           )}
           <button className="mini" onClick={add}>
@@ -73,10 +74,22 @@ export function Examples({ c, t }: Props) {
                   </b>
                 )}
                 {x.output && <span>HTTP {x.output.status}</span>}
-                {t.item.request.mode !== "SOAP" && x.publication !== "None" && (
+                {x.publication !== "None" && (
                   <span
-                    title={tr("Swagger UI ·") + " " + x.publication}
-                    aria-label={tr("Swagger UI ·") + " " + x.publication}
+                    title={
+                      (t.item.request.mode === "SOAP"
+                        ? "WSDL Web ·"
+                        : tr("Swagger UI ·")) +
+                      " " +
+                      x.publication
+                    }
+                    aria-label={
+                      (t.item.request.mode === "SOAP"
+                        ? "WSDL Web ·"
+                        : tr("Swagger UI ·")) +
+                      " " +
+                      x.publication
+                    }
                   >
                     <Icon name="globe" />
                   </span>
@@ -217,9 +230,7 @@ function ExampleEditor({
             change({ name: ev.target.value });
           }}
         />
-        {t.item.request.mode !== "SOAP" && (
-          <ExampleChoice example={e} set={set} />
-        )}
+        {<ExampleChoice example={e} set={set} />}
         {(!t.example || (e.input && e.output)) && (
           <button className="icon dots" {...trigger}>
             ···
@@ -364,13 +375,13 @@ function ExampleEditor({
             {tr("Add response")}
           </button>
         )}
-        {t.item.request.mode !== "SOAP" && e.publication !== "None" && (
+        {e.publication !== "None" && (
           <small className="example-source">
-            <Icon name="swagger" />
+            <Icon name={t.item.request.mode === "SOAP" ? "code" : "swagger"} />
             {labelText(exampleSource(e))}
           </small>
         )}
-        {t.item.request.mode !== "SOAP" && current !== "Description" && (
+        {current !== "Description" && (
           <select
             aria-label={tr("Example version")}
             value={audience}

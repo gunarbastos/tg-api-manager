@@ -19,10 +19,13 @@ export function makeTab(item: Item, modified: boolean): Tab {
     editing: modified,
     pane:
       item.kind === "request"
-        ? requestPane(item.request.method)
+        ? item.request.mode === "SOAP" &&
+          requestPane(item.request.method) === "Swagger UI"
+          ? "WSDL Web"
+          : requestPane(item.request.method)
         : item.kind === "collection" || item.kind === "folder"
           ? account.containerTab === "Swagger UI" && item.settings.protocol
-            ? "SOAP"
+            ? "WSDL Web"
             : account.containerTab
           : "Variables",
     timeout: account.timeout,

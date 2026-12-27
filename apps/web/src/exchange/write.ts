@@ -35,6 +35,7 @@ import type { Snapshot, Unit } from "../../../../common/api/interchange";
 import { hierarchy, publish, type PublicationReporter } from "./spec";
 import { json, type Obj } from "./data";
 
+import { publishWsdl } from "../../../../common/api/wsdl-publication";
 import { formats, nativeFormat } from "../../../../common/api/preferences";
 export { formats, nativeFormat };
 export type Format = (typeof formats)[number];
@@ -203,7 +204,9 @@ export function selectItems(
     }
     if (opts.format !== nativeFormat) {
       const publishing =
-        opts.format.startsWith("OpenAPI") || opts.format === "Swagger UI ZIP";
+        opts.format.startsWith("WSDL") ||
+        opts.format.startsWith("OpenAPI") ||
+        opts.format === "Swagger UI ZIP";
       const requests = (b?.examples ?? []).flatMap((e) =>
         publishing &&
         e.publication !== "Full" &&
@@ -229,6 +232,7 @@ export function selectItems(
       if (opts.omit.includes("Internal docs")) delete b.docs;
       if (opts.omit.includes("Publication")) {
         delete b.publish;
+        delete b.wsdl;
         for (const e of b.examples ?? []) {
           e.publication = "None";
           delete e.publicInput;
@@ -673,7 +677,14 @@ function foreign(
         "\n",
       ),
     );
-  if (items.some((i) => i.settings.book?.docs || i.settings.book?.publish))
+  if (
+    items.some(
+      (i) =>
+        i.settings.book?.docs ||
+        i.settings.book?.publish ||
+        i.settings.book?.wsdl,
+    )
+  )
     issues.push(
       "Internal documentation and publication settings require Native export.",
     );
@@ -746,7 +757,16 @@ export function compileDocument(
   let diagnostics: Diagnostic[] = [];
   let included: Set<string>;
   let operations: ReturnType<typeof publish>["operations"] = [];
-  if (spec) {
+  const wsdl = opts.format.startsWith("WSDL");
+  if (wsdl) {
+    const roots = items.filter((x) => x.kind === "collection");
+    if (roots.length !== 1 || !roots[0])
+      throw Error("Select exactly one published collection.");
+    const result = publishWsdl(items, roots[0].id);
+    const blocker = result.diagnostics.find((d) => d.severity === "error");
+    if (blocker) throw Error(blocker.message);
+    ({ data, operations, included, diagnostics } = result);
+  } else if (spec) {
     const root = items.find((x) => x.kind === "collection");
     if (root)
       diagnostics = diagnose(
@@ -818,13 +838,15 @@ export function compileDocument(
     issues: [...new Set(issues)],
     issueOwners,
     extension:
-      opts.format === "Swagger UI ZIP" || (spec && opts.assetZip)
+      opts.format.endsWith(" ZIP") || (spec && opts.assetZip)
         ? "zip"
-        : yaml
-          ? "yaml"
-          : opts.format === nativeFormat
-            ? "tgam.json"
-            : "json",
+        : wsdl
+          ? "wsdl"
+          : yaml
+            ? "yaml"
+            : opts.format === nativeFormat
+              ? "tgam.json"
+              : "json",
   };
 }
 export function generate(
@@ -836,7 +858,12 @@ export function generate(
   const result = compileDocument(s, selected, opts, review);
   return {
     ...result,
-    source: result.yaml ? stringify(result.data) : json(result.data),
+    source:
+      typeof result.data === "string"
+        ? result.data
+        : result.yaml
+          ? stringify(result.data)
+          : json(result.data),
   };
 }
 
@@ -845,10 +872,32 @@ export async function portable(
   assets: Record<string, Picture> = {},
   swagger = true,
   yaml = false,
+  wsdl = false,
 ) {
   const files: Record<string, Uint8Array> = {};
   for (const [path, img] of Object.entries(assets))
     files[path] = Uint8Array.from(atob(img.data), (c) => c.charCodeAt(0));
+  if (wsdl) {
+    const prefix =
+      (typeof document !== "undefined"
+        ? document.querySelector("base")?.getAttribute("href")
+        : undefined) ?? import.meta.env.BASE_URL;
+    await Promise.all(
+      ["wsdl.js", "wsdl.css", "wsdl-LICENSE.txt"].map(async (name) => {
+        const r = await fetch(prefix + "swagger/" + name);
+        if (!r.ok) throw Error("Missing WSDL Web asset " + name);
+        files[name] = new Uint8Array(await r.arrayBuffer());
+      }),
+    );
+    files["service.wsdl"] = strToU8(source);
+    files["document.js"] = strToU8(
+      "window.wsdlDocument=" + JSON.stringify(source) + ";",
+    );
+    files["index.html"] = strToU8(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http:; base-uri 'none'; form-action 'none'"><title>WSDL Web</title><link rel="stylesheet" href="wsdl.css"><div id="api"></div><script src="document.js"></script><script src="wsdl.js"></script>`,
+    );
+    return zipSync(files, { level: 6 });
+  }
   if (!swagger)
     return zipSync({
       ...files,

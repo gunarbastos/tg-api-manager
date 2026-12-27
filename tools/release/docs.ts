@@ -172,6 +172,7 @@ const licenses = (
       "apps/web/public/editor-licenses.txt",
       "apps/web/public/swagger/LICENSE",
       "apps/web/public/swagger/NOTICE",
+      "apps/web/public/swagger/wsdl-LICENSE.txt",
     ].map((f) => readFile(f, "utf8")),
   )
 ).join("\n");

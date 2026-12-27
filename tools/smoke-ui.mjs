@@ -1128,7 +1128,8 @@ export async function smoke({
       await wait(() => el('[aria-label="SOAP envelope"]'), "SOAP editor");
       if (
         el('[data-pane="Swagger UI"]') ||
-        el(".editor .preview-api") ||
+        !el('.editor .preview-api[aria-label="Preview WSDL Web"]') ||
+        !el('[data-pane="WSDL Web"]') ||
         !el('[data-pane="SOAP"]')
       )
         throw Error("Unexpected SOAP documentation controls");

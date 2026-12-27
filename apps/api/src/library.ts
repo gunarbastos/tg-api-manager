@@ -78,6 +78,32 @@ function validBook(b: unknown) {
         !Object.entries(value).every(([path, img]) => validPicture(path, img))
       )
         return false;
+    } else if (key === "wsdl") {
+      if (
+        !record(value) ||
+        !Object.entries(value).every(([k, v]) =>
+          k === "included" || k === "tryIt"
+            ? typeof v === "boolean"
+            : k === "version"
+              ? v === "1.1" || v === "1.2"
+              : [
+                  "service",
+                  "namespace",
+                  "description",
+                  "port",
+                  "binding",
+                  "endpoint",
+                  "operation",
+                  "action",
+                  "authentication",
+                  "input",
+                  "output",
+                  "faults",
+                  "schemas",
+                ].includes(k) && text(v),
+        )
+      )
+        return false;
     } else if (key === "publish") {
       if (!record(value)) return false;
       for (const [k, v] of Object.entries(value)) {
@@ -244,13 +270,9 @@ export function validate(
     (!s.protocol || !["1.1", "1.2"].includes(s.soapVersion))
   )
     throw new Problem("Invalid SOAP version.");
-  if (
-    (s?.protocol || d?.mode === "SOAP") &&
-    (s?.book?.publish ||
-      s?.book?.examples?.some(
-        (e) => e.publication !== "None" || e.publicInput || e.publicOutput,
-      ))
-  )
+  if (s?.book?.wsdl && !s.protocol && d?.mode !== "SOAP")
+    throw new Problem("WSDL Web requires a SOAP collection.");
+  if ((s?.protocol || d?.mode === "SOAP") && s?.book?.publish)
     throw new Problem("Swagger UI requires a REST collection.");
   const security = s?.messageSecurity;
   if (

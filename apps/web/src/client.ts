@@ -29,6 +29,7 @@ import {
 import type { TlsSettings } from "../../../common/api/rest";
 import {
   newItem,
+  isSoap,
   lineage,
   type Item,
   type Library,
@@ -851,9 +852,10 @@ export class Client {
   }
   include(t: Tab, included: boolean) {
     const book = t.item.settings.book;
+    const key = isSoap(t.item) ? "wsdl" : "publish";
     this.editPublication(t, {
       ...book,
-      publish: { ...book?.publish, included },
+      [key]: { ...book?.[key], included },
     });
   }
   private editPublication(t: Tab, nextBook: Book) {
@@ -935,7 +937,7 @@ export class Client {
     }
     for (const { tab, prior, book } of pending) {
       if (!prior) {
-        tab.pane = "Swagger UI";
+        tab.pane = isSoap(tab.item) ? "WSDL Web" : "Swagger UI";
         this.tabs.push(tab);
       }
       this.editPublication(tab, book);
@@ -944,7 +946,7 @@ export class Client {
   }
   publicationSaves(t: Tab) {
     if (
-      t.pane !== "Swagger UI" ||
+      !["WSDL Web", "Swagger UI"].includes(t.pane) ||
       !["collection", "folder"].includes(t.item.kind) ||
       !t.item.id
     )
@@ -972,12 +974,13 @@ export class Client {
       const { book, ...settings } = other.item.settings;
       const { book: old, ...before } = other.saved.settings;
       if (ancestors.has(other.item.id)) {
+        const field = isSoap(other.item) ? "wsdl" : "publish";
         const original = {
           ...old,
-          publish: { ...old?.publish, included: true },
+          [field]: { ...old?.[field], included: true },
         };
         return (
-          !old?.publish?.included &&
+          !old?.[field]?.included &&
           equal(book, original) &&
           equal(
             { ...other.item, settings },
@@ -991,12 +994,14 @@ export class Client {
           {
             ...book,
             publish: null,
+            wsdl: null,
             schemas: null,
             examples: book?.examples?.map((e) => ({ ...e, publication: null })),
           },
           {
             ...old,
             publish: null,
+            wsdl: null,
             schemas: null,
             examples: old?.examples?.map((e) => ({ ...e, publication: null })),
           },

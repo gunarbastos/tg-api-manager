@@ -1,10 +1,10 @@
 import { tr } from "../i18n";
 import type { Book, Snapshot, Unit } from "../../../../common/api/interchange";
-import type { Item } from "../../../../common/api/rest";
+import { isSoap, type Item } from "../../../../common/api/rest";
 import type { Client, Tab } from "../client";
 import { decide } from "../feedback";
 
-export function rootOf(c: Client, item: Item) {
+export function rootOf(c: Client, item: Pick<Item, "id" | "parent" | "kind">) {
   let id: string | null = item.kind === "collection" ? item.id : item.parent;
   const visited = new Set<string>();
   while (id && !visited.has(id)) {
@@ -97,7 +97,9 @@ export function branch(items: Unit[], id: string) {
       )
         continue;
       seen.add(unit.id);
-      const excluded = blocked || (!p?.included ? parent.name : "");
+      const excluded =
+        blocked ||
+        (!(parent.settings.book?.wsdl ?? p)?.included ? parent.name : "");
       const path = unit.settings.book?.publish?.prefix ?? p?.prefix ?? prefix;
       result.push({ unit, depth, blocked: excluded, prefix: path });
       walk(unit, depth + 1, excluded, path);
@@ -111,17 +113,18 @@ export function includeParents(items: Unit[], changes: Map<string, Book>) {
   const byId = new Map(items.map((u) => [u.id, u]));
   const seen = new Set<string>();
   for (const [id, book] of changes) {
-    if (!book.publish?.included) continue;
+    if (!(book.wsdl ?? book.publish)?.included) continue;
     let parent = byId.get(id)?.parent;
     while (parent && !seen.has(parent)) {
       seen.add(parent);
       const unit = byId.get(parent);
       if (!unit || !["folder", "collection"].includes(unit.kind)) break;
       const current = changes.get(parent) ?? unit.settings.book;
-      if (!current?.publish?.included)
+      const key = isSoap(unit) ? "wsdl" : "publish";
+      if (!current?.[key]?.included)
         changes.set(parent, {
           ...current,
-          publish: { ...current?.publish, included: true },
+          [key]: { ...current?.[key], included: true },
         });
       parent = unit.parent;
     }
@@ -134,10 +137,11 @@ export function cascade(items: Unit[], id: string, include: boolean) {
   if (!unit) return changes;
   for (const u of [unit, ...branch(items, id).map((r) => r.unit)]) {
     const book = u.settings.book;
-    if (!include && !book?.publish?.included) continue;
+    const key = isSoap(u) ? "wsdl" : "publish";
+    if (!include && !book?.[key]?.included) continue;
     changes.set(u.id, {
       ...book,
-      publish: { ...book?.publish, included: include },
+      [key]: { ...book?.[key], included: include },
     });
   }
   if (include) includeParents(items, changes);
@@ -150,7 +154,7 @@ export async function configure(c: Client, id: string, section?: string) {
       (t) => !t.historical && !t.example && (t.item.id || t.key) === id,
     ) ?? (await c.tabFor(id));
   c.patch(tab, {
-    pane: "Swagger UI",
+    pane: isSoap(tab.item) ? "WSDL Web" : "Swagger UI",
     fromPublication: false,
     publicationSection:
       section ?? (tab.item.kind === "request" ? "General" : "Operations"),

@@ -151,6 +151,7 @@ for (const f of [
   "apps/web/public/editor-licenses.txt",
   "apps/web/public/swagger/LICENSE",
   "apps/web/public/swagger/NOTICE",
+  "apps/web/public/swagger/wsdl-LICENSE.txt",
   "apps/web/public/swagger/swagger-ui-bundle.js.LICENSE.txt",
 ])
   cp(src + "/" + f, licenses + "/" + f);

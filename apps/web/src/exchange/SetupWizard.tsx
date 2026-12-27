@@ -1,3 +1,4 @@
+import { WsdlSetup } from "./WsdlBook";
 import { Findings } from "./Findings";
 import { diagnose } from "../../../../common/api/swagger-check";
 import { tr, labelText, quantity, formatMessage } from "../i18n";
@@ -130,8 +131,12 @@ function Requests({
               choose(changeSet(picked, ids, on));
             })}
             {request ? (
-              <strong className={unit.request.method}>
-                {unit.request.method}
+              <strong
+                className={
+                  unit.request.mode === "SOAP" ? "SOAP" : unit.request.method
+                }
+              >
+                {unit.request.mode === "SOAP" ? "SOAP" : unit.request.method}
               </strong>
             ) : (
               <Icon name={unit.kind === "folder" ? "folder" : "box"} />
@@ -845,6 +850,9 @@ function Setup({
 export function SetupWizard({ c, mode }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [data, load] = useState<Data>();
+  const soap =
+    c.library.entries.find((e) => e.id === mode.root)?.settings.protocol ===
+    "SOAP";
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
@@ -861,16 +869,16 @@ export function SetupWizard({ c, mode }: Props) {
         c.setupSwagger("");
         problem(
           e instanceof Error ? e.message : errorMessage(e),
-          tr("Cannot set up Swagger UI"),
+          soap ? tr("Cannot set up WSDL Web") : tr("Cannot set up Swagger UI"),
         );
       });
     return () => {
       live = false;
     };
-  }, [c, mode]);
+  }, [c, mode, soap]);
   return (
     <dialog
-      aria-label={tr("Set up Swagger UI")}
+      aria-label={soap ? tr("Set up WSDL Web") : tr("Set up Swagger UI")}
       className="exchange setup-wizard"
       ref={dialog}
       onCancel={(e) => {
@@ -879,7 +887,25 @@ export function SetupWizard({ c, mode }: Props) {
       }}
     >
       {data ? (
-        <Setup c={c} mode={mode} data={data} busy={busy} setBusy={setBusy} />
+        data.scopeItem.settings.protocol === "SOAP" ? (
+          <WsdlSetup
+            c={c}
+            mode={mode}
+            data={data}
+            busy={busy}
+            setBusy={setBusy}
+            requests={(picked, choose) => (
+              <Requests
+                items={data.items}
+                scope={data.scopeItem}
+                picked={picked}
+                choose={choose}
+              />
+            )}
+          />
+        ) : (
+          <Setup c={c} mode={mode} data={data} busy={busy} setBusy={setBusy} />
+        )
       ) : (
         <header>
           <b>{tr("Loading requests…")}</b>

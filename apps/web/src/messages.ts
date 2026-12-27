@@ -1,5 +1,97 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "Preview WSDL Web": ["Pré-visualizar WSDL Web", "WSDL Web をプレビュー"],
+  "Preview WSDL Web for": [
+    "Pré-visualizar WSDL Web de",
+    "WSDL Web をプレビュー",
+  ],
+  "Set up WSDL Web": ["Configurar WSDL Web", "WSDL Web を設定"],
+  "Export WSDL Web": ["Exportar WSDL Web", "WSDL Web をエクスポート"],
+  "Include in WSDL Web": ["Incluir no WSDL Web", "WSDL Web に含める"],
+  "Cannot preview WSDL Web": [
+    "Não é possível pré-visualizar o WSDL Web",
+    "WSDL Web をプレビューできません",
+  ],
+  "Save WSDL Web changes \u00b7": [
+    "Salvar alterações do WSDL Web ·",
+    "WSDL Web の変更を保存 ·",
+  ],
+  "WSDL Web requires a SOAP collection.": [
+    "O WSDL Web requer uma coleção SOAP.",
+    "WSDL Web には SOAP コレクションが必要です。",
+  ],
+  "Target namespace": ["Namespace de destino", "ターゲット名前空間"],
+  Binding: ["Binding", "バインディング"],
+  Messages: ["Mensagens", "メッセージ"],
+  "Input element": ["Elemento de entrada", "入力要素"],
+  "Output element": ["Elemento de saída", "出力要素"],
+  Faults: ["Falhas SOAP", "フォールト"],
+  "Conflicting XSD declarations.": [
+    "Declarações XSD conflitantes.",
+    "XSD 宣言が競合しています。",
+  ],
+  "Use complete inline XSD schemas without external references.": [
+    "Use esquemas XSD completos sem referências externas.",
+    "外部参照のない完全な XSD スキーマを指定してください。",
+  ],
+  "Enter a public SOAP action without TGAM variables.": [
+    "Informe uma ação SOAP pública sem variáveis do TGAM.",
+    "TGAM 変数を含まない公開用の SOAP アクションを入力してください。",
+  ],
+  "WSDL Web publishes document/literal operations. Review the message elements.":
+    [
+      "O WSDL Web publica operações document/literal. Revise os elementos das mensagens.",
+      "WSDL Web では document/literal 形式で公開されます。メッセージ要素を確認してください。",
+    ],
+  "Check the service name and target namespace.": [
+    "Verifique o nome do serviço e o namespace de destino.",
+    "サービス名とターゲット名前空間を確認してください。",
+  ],
+  "Enter valid XML names for the service, port, binding and operation.": [
+    "Use nomes XML válidos para o serviço, a porta, o binding e a operação.",
+    "サービス、ポート、バインディング、操作には有効な XML 名を入力してください。",
+  ],
+  "The published URL contains credentials or query parameters.": [
+    "A URL publicada contém credenciais ou parâmetros de consulta.",
+    "公開 URL に認証情報またはクエリパラメータが含まれています。",
+  ],
+  "Published endpoint, version or action differs from the request.": [
+    "Endpoint, versão ou ação publicada difere da requisição.",
+    "公開するエンドポイント、バージョン、アクションのいずれかがリクエストと異なります。",
+  ],
+  "Use a distinct binding name for each port.": [
+    "Use um nome de binding diferente por porta.",
+    "ポートごとに異なるバインディング名を指定してください。",
+  ],
+  "Operations on one port must share an endpoint, SOAP version and binding.": [
+    "Operações na mesma porta devem usar o mesmo endpoint, versão SOAP e binding.",
+    "同一ポートの操作ではエンドポイント、SOAP バージョン、バインディングを共通にしてください。",
+  ],
+  "Duplicate operation on this port.": [
+    "Operação duplicada nesta porta.",
+    "このポートに同じ操作があります。",
+  ],
+  "Select a declared XSD element.": [
+    "Selecione um elemento XSD declarado.",
+    "宣言済みの XSD 要素を選択してください。",
+  ],
+  "No output element. This operation will be one-way.": [
+    "Sem elemento de saída. A operação será unidirecional.",
+    "出力要素がないため、一方向の操作になります。",
+  ],
+  "Use unique fault names and define an output element.": [
+    "Use nomes de falha únicos e defina um elemento de saída.",
+    "一意のフォールト名と出力要素を指定してください。",
+  ],
+  "Selected XML examples are included verbatim.": [
+    "Os exemplos XML selecionados serão incluídos na íntegra.",
+    "選択した XML の例はそのまま含まれます。",
+  ],
+  "Include at least one SOAP request.": [
+    "Inclua pelo menos uma requisição SOAP.",
+    "SOAP リクエストを 1 件以上含めてください。",
+  ],
+
   "A local binding shadows a script API. Convert this source manually.": [
     "Uma declaração local oculta uma API de scripts. Converta este código manualmente.",
     "ローカル宣言がスクリプト API と同名です。このコードを手動で変換してください。",
@@ -1340,6 +1432,24 @@ export const messages = {
     "Não é possível formatar esta seleção de forma segura",
     "この選択内容を安全に形式設定することはできません",
   ],
+  "This document exceeds TGAM’s WSDL import limit. Automatic templates may be unavailable.":
+    [
+      "Este documento excede o limite de importação WSDL do TGAM. Os modelos automáticos podem ficar indisponíveis.",
+      "TGAM の WSDL インポート上限を超えています。自動テンプレートを利用できない場合があります。",
+    ],
+  "The published input element differs from the SOAP body.": [
+    "O elemento de entrada publicado difere do corpo SOAP.",
+    "公開する入力要素が SOAP 本文と異なります。",
+  ],
+  "Cannot set up WSDL Web": [
+    "Não foi possível configurar o WSDL Web",
+    "WSDL Web を設定できません",
+  ],
+  Input: ["Entrada", "入力"],
+  "HTTP headers": ["Cabeçalhos HTTP", "HTTP ヘッダー"],
+  "Use request": ["Usar requisição", "リクエストを使用"],
+  "Schemas and WSDL": ["Esquemas e WSDL", "スキーマと WSDL"],
+  "Endpoint and headers": ["Endpoint e cabeçalhos", "エンドポイントとヘッダー"],
   "Cannot set up Swagger UI": [
     "Não é possível configurar o Swagger UI",
     "Swagger UIの設定ができません",

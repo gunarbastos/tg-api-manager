@@ -30,7 +30,10 @@ import { Template } from "./edit/Template";
 import { Code } from "./edit/Code";
 import { labelText, tr } from "./i18n";
 
-type Change = (patch: Partial<Definition>) => void;
+type Change = (
+  patch: Partial<Definition>,
+  publication?: import("../../../common/api/interchange").WsdlPublication,
+) => void;
 
 export function startSoap(d: Definition, fresh: boolean): Partial<Definition> {
   let version = d.soap?.version ?? "1.2";
@@ -456,16 +459,22 @@ function WsdlDialog({
         ...newItem(
           "request",
           parents.size === 1 ? (scoped[0]?.parent ?? item.id) : item.id,
-          fresh.soap.contract?.operation ?? "SOAP",
+          fresh.soap.contract.operation,
         ),
         id: crypto.randomUUID(),
         position: snapshot.items.length + changes.length,
       };
-      if (fresh.soap.contract)
-        changes.push({
-          ...unit,
-          request: compareOperation(unit.request, fresh.soap.contract).request,
-        });
+      changes.push({
+        ...unit,
+        settings: {
+          ...unit.settings,
+          book: {
+            ...unit.settings.book,
+            wsdl: { ...fresh.wsdl, ...unit.settings.book?.wsdl },
+          },
+        },
+        request: compareOperation(unit.request, fresh.soap.contract).request,
+      });
     }
     await c.call("/exchange", {
       version: snapshot.version,
@@ -774,12 +783,15 @@ function WsdlDialog({
                 return;
               }
               if (!draft || !port) return;
-              change({
-                ...editUrl(d, port.address),
-                method: "POST",
-                body: draft.body,
-                soap: { ...d.soap, ...draft.soap },
-              });
+              change(
+                {
+                  ...editUrl(d, port.address),
+                  method: "POST",
+                  body: draft.body,
+                  soap: { ...d.soap, ...draft.soap },
+                },
+                draft.wsdl,
+              );
               close();
             }}
           >

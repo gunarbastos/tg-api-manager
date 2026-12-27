@@ -2,7 +2,7 @@
 
 ## Compose and send
 
-Select **SOAP** when creating a collection. Existing collections use REST. Folders and requests keep the protocol of their collection, including when moved, copied or imported. Swagger UI and OpenAPI publication are REST features. Use **Docs** for internal notes and the **SOAP** tab for the service contract. A version on a collection or folder supplies the initial value for new requests.
+Select **SOAP** when creating a collection. Existing collections use REST. Folders and requests keep the protocol of their collection, including when moved, copied or imported. Swagger UI and OpenAPI publication are REST features. Use **Docs** for internal notes, **SOAP** for the service contract and **WSDL Web** for public documentation. A version on a collection or folder supplies the initial value for new requests.
 
 A new SOAP request starts with POST and an envelope. **Body** offers three views of the same document. **Full XML** includes the envelope and SOAP headers. **Body XML** keeps the surrounding source intact. **Form** edits elements and attributes, including optional and repeated fields from imported schemas. Removing an element, leaving it empty and setting `xsi:nil` produce different XML. Use Full XML for mixed content or malformed input.
 
@@ -26,6 +26,18 @@ Only the browser, Desktop or Local Connector retrieves descriptions. Redirects a
 Choose a service, port, operation and template. Review the endpoint, action and generated XML before applying. Inherited request credentials and scripts can apply to the new endpoint. TGAM handles WSDL 1.1 and 2.0 SOAP HTTP bindings. Document and RPC templates, including encoded RPC, may require edits for service-specific arrays, derived types and policy requirements. Inspect the operation warnings. **Validate XML** checks body elements against saved schemas locally. Validation is advisory.
 
 The saved request contains operation metadata, selected schema declarations and a baseline. The original WSDL and retrieval credentials are discarded. To refresh several operations, open **From WSDL** on their collection or folder. Supply the updated documents, review conflicts and select operations. A local change to the URL, action, version or body preserves that entire field. A missing operation is removed only if selected for removal. The import history supports undo. On a single request **Replace URL and envelope** explicitly replaces the draft template.
+
+## Publish WSDL Web
+
+Open **WSDL Web** on a SOAP collection, folder or request. **Set up WSDL Web** proposes operations, endpoints, actions and inline XSD from the request and saved examples. Review the proposed fields, replace any TGAM variables in public endpoints and actions, then choose **Apply to drafts**. Review inferred types, namespaces, optional fields and repetition before saving. A sample cannot establish the complete schema.
+
+Include the request and its parent folders and collection. The collection supplies the service name and target namespace. Set shared port, binding, endpoint, SOAP version and Try it out settings on a parent. A request can override those settings. Give each port its own binding name. Operations on a port share the same endpoint and SOAP version.
+
+In **Messages**, use `{urn:shop}Lookup` for a qualified element or `{}Lookup` for an unqualified one. A bare name uses the service namespace. Leave output empty for a one-way operation. Enter one fault per line, such as `UnknownProduct {urn:shop}ProductFault`. Define the elements in **Schemas** with complete inline XSD. Publication generates WSDL 1.1 document/literal operations. Review RPC, encoded or multipart contracts before publishing.
+
+**Preview WSDL Web** opens the collection and focuses the selected operation. Review warnings and inspect public examples. The WSDL contains selected XML bodies, including any credentials in those bodies, and uses the public copy when present. The authentication field is a public description. Try it out starts disabled. In TGAM, review the destination and send through the active execution host. The preview uses the public XML and headers entered there.
+
+Export **WSDL** for the contract or **WSDL Web ZIP** for a standalone viewer. Extract the ZIP and open `index.html` offline. Try it out sends directly from that browser and requires network access and the service’s cross-origin permissions. Import `service.wsdl` to populate the WSDL Web fields, including published examples and Try it out settings in TGAM extensions.
 
 ## Message security and attachments
 

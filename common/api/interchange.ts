@@ -51,7 +51,26 @@ export interface Publication {
   schemes?: string;
   tagDefinitions?: string;
 }
+export interface WsdlPublication {
+  included?: boolean;
+  tryIt?: boolean;
+  service?: string;
+  namespace?: string;
+  description?: string;
+  port?: string;
+  binding?: string;
+  endpoint?: string;
+  version?: string;
+  operation?: string;
+  action?: string;
+  authentication?: string;
+  input?: string;
+  output?: string;
+  faults?: string;
+  schemas?: string;
+}
 export interface Book {
+  wsdl?: WsdlPublication;
   assets?: Record<string, import("./images.js").Picture>;
   docs?: string;
   examples?: Example[];

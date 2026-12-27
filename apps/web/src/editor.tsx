@@ -1,3 +1,4 @@
+import { WsdlBook } from "./exchange/WsdlBook";
 import { SoapImport, SoapOptions, SoapSecurity } from "./SoapBody";
 import { CookieManager } from "./CookieManager";
 import { Routing } from "./Connections";
@@ -123,14 +124,17 @@ export function Editor({
     workspace = item.kind === "workspace",
     container = ["collection", "folder"].includes(item.kind);
   const soap = isSoap(item);
-  const root = !soap && (request || container) ? rootOf(c, item) : "";
+  const previewLabel = soap ? tr("Preview WSDL Web") : tr("Preview Swagger UI");
+  const root = request || container ? rootOf(c, item) : "";
   const review = useLiveFindings(
     c,
     t,
     !t.preview &&
       !t.historical &&
       !t.example &&
-      (t.pane === "Swagger UI" || (request && s.book?.publish?.included))
+      (t.pane === "Swagger UI" ||
+        t.pane === "WSDL Web" ||
+        (request && (s.book?.wsdl ?? s.book?.publish)?.included))
       ? root
       : "",
   );
@@ -356,7 +360,7 @@ export function Editor({
   if (item.kind !== "environment") tabs.push("Scripts");
   if (request) tabs.push("Examples");
   if (item.kind !== "environment")
-    tabs.push("Docs", soap ? "SOAP" : "Swagger UI");
+    tabs.push("Docs", ...(soap ? ["SOAP", "WSDL Web"] : ["Swagger UI"]));
   return (
     <div className="editor" data-tab-id={t.key}>
       {t.filePrompt && (
@@ -438,8 +442,8 @@ export function Editor({
         {root && !request && item.id && (
           <button
             className="setup-api"
-            title={tr("Set up Swagger UI")}
-            aria-label={tr("Set up Swagger UI")}
+            title={soap ? tr("Set up WSDL Web") : tr("Set up Swagger UI")}
+            aria-label={soap ? tr("Set up WSDL Web") : tr("Set up Swagger UI")}
             onClick={() => {
               c.setupSwagger(root, item.id);
             }}
@@ -451,8 +455,8 @@ export function Editor({
         {root && (
           <button
             className="preview-api"
-            title={tr("Preview Swagger UI")}
-            aria-label={tr("Preview Swagger UI")}
+            title={previewLabel}
+            aria-label={previewLabel}
             onClick={() => {
               openPreview(
                 c,
@@ -463,8 +467,8 @@ export function Editor({
               );
             }}
           >
-            <Icon name="swagger" />
-            <span>{tr("Preview Swagger UI")}</span>
+            <Icon name={soap ? "code" : "swagger"} />
+            <span>{previewLabel}</span>
           </button>
         )}
         {(request || container || workspace) && item.id && (
@@ -490,7 +494,9 @@ export function Editor({
             }
             title={
               related.length
-                ? tr("Save Swagger UI changes ·") +
+                ? (soap
+                    ? tr("Save WSDL Web changes ·")
+                    : tr("Save Swagger UI changes ·")) +
                   " " +
                   related.map((x) => x.item.name).join(", ")
                 : undefined
@@ -546,8 +552,14 @@ export function Editor({
                       delete next.protocol;
                       delete next.soapVersion;
                     }
+                    if (next.book) {
+                      next.book = { ...next.book };
+                      delete next.book.publish;
+                      delete next.book.wsdl;
+                    }
                     c.edit(t, { settings: next });
-                    if (["SOAP", "Swagger UI"].includes(t.pane)) pane("Docs");
+                    if (["SOAP", "WSDL Web", "Swagger UI"].includes(t.pane))
+                      pane("Docs");
                   }}
                 >
                   <option>{"REST"}</option>
@@ -676,7 +688,23 @@ export function Editor({
               {soap &&
                 t.pane === "SOAP" &&
                 (request ? (
-                  <SoapOptions d={d} change={change} />
+                  <SoapOptions
+                    d={d}
+                    change={(patch, wsdl) => {
+                      if (wsdl)
+                        c.edit(t, {
+                          request: { ...d, ...patch },
+                          settings: {
+                            ...s,
+                            book: {
+                              ...s.book,
+                              wsdl: { ...wsdl, ...s.book?.wsdl },
+                            },
+                          },
+                        });
+                      else change(patch);
+                    }}
+                  />
                 ) : (
                   <>
                     <SoapImport c={c} item={item} />
@@ -700,6 +728,12 @@ export function Editor({
                     </label>
                   </>
                 ))}
+              {soap && t.pane === "WSDL Web" && (
+                <>
+                  {review.field}
+                  <WsdlBook c={c} t={t} parents={parents} />
+                </>
+              )}
               {!soap && t.pane === "Swagger UI" && review.field}
               {(t.pane === "Docs" || (!soap && t.pane === "Swagger UI")) && (
                 <Documentation key={t.pane} c={c} t={t} parents={parents} />

@@ -2586,6 +2586,144 @@ test("WSDL exchange creates SOAP containers with no Swagger publication", async 
   assert.equal(planned.output.changes.length, 5);
 });
 
+test("WSDL Web publishes both SOAP versions and round-trips public documentation", async () => {
+  const { sampleWsdl } = await import("../dist/api/apps/api/src/soap-lab.js");
+  const { items } = read(
+    [{ name: "store.wsdl", content: sampleWsdl("https://store.test") }],
+    defaults,
+  );
+  const snapshot = { version: 0, items, links: [] };
+  const ids = new Set(items.map((i) => i.id));
+  const root = items[0];
+  root.settings.book.wsdl.description = "Store & catalogue";
+  items[1].settings.book.wsdl.description = "Primary";
+  const req = items[2];
+  const book = req.settings.book;
+  assert.equal(book.wsdl.input, "{urn:tgam:lab}Lookup");
+  assert.equal(book.wsdl.output, "{urn:tgam:lab}Product");
+  Object.assign(book.wsdl, {
+    tryIt: true,
+    description: "Look <up>",
+    authentication: "Token",
+    faults: "Failure {urn:tgam:lab}Product",
+  });
+  req.request.body = "PRIVATE ENVELOPE";
+  book.examples = [
+    {
+      id: "1",
+      name: "Sample",
+      description: "Public description",
+      publication: "Full",
+      input: { request: req.request, headers: [] },
+      publicInput: {
+        request: { ...req.request, body: "<example/>" },
+        headers: [],
+      },
+      output: { status: 500, body: "<fault/>", headers: [], reason: "" },
+    },
+    { id: "2", name: "PRIVATE EXAMPLE", publication: "None" },
+  ];
+  const file = generate(snapshot, ids, { ...initial, format: "WSDL" });
+  assert.doesNotMatch(file.source, /PRIVATE/);
+  assert.match(file.source, /soap12:binding/);
+  assert.equal(file.operations.length, 2);
+  assert.equal(
+    generate(snapshot, ids, { ...initial, format: "WSDL Web ZIP" }).source,
+    file.source,
+  );
+  const next = read(
+    [{ name: "roundtrip.wsdl", content: file.source }],
+    defaults,
+  );
+  assert.equal(next.items.length, 5, JSON.stringify(next.issues));
+  assert.equal(
+    next.items[0].settings.book.wsdl.description,
+    "Store & catalogue",
+  );
+  assert.equal(next.items[1].settings.book.wsdl.description, "Primary");
+  const restored = next.items[2].settings.book;
+  for (const k of [
+    "description",
+    "authentication",
+    "faults",
+    "tryIt",
+    "action",
+    "operation",
+    "input",
+    "output",
+  ])
+    assert.equal(restored.wsdl[k], book.wsdl[k], k);
+  assert.equal(restored.examples.length, 1);
+  assert.equal(restored.examples[0].input.request.body, "<example/>");
+  assert.equal(restored.examples[0].output.status, 500);
+  assert.equal(restored.examples[0].output.body, "<fault/>");
+  assert.equal(restored.examples[0].description, "Public description");
+  items[1].settings.book.wsdl.included = false;
+  const single = generate(snapshot, ids, { ...initial, format: "WSDL" });
+  assert.equal(single.operations.length, 1);
+  assert.doesNotMatch(single.source, /example|Primary/);
+});
+
+test("WSDL Web setup infers a contract from SOAP structure, reports conflicts and respects exclusions", async () => {
+  const { suggestWsdl, publishWsdl } =
+    await import("../dist/api/common/api/wsdl-publication.js");
+  const { envelope } = await import("../dist/api/common/api/soap.js");
+  const root = {
+    ...newItem("collection", null, "Shop"),
+    id: "shop",
+    position: 0,
+  };
+  root.settings.protocol = "SOAP";
+  root.settings.book = { wsdl: { included: true } };
+  const req = {
+    ...newItem("request", "shop", "Create"),
+    id: "op",
+    position: 1,
+  };
+  const xml = (body) => envelope("1.1", body);
+  Object.assign(req.request, {
+    mode: "SOAP",
+    soap: { version: "1.1", action: "urn:create" },
+    body: xml(
+      '<Order xmlns="urn:shop"><product>PRIVATE</product><product>two</product></Order>',
+    ),
+  });
+  req.settings.book = {
+    examples: ["<Receipt/>", "<Fault><detail><Invalid/></detail></Fault>"].map(
+      (body) => ({ publication: "None", output: { body: xml(body) } }),
+    ),
+  };
+  const values = suggestWsdl(req);
+  assert.equal(values.input, "{urn:shop}Order");
+  assert.equal(values.output, "{}Receipt");
+  assert.equal(values.faults, "Invalid {}Invalid");
+  assert.match(values.schemas, /maxOccurs="unbounded"/);
+  req.settings.book.wsdl = {
+    ...values,
+    endpoint: "https://store.test",
+    included: true,
+  };
+  const compile = (...more) => publishWsdl([root, req, ...more], root.id);
+  assert.doesNotMatch(compile().data, /PRIVATE/);
+  assert.deepEqual(
+    compile().diagnostics.filter((d) => d.severity === "error"),
+    [],
+  );
+  assert.ok(
+    compile({ ...req, id: "duplicate" }).diagnostics.some((d) =>
+      /Duplicate operation/.test(d.message),
+    ),
+  );
+  req.settings.book.wsdl.schemas = "<bad>";
+  assert.ok(
+    compile().diagnostics.some(
+      (d) => d.section === "Schemas" && d.severity === "error",
+    ),
+  );
+  root.settings.book.wsdl.included = false;
+  assert.equal(compile().operations.length, 0);
+});
+
 test("browser WSDL retrieval is direct, bounded, credential-isolated and never retried on the API", async (t) => {
   const { retrieve } = await load("../wsdl-client");
   const target = "https://example.test/private?wsdl";

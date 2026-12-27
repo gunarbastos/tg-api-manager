@@ -13,6 +13,7 @@ export interface SwaggerPreview extends Pick<
   "assets" | "embedded" | "operations" | "issues" | "diagnostics"
 > {
   review: import("./Findings").ReviewData;
+  wsdl?: boolean;
   root: string;
   focus: string;
   title: string;
@@ -29,10 +30,11 @@ export function preparePreview(
   saved: boolean,
 ): SwaggerPreview {
   const rows = branch(s.items, root);
+  const wsdl = s.items.find((u) => u.id === root)?.settings.protocol === "SOAP";
   const out = compileDocument(
     s,
     new Set([root, ...rows.map((r) => r.unit.id)]),
-    { ...initial, format: "OpenAPI 3.2.0" },
+    { ...initial, format: wsdl ? "WSDL" : "OpenAPI 3.2.0" },
   );
   const { data, assets, embedded, operations, issues } = out;
   return {
@@ -47,9 +49,10 @@ export function preparePreview(
     diagnostics: out.diagnostics,
     root,
     focus,
-    title: title + " · Swagger UI",
+    wsdl,
+    title: title + (wsdl ? " · WSDL Web" : " · Swagger UI"),
     key: crypto.randomUUID(),
-    data: forPreview(data, assets),
+    data: wsdl ? data : forPreview(data, assets),
     saved,
     assets,
     embedded,
@@ -85,6 +88,7 @@ export function openPreview(
       return;
     }
     const rows = branch(s.items, root);
+    const soap = api.settings.protocol === "SOAP";
     let info: SwaggerPreview;
     try {
       info = preparePreview(s, root, api.name, focus, saved || !drafts.length);
@@ -95,7 +99,7 @@ export function openPreview(
         ({ unit, blocked }) =>
           unit.kind === "request" &&
           !blocked &&
-          unit.settings.book?.publish?.included,
+          (unit.settings.book?.wsdl ?? unit.settings.book?.publish)?.included,
       );
       const setup = () => {
         c.setupSwagger(root, scope, target?.id ?? focus);
@@ -106,21 +110,28 @@ export function openPreview(
 
       if (
         await decide({
-          title: tr("Cannot preview Swagger UI"),
+          title: soap
+            ? tr("Cannot preview WSDL Web")
+            : tr("Cannot preview Swagger UI"),
           message: empty
             ? tr("No requests are included in") + " " + api.name + "."
             : message,
           cancel: tr("Close"),
           alternative: empty
             ? { label: "Review operations", action: review }
-            : { label: "Set up Swagger UI", action: setup },
+            : {
+                label: soap ? "Set up WSDL Web" : "Set up Swagger UI",
+                action: setup,
+              },
           accept:
             target?.section === "Parameters"
               ? tr("Edit parameters")
               : target
                 ? tr("Edit path")
                 : empty
-                  ? tr("Set up Swagger UI")
+                  ? soap
+                    ? tr("Set up WSDL Web")
+                    : tr("Set up Swagger UI")
                   : tr("Review operations"),
         })
       ) {

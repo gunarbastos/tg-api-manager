@@ -11,7 +11,7 @@
     "release:qa": "node tools/release/verify.ts qa",
     "build": "npm run scripts:build && npm run build:api && npm run build:web",
     "build:api": "node tools/build-validators.mjs && tsc -p apps/api/tsconfig.json && node tools/copy-api-assets.mjs",
-    "docs:build": "node tools/build-validators.mjs && node tools/swagger.mjs && node tools/release/docs.ts",
+    "docs:build": "node tools/build-validators.mjs && node tools/swagger.mjs && node tools/release/wsdl-web.ts && node tools/release/docs.ts",
     "build:web": "bash tools/build-xsd.sh && npm run docs:build && vite build --config apps/web/vite.config.ts",
     "start:api": "node dist/api/apps/api/src/server.js",
     "dev:api": "npm run scripts:build && npm run build:api && npm run start:api",
@@ -97,6 +97,7 @@
     "semver": "7.8.6",
     "tar-stream": "3.3.0",
     "tough-cookie": "6.1.1",
+    "wsdl-web": "0.10.1",
     "xpath": "0.1.0",
     "yaml": "2.9.1"
   },

@@ -54,6 +54,7 @@ function prepare(
   choices: Decisions,
 ) {
   const publishing =
+    settings.format.startsWith("WSDL") ||
     settings.format.startsWith("OpenAPI") ||
     settings.format === "Swagger UI ZIP";
   const canExtract = !publishing && !settings.omit.includes("Variables");
@@ -100,7 +101,9 @@ export function ExportFlow({
   );
   const available = soap
     ? formats.filter((f) => !f.startsWith("OpenAPI") && f !== "Swagger UI ZIP")
-    : formats;
+    : mode.id
+      ? formats.filter((f) => !f.startsWith("WSDL"))
+      : formats;
   const tree = useMemo(() => exportTree(items), [items]);
   const [picked, mark] = useState(() => {
     if (!mode.id)
@@ -133,11 +136,14 @@ export function ExportFlow({
   });
   const [base, configure] = useState<ExportOptions>({
     ...initial,
-    format: soap
-      ? nativeFormat
-      : mode.view === "ZIP"
-        ? "Swagger UI ZIP"
-        : account.format,
+    format:
+      mode.view === "ZIP"
+        ? soap
+          ? "WSDL Web ZIP"
+          : "Swagger UI ZIP"
+        : available.some((f) => f === account.format)
+          ? account.format
+          : nativeFormat,
   });
   const selected = useMemo(() => {
     if (!base.omit.includes("OAuth")) return picked;
@@ -275,6 +281,7 @@ export function ExportFlow({
       [...selected].filter((id) => !changes.omitted.has(id)),
     );
     const publishing =
+      options.format.startsWith("WSDL") ||
       options.format.startsWith("OpenAPI") ||
       options.format === "Swagger UI ZIP";
     try {
@@ -378,6 +385,7 @@ export function ExportFlow({
     items.find((u) => u.kind === "collection" && parents?.has(u.id));
   const [applied, setApplied] = useState(false);
   const publishing =
+    settings.format.startsWith("WSDL") ||
     settings.format.startsWith("OpenAPI") ||
     settings.format === "Swagger UI ZIP";
   const warnings = exportWarnings(
@@ -484,6 +492,7 @@ export function ExportFlow({
               assets,
               settings.format === "Swagger UI ZIP",
               exported.yaml,
+              settings.format === "WSDL Web ZIP",
             )
           : source,
       )
@@ -497,7 +506,9 @@ export function ExportFlow({
           {reviewing
             ? tr("Review export")
             : mode.view === "ZIP"
-              ? tr("Export Swagger UI")
+              ? soap
+                ? tr("Export WSDL Web")
+                : tr("Export Swagger UI")
               : tr("Export")}
         </b>
         <span>{reviewing ? tr("2 of 2") : tr("1 of 2")}</span>
@@ -519,7 +530,9 @@ export function ExportFlow({
                 {select(settings.format, available, (v) => {
                   const format = v as ExportOptions["format"];
                   const publishing =
-                    format.startsWith("OpenAPI") || format === "Swagger UI ZIP";
+                    format.startsWith("WSDL") ||
+                    format.startsWith("OpenAPI") ||
+                    format === "Swagger UI ZIP";
                   const next = new Set(picked);
                   for (const item of items)
                     if (item.settings.model) {
@@ -562,43 +575,43 @@ export function ExportFlow({
                 check("Include Secure values", !!settings.secure, (secure) => {
                   exportOptions({ secure });
                 })}
-              {!settings.format.startsWith("OpenAPI") &&
-                settings.format !== "Swagger UI ZIP" && (
-                  <>
-                    {(snapshot.owner ||
-                      items.some((i) => i.personal && selected.has(i.id))) &&
-                      check(
-                        "Include Secure values",
-                        !!settings.secure,
-                        (secure) => {
-                          exportOptions({ secure });
-                        },
-                      )}
-                    {(settings.format === nativeFormat ||
-                      settings.format.endsWith("Environment")) &&
-                      check(
-                        "Include my personal overrides",
-                        !!settings.overrides,
-                        (overrides) => {
-                          exportOptions({ overrides });
-                        },
-                      )}
-                  </>
-                )}
-              {settings.format !== nativeFormat && (
-                <label>
-                  {tr("JSON comments")}{" "}
-                  {select(
-                    settings.comments ?? "Source",
-                    ["Source", "Effective"],
-                    (v) => {
-                      exportOptions({
-                        comments: v === "Effective" ? "Effective" : "Source",
-                      });
-                    },
-                  )}
-                </label>
+              {!publishing && (
+                <>
+                  {(snapshot.owner ||
+                    items.some((i) => i.personal && selected.has(i.id))) &&
+                    check(
+                      "Include Secure values",
+                      !!settings.secure,
+                      (secure) => {
+                        exportOptions({ secure });
+                      },
+                    )}
+                  {(settings.format === nativeFormat ||
+                    settings.format.endsWith("Environment")) &&
+                    check(
+                      "Include my personal overrides",
+                      !!settings.overrides,
+                      (overrides) => {
+                        exportOptions({ overrides });
+                      },
+                    )}
+                </>
               )}
+              {settings.format !== nativeFormat &&
+                !settings.format.startsWith("WSDL") && (
+                  <label>
+                    {tr("JSON comments")}{" "}
+                    {select(
+                      settings.comments ?? "Source",
+                      ["Source", "Effective"],
+                      (v) => {
+                        exportOptions({
+                          comments: v === "Effective" ? "Effective" : "Source",
+                        });
+                      },
+                    )}
+                  </label>
+                )}
               {settings.format.startsWith("OpenAPI") &&
                 check(
                   "Include image files (ZIP)",
@@ -611,97 +624,96 @@ export function ExportFlow({
                 check("YAML", settings.yaml, (yaml) => {
                   exportOptions({ yaml });
                 })}
-              {!settings.format.startsWith("OpenAPI") &&
-                settings.format !== "Swagger UI ZIP" && (
-                  <>
-                    <label>
-                      {tr("Structure")}
-                      {select(
-                        settings.strategy,
-                        ["Preserve hierarchy", "Flatten"],
-                        (strategy) => {
-                          exportOptions({ strategy });
-                        },
-                      )}
-                    </label>
-                    {settings.format !== nativeFormat && (
-                      <>
-                        <label>
-                          {tr("OAuth registration")}
-                          {select(
-                            settings.registration,
-                            ["", "Web", "Desktop"],
-                            (registration) => {
-                              exportOptions({ registration });
-                            },
-                          )}
-                        </label>
-                        {vendorCollection && (
-                          <>
-                            <label className="pick">
-                              <input
-                                type="checkbox"
-                                ref={(el) => {
-                                  if (el)
-                                    el.indeterminate =
-                                      translating > 0 &&
-                                      translating < translationRoots.length;
-                                }}
-                                checked={!!settings.translate}
-                                disabled={
-                                  busy ||
-                                  !translationRoots.length ||
-                                  settings.omit.includes("Scripts")
-                                }
-                                onChange={(e) => {
-                                  toggleTranslation(e.target.checked);
-                                }}
-                              />
-                              {tr("Translate scripts")}
-                            </label>
-                            {banner && !settings.omit.includes("Scripts") && (
-                              <aside className="translation-note">
-                                {tr(
-                                  "Script translation is best effort. Some expressions may need manual changes.",
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label={tr("Dismiss")}
-                                  onClick={() => {
-                                    setBanner(false);
-                                    void muteWarning("warnTranslation");
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              </aside>
-                            )}
-                          </>
-                        )}
-                      </>
+              {!publishing && (
+                <>
+                  <label>
+                    {tr("Structure")}
+                    {select(
+                      settings.strategy,
+                      ["Preserve hierarchy", "Flatten"],
+                      (strategy) => {
+                        exportOptions({ strategy });
+                      },
                     )}
-                    <h3>{tr("Exclude")}</h3>
-                    {[
-                      "Variables",
-                      "Scripts",
-                      "OAuth",
-                      "Schemas",
-                      "Internal docs",
-                      "Examples",
-                      "Publication",
-                    ].map((x) => (
-                      <div key={x}>
-                        {check(x, settings.omit.includes(x), (on) => {
-                          exportOptions({
-                            omit: on
-                              ? [...settings.omit, x]
-                              : settings.omit.filter((y) => y !== x),
-                          });
-                        })}
-                      </div>
-                    ))}
-                  </>
-                )}
+                  </label>
+                  {settings.format !== nativeFormat && (
+                    <>
+                      <label>
+                        {tr("OAuth registration")}
+                        {select(
+                          settings.registration,
+                          ["", "Web", "Desktop"],
+                          (registration) => {
+                            exportOptions({ registration });
+                          },
+                        )}
+                      </label>
+                      {vendorCollection && (
+                        <>
+                          <label className="pick">
+                            <input
+                              type="checkbox"
+                              ref={(el) => {
+                                if (el)
+                                  el.indeterminate =
+                                    translating > 0 &&
+                                    translating < translationRoots.length;
+                              }}
+                              checked={!!settings.translate}
+                              disabled={
+                                busy ||
+                                !translationRoots.length ||
+                                settings.omit.includes("Scripts")
+                              }
+                              onChange={(e) => {
+                                toggleTranslation(e.target.checked);
+                              }}
+                            />
+                            {tr("Translate scripts")}
+                          </label>
+                          {banner && !settings.omit.includes("Scripts") && (
+                            <aside className="translation-note">
+                              {tr(
+                                "Script translation is best effort. Some expressions may need manual changes.",
+                              )}
+                              <button
+                                type="button"
+                                aria-label={tr("Dismiss")}
+                                onClick={() => {
+                                  setBanner(false);
+                                  void muteWarning("warnTranslation");
+                                }}
+                              >
+                                ×
+                              </button>
+                            </aside>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+                  <h3>{tr("Exclude")}</h3>
+                  {[
+                    "Variables",
+                    "Scripts",
+                    "OAuth",
+                    "Schemas",
+                    "Internal docs",
+                    "Examples",
+                    "Publication",
+                  ].map((x) => (
+                    <div key={x}>
+                      {check(x, settings.omit.includes(x), (on) => {
+                        exportOptions({
+                          omit: on
+                            ? [...settings.omit, x]
+                            : settings.omit.filter((y) => y !== x),
+                        });
+                      })}
+                    </div>
+                  ))}
+                </>
+              )}
             </details>
           </div>
           <div className="tree-pane">
@@ -844,7 +856,13 @@ export function ExportFlow({
               <Code
                 label={tr("Export preview")}
                 value={result.exported.source}
-                lang={result.exported.yaml ? "YAML" : "JSON"}
+                lang={
+                  settings.format.startsWith("WSDL")
+                    ? "XML"
+                    : result.exported.yaml
+                      ? "YAML"
+                      : "JSON"
+                }
               />
             )}
             {view === "Images" && (

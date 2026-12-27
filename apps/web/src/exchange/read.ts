@@ -51,6 +51,13 @@ export function read(
         key,
       );
       root.settings.protocol = "SOAP";
+      root.settings.book = {
+        wsdl: {
+          service: root.name,
+          namespace: service.name.split(" · ")[1] ?? "",
+          included: true,
+        },
+      };
       append(b, root);
       for (const port of service.ports) {
         const base = key + "/" + port.name;
@@ -60,6 +67,9 @@ export function read(
         }
         const folder = unit("folder", port.name, root.id, base);
         folder.settings.protocol = "SOAP";
+        folder.settings.book = {
+          wsdl: { port: port.name, endpoint: port.address, included: true },
+        };
         append(b, folder);
         for (const op of port.operations) {
           try {
@@ -70,6 +80,30 @@ export function read(
               folder.id,
               base + "/" + op.name,
             );
+            const {
+              service: serviceName,
+              port: portName,
+              namespace,
+              endpoint,
+              binding,
+              version,
+              ...operation
+            } = draft.wsdl;
+            root.settings.book.wsdl = {
+              ...root.settings.book.wsdl,
+              service: serviceName,
+              description: draft.serviceDescription,
+              namespace,
+            };
+            folder.settings.book.wsdl = {
+              ...folder.settings.book.wsdl,
+              port: portName,
+              description: draft.portDescription,
+              endpoint,
+              binding,
+              version,
+            };
+            request.settings.book = { wsdl: { ...operation, included: true } };
             request.request = {
               ...editUrl(request.request, port.address),
               method: "POST",
@@ -77,6 +111,49 @@ export function read(
               body: draft.body,
               soap: draft.soap,
             };
+            if (draft.examples.length) {
+              request.settings.book.examples = [];
+              for (const example of draft.examples) {
+                const { name, description, input, output, status } = example;
+                if (input == null && output == null) continue;
+                request.settings.book.examples.push({
+                  id: crypto.randomUUID(),
+                  name,
+                  description,
+                  publication:
+                    input == null
+                      ? "Response Only"
+                      : output == null
+                        ? "Request Only"
+                        : "Full",
+                  ...(input != null
+                    ? {
+                        input: {
+                          request: {
+                            ...request.request,
+                            soap: {
+                              version: draft.soap.version,
+                              action: draft.soap.action,
+                            },
+                            body: input,
+                          },
+                          headers: [],
+                        },
+                      }
+                    : {}),
+                  ...(output != null
+                    ? {
+                        output: {
+                          status: Number.isInteger(status) ? status : 200,
+                          reason: "",
+                          headers: [],
+                          body: output,
+                        },
+                      }
+                    : {}),
+                });
+              }
+            }
             budget -= JSON.stringify(request).length;
             if (budget < 0)
               throw Error("WSDL and schemas exceed the import limit.");

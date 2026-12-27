@@ -411,7 +411,10 @@ export function setupData(
   );
   const scopeItem = base.items.find((x) => x.id === scope);
   if (!scopeItem) throw Error("This folder or API is no longer available.");
-  const plans = proposals(base.items, root, scope);
+  const plans =
+    scopeItem.settings.protocol === "SOAP"
+      ? []
+      : proposals(base.items, root, scope);
   for (const p of plans)
     if (drafts.some((t) => t.example && t.item.id === p.unit.id)) {
       p.changes = p.changes.filter((x) => !x.example && x.area !== "Responses");

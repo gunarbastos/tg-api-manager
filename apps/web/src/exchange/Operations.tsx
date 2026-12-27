@@ -59,7 +59,9 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
   const requests = rows.filter((r) => r.unit.kind === "request");
   const count = requests.filter(
     (r) =>
-      !parent?.blocked && !r.blocked && r.unit.settings.book?.publish?.included,
+      !parent?.blocked &&
+      !r.blocked &&
+      (r.unit.settings.book?.wsdl ?? r.unit.settings.book?.publish)?.included,
   ).length;
   function toggle(id: string, included: boolean) {
     setBusy(true);
@@ -80,7 +82,9 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
       unit.kind === "request"
         ? [unit]
         : [unit, ...branch(items, unit.id).map((r) => r.unit)];
-    const n = group.filter((u) => u.settings.book?.publish?.included).length;
+    const n = group.filter(
+      (u) => (u.settings.book?.wsdl ?? u.settings.book?.publish)?.included,
+    ).length;
     return (
       <input
         aria-label={tr("Include") + " " + unit.name}
@@ -115,7 +119,8 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
       </div>
       {rows.map(({ unit, depth, blocked, prefix }) => {
         const pub = unit.settings.book?.publish;
-        const included = !!pub?.included;
+        const soap = unit.settings.book?.wsdl;
+        const included = !!(soap ?? pub)?.included;
         const excluded = parent?.blocked || blocked;
         const examples =
           unit.settings.book?.examples?.filter((e) => e.publication !== "None")
@@ -138,14 +143,19 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
               }}
             >
               {request ? (
-                <strong className={unit.request.method}>
-                  {unit.request.method}
+                <strong
+                  className={
+                    unit.request.mode === "SOAP" ? "SOAP" : unit.request.method
+                  }
+                >
+                  {unit.request.mode === "SOAP" ? "SOAP" : unit.request.method}
                 </strong>
               ) : (
                 <Icon name="folder" />
               )}
               <span>
                 {unit.name}
+                {soap?.operation && <code>{soap.operation}</code>}
                 {request && pub?.path && <code>{prefix + pub.path}</code>}
               </span>
               <small>
@@ -153,7 +163,7 @@ export function Operations({ c, t }: { c: Client; t: Tab }) {
                   ? tr("Excluded by") + " " + excluded
                   : !included
                     ? tr("Excluded")
-                    : request && !pub.path
+                    : request && !soap && !pub?.path
                       ? tr("Missing public path")
                       : examples
                         ? String(examples) +

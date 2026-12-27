@@ -1,5 +1,5 @@
 import { Findings } from "./Findings";
-import { tr } from "../i18n";
+import { tr, locale } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../client";
 import { desktop } from "../platform";
@@ -54,6 +54,7 @@ export function PreviewImages({ c, info }: Props) {
 }
 export function Preview({ c, info }: Props) {
   const { root, focus, data, operations } = info;
+  const label = info.wsdl ? "WSDL Web" : tr("Swagger UI");
   const operation = operations.find((o) => o.id === focus);
   const [ready, rendered] = useState(false);
   const [imageLoaded, setImage] = useState(false);
@@ -139,8 +140,8 @@ export function Preview({ c, info }: Props) {
     >
       <div className="preview-bar">
         <strong>
-          <Icon name="swagger" />
-          {" " + tr("Swagger UI")}
+          <Icon name={info.wsdl ? "code" : "swagger"} />
+          {" " + label}
         </strong>
         <PublicationChoice
           label={tr("Preview version")}
@@ -223,16 +224,18 @@ export function Preview({ c, info }: Props) {
       <iframe
         ref={frame}
         sandbox="allow-scripts"
-        title={tr("Swagger UI")}
+        title={label}
         src={
           (document.querySelector("base")?.getAttribute("href") ??
-            import.meta.env.BASE_URL) + "swagger/preview.html"
+            import.meta.env.BASE_URL) +
+          (info.wsdl ? "swagger/wsdl.html" : "swagger/preview.html")
         }
         onLoad={() => {
           setStage("loaded");
           frame.current?.contentWindow?.postMessage(
             {
               spec: data,
+              language: locale(),
               focus: operation && {
                 method: operation.method,
                 path: operation.path,

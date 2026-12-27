@@ -95,6 +95,7 @@ export async function output(snapshot: Snapshot, args: Args) {
               result.assets,
               format === "Swagger UI ZIP",
               result.yaml,
+              format === "WSDL Web ZIP",
             ),
           )
         : result.source,
