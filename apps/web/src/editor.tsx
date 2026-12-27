@@ -104,6 +104,7 @@ export function Destination({
   );
 }
 export function Editor({
+  openTests,
   c,
   t,
   preferences,
@@ -111,6 +112,7 @@ export function Editor({
 }: {
   c: Client;
   t: Tab;
+  openTests: (id: string, example?: string) => void;
   preferences: Preferences;
   mode: Mode;
 }) {
@@ -228,6 +230,14 @@ export function Editor({
         <div className="crumb">
           <small>{item.name} /</small>
           <b>{tabLabel(t)}</b>
+          <button
+            onClick={() => {
+              openTests(item.id, t.example);
+            }}
+          >
+            <Icon name="flask" />
+            {tr("Create regression check")}
+          </button>
           {t.conflict && (
             <>
               <span>{tr("Changed elsewhere. Draft preserved.")}</span>
@@ -455,6 +465,19 @@ export function Editor({
           >
             <Icon name="swagger" />
             <span>{tr("Preview Swagger UI")}</span>
+          </button>
+        )}
+        {(request || container || workspace) && item.id && (
+          <button
+            className="test-launch"
+            title={tr("Tests")}
+            aria-label={tr("Tests")}
+            onClick={() => {
+              openTests(item.id);
+            }}
+          >
+            <Icon name="flask" />
+            <span>{tr("Tests")}</span>
           </button>
         )}
         {!request && (

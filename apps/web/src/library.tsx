@@ -1,3 +1,4 @@
+import { useTesting } from "./testing/workspace";
 import { WorkspaceConsole } from "./workspace-console";
 import { formatMessage, notice, tr, labelText, quantity } from "./i18n";
 import { muteWarning } from "./feedback";
@@ -567,6 +568,7 @@ function indexTree(tree: Entry[], query: string) {
 }
 
 function Tree({
+  tests,
   c,
   owner,
   session,
@@ -574,6 +576,7 @@ function Tree({
   c: Client;
   owner: boolean;
   session: Session;
+  tests: ReturnType<typeof useTesting>;
 }) {
   const history = c.historyOpen;
   function showHistory(on: boolean) {
@@ -742,6 +745,16 @@ function Tree({
                   }}
                 >
                   {tr("Export…")}
+                </button>
+              )}
+              {(container || e.kind === "request") && (
+                <button
+                  onClick={() => {
+                    tests.open(e.id);
+                  }}
+                >
+                  <Icon name="flask" />
+                  {tr("New test")}
                 </button>
               )}
               {container && (
@@ -1000,6 +1013,13 @@ function Tree({
                 actions={() => (
                   <>
                     <button onClick={openExample}>{tr("Edit example")}</button>
+                    <button
+                      onClick={() => {
+                        tests.open(e.id, x.id);
+                      }}
+                    >
+                      {tr("Create regression check")}
+                    </button>
                     {x.hasInput && (
                       <button
                         onClick={() => {
@@ -1050,16 +1070,24 @@ function Tree({
   const collections = branches.get(null) ?? [];
   return (
     <aside>
-      {desktop && (
-        <div className="tabs">
-          <button
-            aria-pressed={!history}
-            onClick={() => {
-              showHistory(false);
-            }}
-          >
-            {tr("Collections")}
-          </button>
+      <div className="tabs">
+        <button
+          aria-pressed={!history && !c.testsOpen}
+          onClick={() => {
+            showHistory(false);
+          }}
+        >
+          {tr("Collections")}
+        </button>
+        <button
+          aria-pressed={c.testsOpen}
+          onClick={() => {
+            tests.open();
+          }}
+        >
+          {tr("Tests")}
+        </button>
+        {desktop && (
           <button
             aria-pressed={history}
             title={
@@ -1079,9 +1107,11 @@ function Tree({
               </span>
             )}
           </button>
-        </div>
-      )}
-      {history ? (
+        )}
+      </div>
+      {c.testsOpen ? (
+        tests.sidebar
+      ) : history ? (
         platform.access ? (
           <History c={c} />
         ) : (
@@ -1235,13 +1265,15 @@ function Tree({
   );
 }
 export function LibraryView({
+  username,
   c,
   owner,
   overview,
   session,
-}: TreeProps & { overview: ReactNode; session: Session }) {
+}: TreeProps & { overview: ReactNode; session: Session; username: string }) {
   useSyncExternalStore(c.subscribe, c.snapshot);
   useEffect(() => c.start(), [c]);
+  const tests = useTesting(c, username);
   const preferences = useLayout(platform.server + c.user);
   const { ref: workRef, width } = useSize();
   const narrow = width < sideThreshold;
@@ -1249,7 +1281,7 @@ export function LibraryView({
   const activeTab = useRef<HTMLDivElement>(null);
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [c.active, c.unassignedOpen]);
+  }, [c.active, c.unassignedOpen, c.testsOpen]);
   return (
     <main className="studio">
       <Split
@@ -1257,7 +1289,7 @@ export function LibraryView({
         kind="sidebar"
         preferences={preferences}
       >
-        <Tree c={c} owner={owner} session={session} />
+        <Tree c={c} owner={owner} session={session} tests={tests} />
         <div className="work" ref={workRef}>
           <div className="tabstrip">
             <div className="open-tabs">
@@ -1268,8 +1300,8 @@ export function LibraryView({
                   <div
                     key={t.key}
                     className="open-tab"
-                    ref={c.active === t ? activeTab : null}
-                    data-active={c.active === t}
+                    ref={!c.testsOpen && c.active === t ? activeTab : null}
+                    data-active={!c.testsOpen && c.active === t}
                   >
                     <button
                       title={title}
@@ -1301,6 +1333,28 @@ export function LibraryView({
                   </div>
                 );
               })}
+              {tests.tab && (
+                <div
+                  className="open-tab"
+                  data-active={c.testsOpen}
+                  ref={c.testsOpen ? activeTab : null}
+                >
+                  <button onClick={tests.resume}>
+                    <Icon name="flask" />
+                    <span>
+                      {tr("Tests")} · {tests.tabName}
+                    </span>
+                    {tests.live ? " ●" : ""}
+                  </button>
+                  <button
+                    className="icon"
+                    aria-label={tr("Close") + " " + tr("Tests")}
+                    onClick={tests.close}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              )}
               {c.unassignedTab && (
                 <div
                   className="open-tab"
@@ -1336,47 +1390,52 @@ export function LibraryView({
                 <Icon name="add" />
               </button>
             </div>
-            {c.active?.item.kind === "request" && !c.active.example && (
-              <div
-                className="layouts"
-                role="group"
-                aria-label={tr("Response layout")}
-              >
-                <button
-                  className="icon"
-                  aria-label={tr("Side by side")}
-                  aria-pressed={mode === "side"}
-                  disabled={narrow}
-                  title={
-                    narrow
-                      ? tr("Side by side needs more editor width")
-                      : tr("Side by side")
-                  }
-                  onClick={() => {
-                    preferences.change({ mode: "side" });
-                  }}
+            {!c.testsOpen &&
+              c.active?.item.kind === "request" &&
+              !c.active.example && (
+                <div
+                  className="layouts"
+                  role="group"
+                  aria-label={tr("Response layout")}
                 >
-                  <Icon name="side" />
-                </button>
-                <button
-                  className="icon"
-                  aria-label={tr("Top and bottom")}
-                  aria-pressed={mode === "stack"}
-                  title={tr("Top and bottom")}
-                  onClick={() => {
-                    preferences.change({ mode: "stack" });
-                  }}
-                >
-                  <Icon name="stack" />
-                </button>
-              </div>
-            )}
-            {!c.unassignedOpen && <EnvironmentPicker c={c} />}
+                  <button
+                    className="icon"
+                    aria-label={tr("Side by side")}
+                    aria-pressed={mode === "side"}
+                    disabled={narrow}
+                    title={
+                      narrow
+                        ? tr("Side by side needs more editor width")
+                        : tr("Side by side")
+                    }
+                    onClick={() => {
+                      preferences.change({ mode: "side" });
+                    }}
+                  >
+                    <Icon name="side" />
+                  </button>
+                  <button
+                    className="icon"
+                    aria-label={tr("Top and bottom")}
+                    aria-pressed={mode === "stack"}
+                    title={tr("Top and bottom")}
+                    onClick={() => {
+                      preferences.change({ mode: "stack" });
+                    }}
+                  >
+                    <Icon name="stack" />
+                  </button>
+                </div>
+              )}
+            {!c.testsOpen && !c.unassignedOpen && <EnvironmentPicker c={c} />}
           </div>
           {c.unassignedTab && <Unassigned c={c} />}
-          {c.active ? (
+          {c.testsOpen ? (
+            tests.panel
+          ) : c.active ? (
             <Scope.Provider value={{ c, t: c.active }}>
               <Editor
+                openTests={tests.open}
                 key={c.active.key}
                 c={c}
                 t={c.active}

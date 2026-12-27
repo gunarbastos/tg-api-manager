@@ -630,3 +630,47 @@ test("the editor only diagnoses unresolved literal library calls and accepts awa
   );
   assert.equal(diagnostics(code, "JavaScript", "pre", vars, false).length, 1);
 });
+
+test("test preview keeps collection paths without copying saved request or response data", async () => {
+  const { sourceFor } = await load("../testing/sources");
+  const entries = [
+    { kind: "collection", id: "c", name: "Store", parent: null },
+    { kind: "folder", id: "f", name: "Products", parent: "c" },
+    {
+      kind: "request",
+      id: "r",
+      name: "List",
+      parent: "f",
+      method: "GET",
+      settings: { token: "private input" },
+      exampleNames: [
+        { id: "ex", name: "Empty", status: 204, body: "private output" },
+      ],
+    },
+    {
+      kind: "request",
+      id: "other",
+      parent: "c",
+      name: "Buy",
+      method: "POST",
+      settings: {},
+    },
+  ];
+  const expected = {
+    id: "r",
+    name: "List",
+    method: "GET",
+    path: "Store / Products / List",
+  };
+  assert.deepEqual(sourceFor(entries, "r", "ex"), {
+    name: "Empty",
+    example: "Empty",
+    status: 204,
+    targets: [expected],
+  });
+  assert.deepEqual(sourceFor(entries, "f").targets, [expected]);
+  assert.deepEqual(
+    sourceFor(entries, "c").targets.map((t) => t.id),
+    ["r", "other"],
+  );
+});

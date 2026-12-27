@@ -394,6 +394,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
           return (
             <div key={client.key} hidden={client !== session.active}>
               <LibraryView
+                username={user.username}
                 session={session}
                 c={client}
                 owner={current.role === "owner"}

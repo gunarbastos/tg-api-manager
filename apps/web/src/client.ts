@@ -226,9 +226,18 @@ export class Client {
   historyVersion = 0;
   showHistory(on: boolean) {
     this.historyOpen = on;
-    this.notify();
+    if (this.testsOpen) this.focus(this.active);
+    else this.notify();
   }
   historyOpen = false;
+  testsOpen = false;
+  showTests() {
+    this.historyOpen = false;
+    this.unassignedOpen = false;
+    this.testsOpen = true;
+    if (!desktop) history.replaceState(null, "", prefix + this.path + "#tests");
+    this.notify();
+  }
   treeSearch(value: string) {
     this.search = value;
     this.notify();
@@ -343,6 +352,11 @@ export class Client {
     user: string,
   ) {
     this.path = "/workspaces/" + workspace;
+    this.testsOpen =
+      !desktop &&
+      typeof location !== "undefined" &&
+      location.pathname === prefix + this.path &&
+      location.hash === "#tests";
     this.base = prefix + "/api" + this.path + "/rest";
     this.user = user;
   }
@@ -461,6 +475,7 @@ export class Client {
     this.swaggerSetup = null;
     this.tabs = [];
     this.active = undefined;
+    this.testsOpen = false;
     this.choices = {};
     this.unassignedOpen = this.unassignedTab = false;
     this.library = { version: -1, entries: [], personal: [] };
@@ -662,6 +677,7 @@ export class Client {
     const keys = (e: KeyboardEvent) => {
       if (
         !this.visible ||
+        this.testsOpen ||
         platform.locked ||
         e.defaultPrevented ||
         e.isComposing ||
@@ -707,6 +723,7 @@ export class Client {
     };
   }
   focus(t?: Tab) {
+    this.testsOpen = false;
     this.unassignedOpen = false;
     this.active = t;
     const id = t?.item.kind === "request" ? t.item.id : "";
