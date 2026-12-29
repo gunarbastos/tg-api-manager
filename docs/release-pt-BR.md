@@ -1,5 +1,45 @@
 # Histórico de alterações do TG API Manager
 
+## 2.0.0 · Em preparação
+
+Além de REST, o TGAM agora oferece suporte a SOAP. Com o **Conector local**, você pode parear uma aba do navegador com o TGAM Desktop para enviar requisições da sua máquina, usar arquivos locais e acessar APIs pela VPN.
+
+### Atualização da versão 1.0.0
+
+- Faça backups separados do servidor e do Desktop. Ao atualizar o Desktop, substitua também o `tgam-mcp` pela versão correspondente. O guia offline **Manutenção do TGAM** explica como atualizar a instalação e reverter a atualização.
+- **Confira a primeira reimportação.** A atualização remove os vínculos e os dados de comparação das importações anteriores e recupera os IDs externos quando possível. O TGAM agora identifica as requisições pelo ID externo no caminho de destino escolhido. Compare os valores locais com os do arquivo campo a campo. Os itens ausentes do arquivo permanecem intactos.
+- As exportações em **TGAM Native JSON** agora usam a versão 1.3 e incluem ambientes de coleções e pastas. O TGAM continua lendo arquivos das versões 1.0 a 1.3.
+- Revise a conversão de scripts do Postman e do Requestly na importação e na exportação. Na exportação, a tradução é opcional e vem desativada por padrão. Compare e edite a cópia que vai para o arquivo sem alterar os scripts salvos.
+
+### SOAP e documentação de APIs
+
+- Selecione as operações SOAP de um WSDL 1.1 ou 2.0. Cada importação cria novas requisições. Edite o envelope completo, o XML do corpo ou um formulário gerado a partir do esquema. Valide o XML com XSD, configure o WS-Security e envie anexos SwA ou MTOM.
+- Publique um contrato WSDL 1.1 ou exporte a documentação interativa do **WSDL Web** em ZIP. Para REST, configure o **Swagger UI** para várias requisições de uma vez, resolva conflitos entre operações e visualize os rascunhos antes de salvar. Agentes MCP podem propor e validar alterações no Swagger UI.
+
+### Envio e inspeção de requisições
+
+- Use métodos HTTP personalizados, substitua cabeçalhos gerados e controle os redirecionamentos. No Desktop ou no Conector local, **Enviar como escrito** envia sua mensagem HTTP/1.1 sem acrescentar dados de autorização nem seguir redirecionamentos.
+- Confira cada redirecionamento e nova tentativa em **Requisição enviada**. Você pode capturar os bytes do tráfego HTTP ou guardar os corpos completos das requisições e respostas no histórico criptografado do Desktop.
+- O OAuth 2.0 agora aceita os fluxos de senha e implícito, código de autorização sem PKCE e tokens informados manualmente. Escolha o tipo e o prefixo do token e defina onde enviá-lo. Você também pode configurar um endpoint separado para renovação.
+
+### Ambientes e credenciais
+
+- Use o ambiente de desenvolvimento em Pedidos e o de homologação em Faturamento. Cada coleção ou pasta pode ter seu próprio ambiente ativo. Crie uma cópia privada de um ambiente compartilhado e escolha quais valores publicar no espaço de trabalho.
+- Mova um valor literal para o **Cofre** e use `{{vault:apiToken}}` para exigir uma variável segura. Configure listas de destinos para receber um aviso antes de enviar credenciais a uma origem desconhecida.
+
+### Scripts e resultados de testes
+
+- Chame uma requisição salva com `await tgam.send("Login")`, reutilize bibliotecas de scripts e pacotes npm e carregue dados em JSON ou CSV. Com sua autorização, os scripts podem consultar bancos de dados usando perfis locais pelo Desktop ou pelo Conector local.
+- Exiba resultados em tabelas ordenáveis, gráficos ou visualizações HTML. No Windows, o WebView2 expõe `__TAURI_INTERNALS__` nas visualizações em sandbox. O acesso ao documento pai continua bloqueado. Ainda não foi verificado se os scripts podem chamar comandos nativos.
+- **As suítes de testes estão disponíveis em modo de simulação.** Explore cenários e relatórios sem enviar requisições. Os testes e relatórios ficam na memória até você sair do espaço de trabalho.
+
+### Equipes e Desktop
+
+- O proprietário do espaço de trabalho pode delegar a gestão de membros a gerentes e permitir que convidados consultem e executem requisições. Defina permissões separadas para usar, revelar, substituir e exportar valores de variáveis seguras compartilhadas.
+- Administradores podem habilitar o autocadastro, a verificação por e-mail, a aprovação de cadastros e o acesso pelo GitHub. Transfira um espaço de trabalho entre instalações com a mesma versão do esquema e associe os membros a contas existentes.
+- Personalize o tema e escolha idiomas diferentes para a interface e a ajuda de scripts. Os guias offline estão disponíveis em inglês, português do Brasil e japonês.
+- Ajuste as permissões do MCP por agente. Atualize os registros antigos para usar essas opções. No Windows, corrigimos uma falha que podia interromper a conexão na primeira chamada de ferramenta do MCP.
+
 ## 1.0.0 · 22 de dezembro de 2026
 
 **Primeira versão estável** · Um espaço de trabalho REST auto-hospedado para indivíduos e pequenas equipes confiáveis.
