@@ -40,7 +40,7 @@ function get(cmd: string, args: string[], cwd = process.cwd()) {
   return execFileSync(cmd, args, {
     cwd,
     encoding: "utf8",
-    maxBuffer: 32000000,
+    maxBuffer: cmd === "objdump" ? 128000000 : 32000000,
   }).trim();
 }
 const docker = (...args: string[]) => {
@@ -332,7 +332,7 @@ for (const variant of [
       ],
       src,
       {
-        ...(windows ? winEnv : { RUSTFLAGS: "-C target-cpu=native" }),
+        ...(windows ? {} : { RUSTFLAGS: "-C target-cpu=native" }),
         TGAM_RELEASE: "1",
         CARGO_TARGET_DIR: dir,
         CARGO_BUILD_JOBS: "12",

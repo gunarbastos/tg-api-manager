@@ -7,7 +7,7 @@ if (
   throw new Error("Requires a development multi-user fixture.");
 const port = Number(process.env.TGAM_ECHO_PORT ?? 9081);
 const host = process.platform === "win32" ? "windows" : "desktop";
-echoService(host, provider("desktop", "", port)).listen(
+export const server = echoService(host, provider("desktop", "", port)).listen(
   port,
   "127.0.0.1",
   () => {

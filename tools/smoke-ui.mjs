@@ -104,6 +104,8 @@ export async function smoke({
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const desktop = expected !== "server";
+  // Windows has its own echo marker. Scripts and the OAuth provider use the desktop identity.
+  const scriptHost = desktop ? "desktop" : "server";
   const click = async (s) => (await wait(() => el(s), s)).click();
   if (window.location.origin !== url && !desktop)
     throw Error("Unexpected location");
@@ -2359,7 +2361,7 @@ export async function smoke({
         const name = vendor + " " + expected + " service";
         const base = "http://" + data.headers.host;
         const title = name + " list";
-        const client = (service ? "service-" : "store-") + expected;
+        const client = (service ? "service-" : "store-") + scriptHost;
         const endpoint = query
           ? "{{issuer}}/protected/query?access_token=replace"
           : "{{issuer}}/protected/custom";
@@ -2555,7 +2557,7 @@ export async function smoke({
             .textContent,
         );
         if (
-          result.executionHost !== expected ||
+          result.executionHost !== scriptHost ||
           result.identity !== (service ? "id-inventory" : "olivia") ||
           result.headers?.authorization !==
             (query ? undefined : "Token [redacted]")
@@ -2836,8 +2838,9 @@ export async function smoke({
     await click(".response .tabs button:nth-child(4)");
     await wait(
       () =>
-        el(".script-report")?.textContent.includes("Running on " + expected) &&
-        el(".script-event.pass"),
+        el(".script-report")?.textContent.includes(
+          "Running on " + scriptHost,
+        ) && el(".script-event.pass"),
       "pre and post reports",
     );
     button("Scripts").click();
@@ -2900,7 +2903,7 @@ export async function smoke({
       );
     }
     editScript(
-      'tgam.test("explicit pass", async result => {tgam.assert(tgam.dataset("smoke-rows")[0].id==="001"); tgam.assert(tgam.response.id===tgam.response.responses.at(-1).id); result.pass(await tgam.library("smoke-orders").outcome())}); tgam.test.fail("explicit fail", "missing name"); tgam.test.skip("unavailable","fixture"); tgam.result.text("literal","<b>text</b>");tgam.result.visualize("orders",`<p id="v">{{id}}</p><script>let isolated=false;try{void top.document;}catch{isolated=true;}if(isolated && document.getElementById("v").textContent==="001" && typeof __TAURI_INTERNALS__==="undefined") top.postMessage("tgam-visualizer-verified","*");</script>`,{id:"001"});tgam.result.json("status",{id:"001"});tgam.result.table("rows",[{id:10},{id:2}]);tgam.result.chart("ms",{type:"line",labels:[1,2,3],series:[{name:"sample",values:[0,null,1]}]});',
+      'tgam.test("explicit pass", async result => {tgam.assert(tgam.dataset("smoke-rows")[0].id==="001"); tgam.assert(tgam.response.id===tgam.response.responses.at(-1).id); result.pass(await tgam.library("smoke-orders").outcome())}); tgam.test.fail("explicit fail", "missing name"); tgam.test.skip("unavailable","fixture"); tgam.result.text("literal","<b>text</b>");tgam.result.visualize("orders",`<p id="v">{{id}}</p><script>let isolated=false;try{void top.document;}catch{isolated=true;}if(isolated && document.getElementById("v").textContent==="001") top.postMessage(typeof __TAURI_INTERNALS__==="undefined"?"tgam-visualizer-verified":"tgam-visualizer-with-tauri","*");</script>`,{id:"001"});tgam.result.json("status",{id:"001"});tgam.result.table("rows",[{id:10},{id:2}]);tgam.result.chart("ms",{type:"line",labels:[1,2,3],series:[{name:"sample",values:[0,null,1]}]});',
     );
     await wait(
       () => el(".crumb")?.textContent.includes("Unsaved"),
@@ -2945,7 +2948,14 @@ export async function smoke({
     );
     let isolated = false;
     const verified = (event) => {
-      if (event.origin === "null" && event.data === "tgam-visualizer-verified")
+      // WebView2 also injects Tauri globals into sandboxed frames. Still
+      // require an opaque origin, blocked top.document and the rendered value.
+      if (
+        event.origin === "null" &&
+        (event.data === "tgam-visualizer-verified" ||
+          (expected === "windows" &&
+            event.data === "tgam-visualizer-with-tauri"))
+      )
         isolated = true;
     };
     window.addEventListener("message", verified);
@@ -3184,9 +3194,9 @@ export async function smoke({
         (await wait(() => response(), "OAuth QUERY result")).textContent,
       );
       if (
-        protectedData.executionHost !== expected ||
+        protectedData.executionHost !== scriptHost ||
         protectedData.method !== "QUERY" ||
-        protectedData.headers?.["x-script-host"] !== expected ||
+        protectedData.headers?.["x-script-host"] !== scriptHost ||
         protectedData.headers?.authorization !== "Bearer [redacted]" ||
         protectedData.headers["content-type"] !== "application/json" ||
         protectedData.headers["x-region"] !== "south" ||
@@ -3285,7 +3295,7 @@ export async function smoke({
   }
   if (second) {
     await click("header button.switch");
-    await wait(() => button("Connect"), "server dialog");
+    await wait(() => button("Connect")?.matches(":enabled"), "server dialog");
     input('[placeholder="Home"]', "Secondary");
     input('[placeholder="https://tgam.example.com"]', second);
     button("Connect").click();

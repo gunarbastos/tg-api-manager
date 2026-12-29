@@ -69,6 +69,9 @@ export const required = [
   "documentation",
   "licensing",
 ];
+export function requiredForVersion(v: string) {
+  return version(v).includes("-rc.") ? [...required, "windows"] : required;
+}
 export type Result =
   "success" | "failed" | "skipped" | "cancelled" | "missing" | "inconclusive";
 export function decision(results: Record<string, Result>, tests = required) {

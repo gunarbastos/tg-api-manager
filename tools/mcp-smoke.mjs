@@ -20,10 +20,13 @@ const descriptor =
     ? file.replace(/mcp-session\.json$/, "mcp-codex.json")
     : file;
 const proc = spawn(
-  "apps/desktop/src-tauri/target/debug/tgam-mcp",
+  process.platform === "win32"
+    ? "./tgam-mcp.exe"
+    : "apps/desktop/src-tauri/target/debug/tgam-mcp",
   [descriptor],
   {
     stdio: ["pipe", "pipe", "inherit"],
+    windowsHide: true,
   },
 );
 let seq = 0;

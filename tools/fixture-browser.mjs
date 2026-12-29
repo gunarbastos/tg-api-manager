@@ -1,4 +1,4 @@
-// Stand in for the external browser in the disposable Linux WebView test.
+// Stand in for the external browser in the disposable desktop WebView test.
 // Accept only this fixture and its one-time loopback callback.
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";

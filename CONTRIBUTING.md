@@ -28,6 +28,27 @@ The requested version, defaulting to package.json, is applied to the staged npm 
 
 Initial assembly needs npm, Cargo, GitHub build inputs, Docker image downloads and Debian and PostgreSQL source repositories. The existing QuickJS, WASI SDK and Swagger downloads use pinned checksums. The two package locks, Debian and PostgreSQL source checksum lists and pinned runtime image digests guard other inputs. Keep the licensed SDK private. A missing source or checksum mismatch blocks assembly. Rehearsal installation uses the embedded images with pulling disabled.
 
+## Windows release candidate verification
+
+Only `npm run release` and `npm run release:test` for a version ending in `-rc.N` run the Windows guest automatically. A missing or failed Windows result blocks RC review. `release:verify` checks saved evidence without starting the VM. Ordinary tasks, `npm run check`, build-only commands and stable releases never start it.
+
+For a separate RC rehearsal before stamping a release, use `npm run release:rc:windows -- /path/to/candidate`. Supply the directory containing the built `tgam.exe` and its bound `tgam-mcp.exe` at the current checkout version. This checks that pair and the current source. It does not write a release report.
+
+The Linux cross-build uses Perl, Make, Clang and LLVM tools to build static MSVC libraries from the checksummed `openssl-src` crate in the desktop lockfile. Its cache is under `windows-openssl` in the Cargo target directory or `.tgam-private`. Both executable import tables must be free of OpenSSL DLLs.
+
+Set these variables on the release host outside the checkout. Use a dedicated, powered-off Windows 10 guest under `qemu:///system` with automatic sign-in, WebView2, DHCP and an authenticated private SMB share. The launcher uses `virsh`, ImageMagick 7 and the guest's Run dialog on a dark desktop with a US keyboard layout. It never opens a host display. The guest needs permission to run a Windows Node 26 executable from the share.
+
+| Variable        | Value                                                    |
+| --------------- | -------------------------------------------------------- |
+| `TGAM_RC_VM`    | libvirt domain name                                      |
+| `TGAM_RC_SHARE` | Absolute host path to the private share                  |
+| `TGAM_RC_UNC`   | Matching guest path such as `\\host\share`               |
+| `TGAM_RC_NODE`  | Absolute host path to the Windows x64 Node 26 executable |
+
+The test starts a separate loopback-only Compose project and relays only its web port through the share. It checks candidate startup, XML and MCP, runs the native tests and exercises a debug WebView2 build with a disposable profile, local OAuth consent and all five MCP modes. Cleanup removes the test profiles, credentials, temporary files and Compose project and shuts down the guest. The harness refuses a running VM.
+
+On Windows, WebView2 exposes `__TAURI_INTERNALS__` inside sandboxed visualization frames. Its presence alone does not establish whether native calls are authorized. The Windows check still requires the rendered value, an opaque origin and blocked access to the top document. Browser and Linux checks also require the Tauri global to be absent.
+
 ## Owner release checklist
 
 Inspect release/VERSION, including the four desktop archives, offline server archive, companion source tar for third-party components, SBOM, notices, release notes, build manifest, SHA256SUMS and verification report. Check the reports against the exact source and artifacts again immediately before release. An integrity checksum requires an independently trusted copy. A local report is editable and provides no signature or remote attestation.

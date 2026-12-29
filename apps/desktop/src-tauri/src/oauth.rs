@@ -65,7 +65,27 @@ pub(crate) fn launch(url: &Url) -> Result<()> {
     });
     Ok(())
 }
-#[cfg(windows)]
+// The headless Windows fixture must never open the user's default browser.
+#[cfg(all(windows, debug_assertions, feature = "smoke"))]
+pub(crate) fn launch(url: &Url) -> Result<()> {
+    use std::{os::windows::process::CommandExt, process::Command};
+    if url.scheme() != "http" || url.host_str() != Some("localhost") {
+        return Err("Unexpected smoke provider.".into());
+    }
+    let mut dir = std::env::current_exe().map_err(|_| "Missing smoke executable.")?;
+    dir.pop();
+    let mut child = Command::new(dir.join("node.exe"))
+        .arg(dir.join("fixture-browser.mjs"))
+        .arg(url.as_str())
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .spawn()
+        .map_err(|_| "Cannot start smoke browser.")?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+#[cfg(all(windows, not(all(debug_assertions, feature = "smoke"))))]
 pub(crate) fn launch(url: &Url) -> Result<()> {
     use std::ptr::null;
     #[link(name = "shell32")]

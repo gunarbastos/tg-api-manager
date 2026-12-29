@@ -7,6 +7,7 @@
     "release": "node tools/release/verify.ts all",
     "release:build": "node tools/release/build.ts",
     "release:test": "node tools/release/verify.ts test",
+    "release:rc:windows": "node tools/release/windows.ts",
     "release:verify": "node tools/release/verify.ts verify",
     "release:qa": "node tools/release/verify.ts qa",
     "build": "npm run scripts:build && npm run build:api && npm run build:web",

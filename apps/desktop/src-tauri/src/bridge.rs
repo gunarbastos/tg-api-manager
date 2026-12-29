@@ -39,14 +39,19 @@ impl Drop for Bridge {
         }
     }
 }
+fn configure_stream(stream: &TcpStream) -> std::io::Result<()> {
+    // Winsock inherits nonblocking mode from the listener. Only accept polls.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))
+}
 fn serve(
     mut stream: TcpStream,
     window: &WebviewWindow,
     bus: &Bus,
     sessions: &[Value],
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    configure_stream(&stream)?;
     let mut key = [0; 64];
     stream.read_exact(&mut key)?;
     let Some(session) = sessions.iter().find(|s| key == text(s, "key").as_bytes()) else {
@@ -220,6 +225,27 @@ pub fn spend() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepted_stream_waits_for_the_call_after_proof() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        // Reproduce the Windows socket state on every platform.
+        stream.set_nonblocking(true).unwrap();
+        configure_stream(&stream).unwrap();
+        let sender = thread::spawn(move || {
+            let mut proof = [0; 64];
+            client.read_exact(&mut proof).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            client.write_all(b"call\n").unwrap();
+        });
+        stream.write_all(&[0; 64]).unwrap();
+        let mut call = String::new();
+        BufReader::new(stream).read_line(&mut call).unwrap();
+        sender.join().unwrap();
+        assert_eq!(call, "call\n");
+    }
+
     #[test]
     fn budget_is_shared_and_manual_calls_are_exempt() {
         let b = Budget::default();
