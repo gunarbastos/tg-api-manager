@@ -1,3 +1,4 @@
+import { policy as servicePolicy } from "./service-policy.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -18,15 +19,7 @@ export function desktop(request: FastifyRequest) {
 
 export function sessions(pool: Pool, origin: URL) {
   const secure = origin.protocol === "https:";
-  if (
-    !secure &&
-    !(
-      origin.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)
-    )
-  ) {
-    throw new Error("TGAM_WEB_ORIGIN must use HTTPS outside loopback");
-  }
+  if (!secure && origin.protocol !== "http:") throw Error("Use HTTP or HTTPS.");
   const prefix = origin.pathname.replace(/\/$/, "");
   const name =
     (secure ? "__Host-" : "") +
@@ -66,7 +59,9 @@ export function sessions(pool: Pool, origin: URL) {
     ) {
       const native = desktop(request);
       const value = randomBytes(32).toString("base64url");
-      const age = remember ? 2592000 : 86400;
+      const policy = await servicePolicy(db);
+      remember = remember && policy.remember;
+      const age = (remember ? policy.rememberHours : policy.hours) * 3600;
       await db.query(
         "DELETE FROM sessions WHERE expires_at<=now() OR (" + matches + ")",
         [token(request), native],
@@ -101,7 +96,7 @@ export function sessions(pool: Pool, origin: URL) {
         `
         SELECT u.id,u.username,u.display_name AS "displayName"
         FROM sessions JOIN users u ON u.id=user_id
-        WHERE u.enabled AND u.activated AND expires_at>now() AND ${matches} AND (paired_session IS NULL OR $3)`,
+        WHERE u.enabled AND u.activated AND NOT u.temporary AND NOT u.awaiting_email AND NOT u.awaiting_approval AND expires_at>now() AND ${matches} AND (paired_session IS NULL OR $3)`,
         [key, desktop(request), paired],
       );
       const expected = request.headers["x-tgam-user"];

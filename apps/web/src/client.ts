@@ -1452,15 +1452,14 @@ export class Client {
         desktop &&
         platform.access &&
         preferences.history &&
+        (!t.cancelled || account.historyCancelled) &&
+        (!(t.failure || t.executionFailed) || account.historyFailure) &&
         !platform.locked
       ) {
         const result = t.result
           ? {
               ...t.result,
-              ...(account.originalHistory && t.result.inspection
-                ? { ...t.result.inspection, unmasked: true }
-                : {}),
-              headers: (account.originalHistory
+              headers: (account.historyHeaders === "Filtered"
                 ? (t.result.inspection?.headers ?? t.result.headers)
                 : t.result.headers
               ).filter(
@@ -1471,29 +1470,57 @@ export class Client {
           : null;
         if (result) {
           delete result.inspection;
-          if (result.unmasked && !account.originalHistory) {
+          delete result.presentation;
+          if (result.unmasked) {
             result.body = "[redacted]";
             result.headers = [];
             delete result.statusText;
             delete result.url;
           }
           delete result.download;
-          delete result.trace;
+          if (account.historyBody === "Omit") result.body = "";
+          else if (account.historyBody === "Original")
+            result.body = t.result?.inspection?.body ?? result.body;
+          if (account.historyHeaders === "Omit") result.headers = [];
+          else if (account.historyHeaders === "Original")
+            result.headers =
+              t.result?.inspection?.headers ?? t.result?.headers ?? [];
+          if (account.historyAttempts === "Omit") delete result.trace;
+          else if (
+            account.historyAttempts === "Original" &&
+            t.result?.inspection?.trace
+          )
+            result.trace = t.result.inspection.trace;
+          else if (account.historyAttempts === "Masked" && t.result?.trace)
+            result.trace = t.result.trace;
           delete result.raw;
         }
         try {
           await local(
             "append",
             {
-              item: {
-                ...item,
-                settings: {
-                  ...item.settings,
-                  variables: item.settings.variables.map((v) =>
-                    v.secure ? { ...v, value: "", hasValue: !!v.value } : v,
-                  ),
-                },
-              },
+              item: !account.historyTemplate
+                ? {
+                    ...newItem("request", null, item.name),
+                    request: {
+                      ...newItem("request").request,
+                      method: item.request.method,
+                    },
+                  }
+                : {
+                    ...item,
+                    settings: {
+                      ...item.settings,
+                      variables: item.settings.variables.map((v) =>
+                        v.secure ? { ...v, value: "", hasValue: !!v.value } : v,
+                      ),
+                    },
+                  },
+              ...(!this.automation &&
+              account.binaryHistory &&
+              t.result?.download
+                ? { retain: t.result.download }
+                : {}),
               mcp: this.automation?.run,
               environment: t.sentEnvironment,
               time,
@@ -1508,7 +1535,8 @@ export class Client {
               ...(t.executionFailed && t.report
                 ? {
                     scriptErrors:
-                      account.originalConsole && !account.originalHistory
+                      account.originalConsole &&
+                      account.historyBody !== "Original"
                         ? []
                         : t.report.events.filter((e) => e.kind === "error"),
                   }

@@ -2,6 +2,7 @@ import type { EventLine } from "../../../common/api/scripts";
 
 export interface ConsoleOptions {
   persist: boolean;
+  original?: boolean;
   days: number;
   kib: number;
 }
@@ -20,6 +21,20 @@ interface Storage {
 const encoder = new TextEncoder();
 const size = (row: Entry) => encoder.encode(JSON.stringify(row)).length + 1;
 export class ConsoleLog {
+  private variants = new WeakMap<Entry, { masked: Entry; original: Entry }>();
+  output(rows: Entry[], original = false) {
+    return rows.map(
+      (row) =>
+        this.variants.get(row)?.[original ? "original" : "masked"] ?? row,
+    );
+  }
+  private retainedSize(row: Entry) {
+    const pair = this.variants.get(row);
+    return (
+      size(pair?.masked ?? row) +
+      (this.options.original ? size(pair?.original ?? row) : 0)
+    );
+  }
   rows: Entry[] = [];
   options: ConsoleOptions = { persist: false, days: 7, kib: 512 };
   failed = false;
@@ -44,11 +59,19 @@ export class ConsoleLog {
     const saved = JSON.parse(data) as {
       options: ConsoleOptions;
       rows: Entry[];
+      originals?: Entry[];
     };
     if (saved.options.persist && Array.isArray(saved.rows)) {
       this.options = saved.options;
+      saved.rows.forEach((row, index) => {
+        const original = saved.originals?.[index];
+        if (original) this.variants.set(row, { masked: row, original });
+      });
       this.rows = [...saved.rows, ...this.rows];
-      this.bytes = this.rows.reduce((total, row) => total + size(row), 0);
+      this.bytes = this.rows.reduce(
+        (total, row) => total + this.retainedSize(row),
+        0,
+      );
       this.prune();
       this.update();
     }
@@ -86,7 +109,13 @@ export class ConsoleLog {
       if (this.options.persist)
         this.store.setItem(
           this.key,
-          JSON.stringify({ options: this.options, rows: this.rows }),
+          JSON.stringify({
+            options: this.options,
+            rows: this.output(this.rows),
+            ...(this.options.original
+              ? { originals: this.output(this.rows, true) }
+              : {}),
+          }),
         );
       else this.store.removeItem(this.key);
       this.failed = false;
@@ -106,7 +135,7 @@ export class ConsoleLog {
     let count = 0;
     for (const row of this.rows) {
       if (row.at >= cutoff && this.bytes <= limit) break;
-      this.bytes -= size(row);
+      this.bytes -= this.retainedSize(row);
       count++;
     }
     if (count) {
@@ -117,6 +146,7 @@ export class ConsoleLog {
   configure(options: ConsoleOptions) {
     this.edited = true;
     this.options = options;
+    this.bytes = this.rows.reduce((n, row) => n + this.retainedSize(row), 0);
     this.prune();
     this.update();
     this.flush();
@@ -134,6 +164,8 @@ export class ConsoleLog {
     request: string,
     environment: string | null,
     e: EventLine,
+    masked = e,
+    original = e,
   ) {
     // Keep the same text the user sees in Results. Never collect response
     // bodies, variable contents, HTML or binary result payloads separately.
@@ -151,8 +183,12 @@ export class ConsoleLog {
       ...(attempt ? { attempt } : {}),
       ...(sourceId ? { sourceId } : {}),
     };
+    this.variants.set(row, {
+      masked: { ...row, message: masked.message, source: masked.source },
+      original: { ...row, message: original.message, source: original.source },
+    });
     this.rows.push(row);
-    this.bytes += size(row);
+    this.bytes += this.retainedSize(row);
     this.prune();
     this.update();
   }

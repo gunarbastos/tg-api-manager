@@ -42,6 +42,13 @@ interface Private {
   verifier?: string;
   verify: boolean;
   auto: boolean;
+  sessionOnly?: boolean;
+  tokenRules?: NonNullable<
+    import("../../../common/api/oauth.js").OAuthStatus["tokenRules"]
+  >;
+  endpointTimeout?: number;
+  redirectOrigins?: string[];
+  redirectHops?: number;
   allowHttp: boolean;
   grant?: Grant;
 }
@@ -181,12 +188,24 @@ async function exchange(
       body.append(k, v);
   }
   const result = await execute(
-    { address, method: "POST", headers, body: body.toString() },
-    30,
+    {
+      address,
+      method: "POST",
+      headers,
+      body: body.toString(),
+      transport: {
+        hops: p.redirectHops ?? 0,
+        follow: !!p.redirectHops,
+        crossOrigin: true,
+        forwardCredentials: true,
+        origins: p.redirectOrigins ?? [],
+      },
+    },
+    p.endpointTimeout ?? 30,
     ctx.signal,
     undefined,
     p.verify,
-    false,
+    true,
   );
   if (action === "revoke" && result.status === 200) return {};
   let data: Record<string, unknown> | null;
@@ -302,6 +321,27 @@ export function mask(response: Result, values: string[]) {
 }
 
 export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
+  const sessionGrants = new Map<
+    string,
+    { grant: Grant; stamp: string; session: string }
+  >();
+  const grantSweep = setInterval(() => {
+    if (!sessionGrants.size) return;
+    const snapshot = [...sessionGrants];
+    void pool
+      .query<{ id: string }>(
+        "SELECT id FROM sessions WHERE id=ANY($1::uuid[]) AND expires_at>now()",
+        [snapshot.map(([, s]) => s.session)],
+      )
+      .then(({ rows }) => {
+        const active = new Set(rows.map((r) => r.id));
+        for (const [k, s] of snapshot)
+          if (!active.has(s.session) && sessionGrants.get(k) === s)
+            sessionGrants.delete(k);
+      })
+      .catch(() => undefined);
+  }, 60000);
+  grantSweep.unref();
   const pending = new Map<string, Attempt>();
   const locks = new Map<string, Promise<void>>();
   const sweep = setInterval(() => {
@@ -310,6 +350,8 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
   }, 10000).unref();
   app.addHook("onClose", (_app, done) => {
     clearInterval(sweep);
+    clearInterval(grantSweep);
+    sessionGrants.clear();
     pending.clear();
     done();
   });
@@ -444,6 +486,10 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           ]).toString(),
         ) as Private;
       }
+      const slot = JSON.stringify([key, ctx.session]);
+      const remembered = sessionGrants.get(slot);
+      if (p.sessionOnly && remembered?.stamp === p.stamp)
+        p.grant = remembered.grant;
       async function save() {
         if (!(await ctx.valid()))
           throw new Problem("Authorization context changed. Start again.", 409);
@@ -452,7 +498,9 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         cipher.setAAD(Buffer.from(key));
         const blob = Buffer.concat([
           nonce,
-          cipher.update(JSON.stringify(p)),
+          cipher.update(
+            JSON.stringify(p.sessionOnly ? { ...p, grant: undefined } : p),
+          ),
           cipher.final(),
           cipher.getAuthTag(),
         ]);
@@ -460,6 +508,30 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           "INSERT INTO oauth_private VALUES ($1,$2,$3,$4,$5) ON CONFLICT (workspace_id,user_id,configuration,environment) DO UPDATE SET sealed=excluded.sealed",
           [...args, blob],
         );
+        if (p.sessionOnly && p.grant)
+          sessionGrants.set(slot, {
+            stamp: p.stamp,
+            grant: p.grant,
+            session: ctx.session,
+          });
+        else sessionGrants.delete(slot);
+      }
+      const cached = ctx.plan.credentials;
+      if (!sealed && cached?.accessToken) {
+        p.stamp = fingerprint(ctx.plan);
+        p.grant = issued(
+          {
+            access_token: cached.accessToken,
+            refresh_token: cached.refreshToken,
+            id_token: cached.idToken,
+            token_type: "Bearer",
+          },
+          ctx.plan.scope,
+          Date.now(),
+          "",
+          ctx.plan.tokenSelection,
+        );
+        await save();
       }
       return await run(key, p, save);
     } finally {
@@ -528,6 +600,11 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           auto: !changed && p.auto,
           verify: changed || p.verify,
           allowHttp: !changed && p.allowHttp,
+          sessionOnly: !!p.sessionOnly,
+          tokenRules: changed ? {} : (p.tokenRules ?? {}),
+          endpointTimeout: p.endpointTimeout ?? 30,
+          redirectHops: changed ? 0 : (p.redirectHops ?? 0),
+          redirectOrigins: changed ? [] : (p.redirectOrigins ?? []),
           token: plan.token,
           ...(plan.refreshUrl ? { refreshUrl: plan.refreshUrl } : {}),
           authorization: plan.authorization,
@@ -612,6 +689,62 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         if (typeof input.auto === "boolean") p.auto = input.auto;
         if (typeof input.verify === "boolean") p.verify = input.verify;
         if (typeof input.allowHttp === "boolean") p.allowHttp = input.allowHttp;
+        if (changed) {
+          delete p.redirectOrigins;
+          delete p.redirectHops;
+        }
+        if (typeof input.sessionOnly === "boolean")
+          p.sessionOnly = input.sessionOnly;
+        if (changed) delete p.tokenRules;
+        if (input.tokenRules !== undefined) {
+          if (
+            Object.is(input.tokenRules, null) ||
+            typeof input.tokenRules !== "object" ||
+            Array.isArray(input.tokenRules) ||
+            Object.entries(input.tokenRules).some(
+              ([origin, v]) =>
+                URL.parse(origin)?.origin !== origin ||
+                !v ||
+                ![v.expired, v.unverified].every((s) =>
+                  ["ask", "allow", "stop"].includes(s),
+                ),
+            )
+          )
+            throw new Problem("Check OAuth target origins.");
+          p.tokenRules = input.tokenRules;
+        }
+        if (input.endpointTimeout !== undefined) {
+          if (
+            !Number.isInteger(input.endpointTimeout) ||
+            input.endpointTimeout < 1 ||
+            input.endpointTimeout > 3600
+          )
+            throw new Problem("Invalid timeout.");
+          p.endpointTimeout = input.endpointTimeout;
+        }
+        if (input.redirectHops !== undefined) {
+          const origins = input.redirectOrigins ?? [];
+          if (
+            !Number.isInteger(input.redirectHops) ||
+            input.redirectHops < 0 ||
+            input.redirectHops > 100 ||
+            !Array.isArray(origins) ||
+            origins.some((o) => {
+              const url = URL.parse(o);
+              return (
+                !url ||
+                url.origin !== o ||
+                !(
+                  url.protocol === "https:" ||
+                  (p.allowHttp && url.protocol === "http:")
+                )
+              );
+            })
+          )
+            throw new Problem("Check redirect origins and maximum redirects.");
+          p.redirectHops = input.redirectHops;
+          p.redirectOrigins = origins;
+        }
         p.stamp = stamp;
         for (const [id, b] of pending) if (b.key === key) pending.delete(id);
         await save();
@@ -868,6 +1001,17 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         const remaining = g.expires - Date.now();
         if (remaining <= 0 && !p.auto) reasons.push("Expired token");
       }
+      const rules = p.tokenRules?.[u.origin];
+      if (rules)
+        for (const [key, message] of [
+          ["unverified", "Unverified connection"],
+          ["expired", "Expired token"],
+        ] as const) {
+          const i = reasons.indexOf(message);
+          if (i < 0) continue;
+          if (rules[key] === "stop") throw new Problem(message);
+          if (rules[key] === "allow") reasons.splice(i, 1);
+        }
       const stamp = fingerprint([u.origin, reasons, p.stamp, p.auto]);
       if (reasons.length && confirmed !== stamp)
         return {

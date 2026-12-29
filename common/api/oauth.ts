@@ -49,6 +49,9 @@ export const credentialKeys = [
   "password",
   "codeVerifier",
   "manualToken",
+  "accessToken",
+  "refreshToken",
+  "idToken",
 ] as const;
 export type CredentialFields = Partial<
   Record<(typeof credentialKeys)[number], string>
@@ -189,6 +192,14 @@ export interface OAuthCommand {
   verifier?: string;
   auto?: boolean;
   verify?: boolean;
+  sessionOnly?: boolean;
+  tokenRules?: Record<
+    string,
+    { expired: "ask" | "allow" | "stop"; unverified: "ask" | "allow" | "stop" }
+  >;
+  endpointTimeout?: number;
+  redirectOrigins?: string[];
+  redirectHops?: number;
   allowHttp?: boolean;
   stamp?: string;
 }
@@ -202,6 +213,14 @@ export interface OAuthStatus {
   hasVariableToken?: boolean;
   auto: boolean;
   verify: boolean;
+  sessionOnly?: boolean;
+  tokenRules?: Record<
+    string,
+    { expired: "ask" | "allow" | "stop"; unverified: "ask" | "allow" | "stop" }
+  >;
+  endpointTimeout?: number;
+  redirectOrigins?: string[];
+  redirectHops?: number;
   allowHttp: boolean;
   changed: boolean;
   token: string;

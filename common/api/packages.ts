@@ -1,3 +1,13 @@
+export interface Registry {
+  scope: string;
+  url: string;
+  token?: string;
+}
+export interface RegistryList {
+  sources: Registry[];
+  global: boolean;
+  workspace: boolean;
+}
 import { parse } from "acorn";
 import { scriptChain, type Program } from "./scripts.js";
 
@@ -41,6 +51,12 @@ export interface PackageVersions {
   latest: string;
 }
 export type PackageRequest =
+  | {
+      action: "registries";
+      source?: Registry;
+      global?: boolean;
+      remove?: boolean;
+    }
   | { action: "search"; query: string }
   | { action: "versions"; name: string }
   | { action: "list" }

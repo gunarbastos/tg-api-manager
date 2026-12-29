@@ -2,7 +2,7 @@ import { Findings } from "./Findings";
 import { tr, locale } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../client";
-import { desktop } from "../platform";
+import { desktop, localExecution } from "../platform";
 import { methods, type Result } from "../../../../common/api/rest";
 import type { Prepared } from "../../../../common/api/prepare";
 import { obj, str } from "./data";
@@ -63,6 +63,12 @@ export function Preview({ c, info }: Props) {
   const [pending, ask] = useState<
     (Prepared & { key: string; binary?: string }) | null
   >(null);
+  const [open, setOpen] = useState(false),
+    [verify, setVerify] = useState(true),
+    [timeout, setTimeoutSeconds] = useState(30),
+    [follow, setFollow] = useState(false),
+    [hops, setHops] = useState(5),
+    [crossOrigin, setCrossOrigin] = useState(false);
   const [busy, run] = useState(false);
   useEffect(() => {
     const receive = (e: MessageEvent<unknown>) => {
@@ -119,7 +125,11 @@ export function Preview({ c, info }: Props) {
     run(true);
     try {
       if (!yes) throw Error("Cancelled");
-      const result = await c.call<Result>("/transfer", request);
+      const result = await c.call<Result>("/transfer", {
+        ...request,
+        verify,
+        transport: { timeout, follow, hops, crossOrigin },
+      });
       out?.postMessage({ key, result }, "*");
     } catch (e) {
       out?.postMessage(
@@ -139,6 +149,77 @@ export function Preview({ c, info }: Props) {
       data-stage={stage}
     >
       <div className="preview-bar">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          {tr("Transport")}
+        </button>
+        {open && (
+          <aside className="preview-options transport-settings">
+            <label>
+              <input
+                type="checkbox"
+                checked={verify}
+                onChange={(e) => {
+                  setVerify(e.target.checked);
+                }}
+              />
+              {tr("Verify TLS")}
+            </label>
+            <label>
+              {tr("Timeout (s)")}{" "}
+              <input
+                type="number"
+                min={1}
+                max={3600}
+                value={timeout}
+                onChange={(e) => {
+                  setTimeoutSeconds(
+                    Math.min(3600, Math.max(1, Math.floor(+e.target.value))),
+                  );
+                }}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={follow}
+                onChange={(e) => {
+                  setFollow(e.target.checked);
+                }}
+              />
+              {tr("Follow redirects")}
+            </label>
+            <label>
+              {tr("Maximum redirects")}{" "}
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={hops}
+                onChange={(e) => {
+                  setHops(
+                    Math.max(0, Math.min(100, Math.floor(+e.target.value))),
+                  );
+                }}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={crossOrigin}
+                onChange={(e) => {
+                  setCrossOrigin(e.target.checked);
+                }}
+              />
+              {tr("Follow across origins")}
+            </label>
+          </aside>
+        )}
         <strong>
           <Icon name={info.wsdl ? "code" : "swagger"} />
           {" " + label}
@@ -198,7 +279,12 @@ export function Preview({ c, info }: Props) {
         >
           <h2>{tr("Send request?")}</h2>
           <strong>
-            {desktop ? tr("Desktop") : tr("Server")} · {pending.method}
+            {desktop
+              ? tr("Desktop")
+              : localExecution()
+                ? tr("Local Connector")
+                : tr("Server")}{" "}
+            · {pending.method}
           </strong>
           <code>{pending.address}</code>
           {pending.binary !== undefined && (

@@ -201,9 +201,9 @@ fn worker() -> Result<()> {
     }
     let phase = instance.get_typed_func::<i32, i32>(&store, "phase")?;
 
-    // Pre-request, post-response and (only on an explicit retry) a final post-response.
+    // Pre-request, post-response and up to twenty explicit retries.
     let mut phases = 0;
-    while phases < 3 {
+    while phases < 22 {
         let mut line = Vec::new();
         if io::stdin()
             .lock()

@@ -86,6 +86,26 @@ export function CookieManager({
         <label>
           <input
             type="checkbox"
+            checked={!!prefs.legacy}
+            onChange={(e) => {
+              preferences({ legacy: e.target.checked });
+            }}
+          />
+          {tr("Accept legacy cookie syntax and prefixes")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={!!prefs.insecure}
+            onChange={(e) => {
+              preferences({ insecure: e.target.checked });
+            }}
+          />
+          {tr("Send Secure cookies over HTTP")}
+        </label>
+        <label>
+          <input
+            type="checkbox"
             checked={persistent}
             onChange={(e) => {
               handle(() => {
@@ -108,6 +128,7 @@ export function CookieManager({
               preferences({ access: e.target.value as typeof prefs.access });
             }}
           >
+            <option value="none">{tr("None")}</option>
             <option value="current">{tr("Current domain only")}</option>
             <option value="selected">{tr("Selected domains")}</option>
             <option value="all">{tr("Unrestricted")}</option>

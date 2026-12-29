@@ -78,6 +78,7 @@
     "marked": "18.4.0",
     "moment": "2.31.0",
     "moment-timezone": "0.6.6",
+    "nodemailer": "10.6.7",
     "openid-client": "6.9.1",
     "otpauth": "9.6.0",
     "parse5": "8.1.1",

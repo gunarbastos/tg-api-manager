@@ -151,12 +151,8 @@ fn window(app: &AppHandle, label: String) -> Result<()> {
 }
 fn server_url(raw: &str) -> Result<String> {
     let url = transport::parse(raw.trim())?;
-    if raw.contains(['?', '#'])
-        || url.query().is_some()
-        || (url.scheme() == "http"
-            && !matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
-    {
-        return Err("Use HTTPS or a loopback HTTP server without query or fragment.".into());
+    if raw.contains(['?', '#']) || url.query().is_some() {
+        return Err("Use an HTTP or HTTPS server without query or fragment.".into());
     }
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
@@ -331,9 +327,9 @@ fn route(method: &str, path: &str) -> bool {
             "GET",
             [
                 "",
-                "health" | "desktop" | "setup" | "settings" | "workspaces",
+                "health" | "desktop" | "setup" | "settings" | "workspaces" | "session-policy",
             ]
-            | ["", "auth", "me" | "providers"],
+            | ["", "auth", "me" | "providers" | "registration"],
         )
         | (
             "POST",
@@ -345,7 +341,8 @@ fn route(method: &str, path: &str) -> bool {
             | [
                 "",
                 "auth",
-                "login" | "logout" | "renew" | "start" | "finish" | "recover" | "factor",
+                "login" | "logout" | "renew" | "start" | "finish" | "recover" | "factor"
+                | "register" | "change" | "verify-email" | "email",
             ],
         ) => true,
         ("GET" | "PATCH", ["", "workspaces", w]) => uuid(w),
@@ -436,7 +433,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             return Err(EXPIRED.into());
         }
         let mut payload = body.clone();
-        payload["verify"] = json!(true);
+        payload["verify"] = json!(body["verify"] != false);
         let mut request: Request =
             serde_json::from_value(payload).map_err(|_| "Invalid transfer.")?;
         request.job = Some(payload::preview(body)?);
@@ -462,6 +459,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
     }
     let req = Request {
         recheck: None,
+        transport: serde_json::Value::Null,
         cookies: None,
         connection: None,
         negotiate: None,
@@ -570,7 +568,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
         && data_out["linked"] != true
         && matches!(
             path,
-            "/auth/login" | "/auth/factor" | "/auth/finish" | "/setup"
+            "/auth/login" | "/auth/factor" | "/auth/finish" | "/auth/change" | "/setup"
         );
     if method == "POST" && (signed_in || path == "/auth/renew") {
         if let Some(new) = response.header("x-tgam-session") {
@@ -684,6 +682,25 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
                 json!({"stamp":stamp}).to_string(),
             )));
         }
+        if !request.transport.is_object() {
+            request.transport = json!({});
+        }
+        if body["automation"].is_object() {
+            request.transport["crossOrigin"] = json!(false);
+            if request.transport["literal"] == true {
+                return Err("Send as written requires interactive execution.".into());
+            }
+        } else {
+            for (field, key) in [
+                ("forwardFiles", "forwardFiles"),
+                ("forwardCredentials", "forwardCredentials"),
+                ("capture", "capturePrepared"),
+                ("wire", "captureWire"),
+            ] {
+                request.transport[field] = json!(body["controls"][key] == true);
+            }
+        }
+        request.transport["previewKiB"] = body["previewKiB"].clone();
         request.negotiate = data_out.get("negotiate").cloned();
         if let Some(rows) = body.get("localCookies") {
             request.cookies =
@@ -741,7 +758,7 @@ fn command(d: &State, label: &str, data: &Value, cancel: Cancel) -> Result<Value
             let preview = data_out["hookView"]["body"]
                 .as_str()
                 .ok_or("SOAP hook requires an updated server.")?;
-            input["body"] = json!({"transmit":preview,"seconds":5,"id":body["script"]["id"]});
+            input["body"] = json!({"transmit":preview,"seconds":body["script"]["seconds"].as_u64().unwrap_or(5),"id":body["script"]["id"]});
             let output = scripts::phase(d, label, &input, cancel.clone())?;
             let value = output["data"]["body"]
                 .as_str()
@@ -866,6 +883,7 @@ async fn local(
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let file = match text(&data, "action") {
+            "save-body" => rfd::FileDialog::new().set_file_name("body.bin").save_file(),
             "backup" => rfd::FileDialog::new()
                 .set_file_name("account.tgam-backup")
                 .save_file(),
@@ -979,6 +997,9 @@ async fn local(
         if matches!(
             action,
             "history"
+                | "keep-example"
+                | "has-example"
+                | "save-body"
                 | "read"
                 | "append"
                 | "console-read"
@@ -995,17 +1016,17 @@ async fn local(
                     return Ok(json!(false));
                 };
                 let url = d.store.url(vault.server)?;
-                let password = text(&data, "value");
+                let password = value.as_str().unwrap_or_else(|| text(value, "password"));
                 if action == "backup" {
                     let f = std::fs::File::create_new(&path)
                         .map_err(|_| "Choose a new writable file.")?;
-                    if let Err(e) = backup::write(&vault, &url, password, f) {
+                    if let Err(e) = backup::write(&vault, &url, password, &value["categories"], f) {
                         let _ = std::fs::remove_file(path);
                         return Err(e);
                     }
                 } else {
                     let f = std::fs::File::open(path).map_err(|_| "Cannot open backup.")?;
-                    backup::restore(&vault, &url, password, f)?;
+                    backup::restore(&vault, &url, password, &value["categories"], f)?;
                 }
                 return Ok(json!(true));
             }
@@ -1052,12 +1073,39 @@ async fn local(
                 vault.prune(&vault.get("", "state", "settings")?)?;
                 return vault.history(w);
             }
+            "save-body" => {
+                if let Some(path) = file {
+                    vault.prune(&vault.get("", "state", "settings")?)?;
+                    vault.save_body(w, record, value.as_str().unwrap_or("response"), &path)?;
+                }
+            }
+            "has-example" => {
+                vault.prune(&vault.get("", "state", "settings")?)?;
+                return vault.get(w, "example", record);
+            }
+            "keep-example" => {
+                let job = s
+                    .files
+                    .results
+                    .get(&format!("{w}:{}", text(value, "download")))
+                    .ok_or("Transfer expired.")?;
+                vault.append(
+                    w,
+                    &Value::Null,
+                    &vault.get("", "state", "settings")?,
+                    Some(job),
+                    Some(record),
+                )?;
+            }
             "read" => return vault.get(w, "history", record),
             "clear" => vault.clear(w, record)?,
             "append" => {
                 let prefs = vault.get("", "state", "settings")?;
                 if prefs["history"] != false {
-                    vault.append(w, value, &prefs)?;
+                    let job = value["retain"]
+                        .as_str()
+                        .and_then(|key| s.files.results.get(&format!("{w}:{key}")));
+                    vault.append(w, value, &prefs, job, None)?;
                 }
             }
             _ => return Err("Invalid local operation.".into()),
@@ -1126,9 +1174,9 @@ mod tests {
             "https://example.test/tgam"
         );
         assert!(server_url("http://localhost:5173").is_ok());
+        assert!(server_url("http://example.test").is_ok());
+        assert!(server_url("http://192.168.0.1").is_ok());
         for url in [
-            "http://example.test",
-            "http://192.168.0.1",
             "https://a:b@host",
             "https://host/?key=secret",
             "file:///tmp",

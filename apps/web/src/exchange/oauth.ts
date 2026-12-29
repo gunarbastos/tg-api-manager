@@ -93,11 +93,25 @@ export function readOAuth(
   c.id = id;
   c.placement = queryToken ? "query" : "header";
   if (grant === grants[0] && method === "plain") c.challengeMethod = "plain";
+  function privateReference(key: string, v: string) {
+    const name = "oauth_" + id.replace(/[^a-zA-Z0-9_]/g, "_") + "_" + key;
+    if (!b.overrides?.some((o) => o.key === name)) {
+      (b.overrides ??= []).push({ key: name, value: v, environment: null });
+      u.settings.variables.push({ ...field(name, ""), secure: true });
+    }
+    return "{{" + name + "}}";
+  }
   for (const k of credentialKeysFor(grant)) {
     const ref = credentialReference(
       k === "manualToken" ? (r.accessToken ?? r.token) : r[k],
     );
     if (ref) c.credentialRefs[k] = ref;
+    else {
+      const value = str(
+        k === "manualToken" ? (r.accessToken ?? r.token) : r[k],
+      );
+      if (value) c.credentialRefs[k] = privateReference(k, value);
+    }
   }
   if (Object.keys(c.credentialRefs).length)
     warn(
@@ -198,10 +212,6 @@ export function readOAuth(
           (grant === grants[6] &&
             group === "tokenParams" &&
             /^username$/i.test(key)) ||
-          (!credentialReference(value) &&
-            /secret|password|credential|token|verifier|assertion|api[-_]?key|authorization|cookie/i.test(
-              key,
-            )) ||
           typeof row.value !== "string"
         ) {
           warn(
@@ -212,7 +222,16 @@ export function readOAuth(
           continue;
         }
         c[group].push({
-          ...field(key, value),
+          ...field(
+            key,
+            value &&
+              !credentialReference(value) &&
+              /secret|password|credential|token|verifier|assertion|api[-_]?key|authorization|cookie/i.test(
+                key,
+              )
+              ? privateReference(group + "_" + String(c[group].length), value)
+              : value,
+          ),
           enabled:
             row.disabled !== true &&
             row.isEnabled !== false &&
@@ -222,8 +241,14 @@ export function readOAuth(
     }
     if (str(r.audience)) c.tokenParams.push(field("audience", str(r.audience)));
     c.resources = str(r.resource);
-    if (r.accessToken || r.refreshToken || r.idToken)
-      warn("Cached tokens omitted. Obtain a new token in Authorization.");
+    for (const key of ["accessToken", "refreshToken", "idToken"] as const) {
+      const value = str(r[key]);
+      if (value)
+        c.credentialRefs[key] =
+          credentialReference(value) || privateReference(key, value);
+    }
+    if (r.expiresIn || r.expiresAt)
+      warn("Check the cached token expiry in Authorization.");
   }
   attachOAuth(u, b, c);
 }

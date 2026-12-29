@@ -1,6 +1,7 @@
+import { policy as servicePolicy, logLine } from "./service-policy.js";
 import { pairConnector } from "./local-connections.js";
 import { validPreferences } from "../../../common/api/preferences.js";
-import { accountRoutes, active } from "./accounts.js";
+import { accountRoutes, active, saveAdministration } from "./accounts.js";
 import { build } from "../../../common/api/version.js";
 import { desktopProtocol } from "../../../common/api/accounts.js";
 import { validSkin, type SkinSelection } from "../../../common/api/skins.js";
@@ -61,6 +62,7 @@ export function buildApp(
   origin: URL,
   setup: Awaited<ReturnType<typeof provision>>,
   logger = false,
+  providerFetch?: import("openid-client").CustomFetch,
 ) {
   const app = Fastify({
     logger,
@@ -69,17 +71,33 @@ export function buildApp(
   });
   const session = sessions(pool, origin);
   const limiter = loginLimiter();
+  app.get("/session-policy", async () => ({
+    remember: (await servicePolicy(pool)).remember,
+  }));
+  app.addHook("onResponse", async (req, res) => {
+    const p = await servicePolicy(pool);
+    if (p.logging === "off" || (p.logging === "errors" && res.statusCode < 500))
+      return;
+    const event = {
+      time: new Date().toISOString(),
+      route: req.routeOptions.url,
+      method: req.method,
+      status: res.statusCode,
+      ...(p.logging === "diagnostics"
+        ? { elapsed: res.elapsedTime, id: req.id }
+        : {}),
+    };
+    if (p.managed) await logLine(p, event);
+    else if (res.statusCode >= 500) req.log.error(event, "Request failed");
+    else req.log.info(event, "Request");
+  });
   app.setErrorHandler(
-    (err: Error & { statusCode?: number }, request, reply) => {
+    (err: Error & { statusCode?: number }, _request, reply) => {
       if (err instanceof Problem) return fail(reply, err.status, err.message);
       if ("code" in err && err.code === "23505")
         return fail(reply, 409, "That name is already in use here.");
       if (err.statusCode && err.statusCode < 500)
         return fail(reply, err.statusCode, "Invalid request.");
-      request.log.error(
-        { name: err.name, route: request.routeOptions.url },
-        "Request failed",
-      );
       return fail(reply, 500, "Something went wrong. Try again.");
     },
   );
@@ -100,6 +118,10 @@ export function buildApp(
         "/account",
         "/admin",
         "/auth/recover",
+        "/auth/register",
+        "/auth/change",
+        "/auth/verify-email",
+        "/auth/email",
         "/auth/factor",
         "/auth/start",
         "/auth/finish",
@@ -175,7 +197,14 @@ export function buildApp(
       .send({ user: result.user } satisfies AuthResponse);
   });
 
-  const signIn = accountRoutes(app, pool, origin, setup.master, session);
+  const signIn = accountRoutes(
+    app,
+    pool,
+    origin,
+    setup.master,
+    session,
+    providerFetch,
+  );
   app.post<{ Body: LoginRequest }>("/auth/login", async (request, reply) => {
     const body = request.body;
     if (!validLogin(body))
@@ -267,8 +296,9 @@ export function buildApp(
       editor?: unknown;
       preferences?: unknown;
       skin?: unknown;
+      administration?: unknown;
     } | null;
-  }>("/settings", async (request, reply) => {
+  }>("/settings", { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const user = await authenticated(request, reply);
     if (!user) return;
     const { preferences, skin } = request.body ?? {};
@@ -310,8 +340,12 @@ export function buildApp(
       (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
     )
       throw new Problem("Script timeout must be 1–3600 seconds.");
-    await pool.query(
-      `UPDATE users SET
+    const { administration, verify } = request.body;
+    await transaction(pool, async (db) => {
+      if (administration !== undefined)
+        await saveAdministration(db, user.id, administration, setup.master);
+      await db.query(
+        `UPDATE users SET
          verify_tls=COALESCE($1,verify_tls),
          script_timeout=COALESCE($3,script_timeout),
          editor_preferences=COALESCE($4,editor_preferences),
@@ -323,17 +357,18 @@ export function buildApp(
          script_memory=COALESCE($7,script_memory),
          script_concurrency=COALESCE($8,script_concurrency)
        WHERE id=$2`,
-      [
-        request.body.verify ?? null,
-        user.id,
-        seconds ?? null,
-        editor ?? null,
-        preferences ?? {},
-        skin ?? null,
-        scriptMemory ?? null,
-        scriptConcurrency ?? null,
-      ],
-    );
+        [
+          verify ?? null,
+          user.id,
+          seconds ?? null,
+          editor ?? null,
+          preferences ?? {},
+          skin ?? null,
+          scriptMemory ?? null,
+          scriptConcurrency ?? null,
+        ],
+      );
+    });
     return reply.code(204).send();
   });
 

@@ -6,7 +6,18 @@ import {
 
 export const account = { ...accountDefaults };
 export function accountValues(raw: unknown): AccountPreferences {
-  return { ...accountDefaults, ...(validPreferences(raw) ? raw : {}) };
+  if (!validPreferences(raw)) return { ...accountDefaults };
+  // Older versions kept original values except for sensitive header names.
+  return {
+    ...accountDefaults,
+    ...(raw.originalHistory
+      ? {
+          historyBody: "Original" as const,
+          historyHeaders: "Filtered" as const,
+        }
+      : {}),
+    ...raw,
+  };
 }
 export function preferenceChanges(
   original: AccountPreferences,

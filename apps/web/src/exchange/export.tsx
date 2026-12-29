@@ -228,7 +228,8 @@ export function ExportFlow({
       (i) =>
         !settings.format.endsWith("Environment") || i.kind === "environment",
     );
-    const secure = !!settings.secure && !!snapshot.owner;
+    const secure =
+      !!settings.secure && !!(snapshot.secureExport ?? snapshot.owner);
     const data =
       secure || settings.overrides || eligible.some((i) => i.personal)
         ? await c.call<ExportValues>("/exchange-values", {
@@ -239,7 +240,7 @@ export function ExportFlow({
           })
         : { variables: [], overrides: [] };
     // A member can include private values alongside overrides for shared environments.
-    if (settings.secure && !snapshot.owner) {
+    if (settings.secure && !(snapshot.secureExport ?? snapshot.owner)) {
       const ids = eligible.filter((i) => i.personal).map((i) => i.id);
       if (ids.length) {
         const own = await c.call<ExportValues>("/exchange-values", {
@@ -569,7 +570,7 @@ export function ExportFlow({
                 inspect(on);
               })}
 
-              {snapshot.owner &&
+              {(snapshot.secureExport ?? snapshot.owner) &&
                 (settings.format.startsWith("OpenAPI") ||
                   settings.format === "Swagger UI ZIP") &&
                 check("Include Secure values", !!settings.secure, (secure) => {
@@ -584,7 +585,7 @@ export function ExportFlow({
                       exportOptions({ externalIds });
                     },
                   )}
-                  {(snapshot.owner ||
+                  {((snapshot.secureExport ?? snapshot.owner) ||
                     items.some((i) => i.personal && selected.has(i.id))) &&
                     check(
                       "Include Secure values",

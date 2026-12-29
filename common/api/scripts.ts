@@ -120,6 +120,8 @@ export interface Change {
   after: Field | null;
 }
 export interface Program {
+  retries?: number;
+  detailed?: boolean;
   live?: boolean;
   memory?: number;
   concurrency?: number;

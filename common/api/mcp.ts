@@ -25,7 +25,41 @@ export interface Access {
   http: number;
   retention: number;
 }
+export type Overrides = Partial<Access> & { tools?: Record<string, boolean> };
+export function effectiveAccess(base: Access, overrides?: Overrides): Access {
+  const { tools: changes, ...rest } = overrides ?? {};
+  const methods = new Set(base.methods);
+  for (const [name, enabled] of Object.entries(changes ?? {})) {
+    if (enabled) methods.add(name);
+    else methods.delete(name);
+  }
+  return {
+    ...base,
+    ...rest,
+    origins: [...(rest.origins ?? base.origins)],
+    methods: [...methods],
+  };
+}
+export function changedAccess(
+  base: Access,
+  next: Access,
+  previous: Overrides = {},
+): Overrides {
+  const out: Overrides = { ...previous };
+  const before = effectiveAccess(base, previous);
+  for (const k of Object.keys(next) as (keyof Access)[]) {
+    if (k === "methods") continue;
+    if (JSON.stringify(before[k]) !== JSON.stringify(next[k]))
+      Object.assign(out, { [k]: next[k] });
+  }
+  for (const key of new Set([...before.methods, ...next.methods])) {
+    if (before.methods.includes(key) !== next.methods.includes(key))
+      out.tools = { ...out.tools, [key]: next.methods.includes(key) };
+  }
+  return out;
+}
 export interface Activity {
+  registration?: string;
   time: number;
   agent: string;
   tool: string;
@@ -37,6 +71,7 @@ export interface Activity {
   run?: string;
 }
 export interface Command {
+  registration?: string;
   id: string;
   epoch: string;
   name: string;

@@ -1,3 +1,19 @@
+import { unpack } from "./vault.js";
+async function protectedDefinitions(db: PoolClient, w: string, master: Buffer) {
+  const { rows } = await db.query<{
+    id: string;
+    variables: Item["settings"]["variables"];
+  }>(
+    `SELECT id, settings->'variables' AS variables FROM rest_items WHERE workspace_id=$1 AND settings->'variables' @> '[{"secure":true}]' ORDER BY id`,
+    [w],
+  );
+  return JSON.stringify(
+    rows.map((r) => [
+      r.id,
+      unpack(r.variables, w, r.id, master).filter((v) => v.secure),
+    ]),
+  );
+}
 import {
   diagnostics,
   secureMessage,
@@ -85,7 +101,7 @@ import { readValues, storeValue, commitOverrides } from "./personal.js";
 import { decodePreview } from "./script-codec.js";
 import { execute } from "./execute.js";
 import {
-  methods,
+  validMethod,
   lineage,
   tlsPolicy,
   type TlsSettings,
@@ -129,6 +145,15 @@ export function restRoutes(
       c.w,
       parent === undefined ? undefined : { master, parent, environment },
     );
+    if (parent !== undefined) {
+      const rights =
+        "rights" in c
+          ? (c as Context).rights
+          : await access(c.db, c.w, c.user, false);
+      if (!rights.secure.includes("use"))
+        for (const e of tree)
+          e.settings.variables = e.settings.variables.filter((v) => !v.secure);
+    }
     if (!automated(req)) await appendSelected(c, master, tree, environment);
     return tree;
   }
@@ -143,7 +168,20 @@ export function restRoutes(
     if (!user) throw new Problem("Sign in to continue.", 401);
     return transaction(pool, async (db) => {
       const rights = await access(db, w, user, change !== "read");
+      if (change === "write" && rights.role === "guest")
+        throw new Problem("Guest access is read-only.", 403);
+      // Compare protected definitions inside the transaction so bulk edits and
+      // script writes cannot sidestep the same rule used by the editor.
+      const guarded = change === "write" && !rights.secure.includes("replace");
+      const previous = guarded
+        ? await protectedDefinitions(db, w, master)
+        : undefined;
       const result = await run({ db, w, user, rights });
+      if (guarded && previous !== (await protectedDefinitions(db, w, master)))
+        throw new Problem(
+          "Your role cannot change shared Secure variables.",
+          403,
+        );
       if (change === "write") await expireDismissals({ db, w, user, rights });
       if (change === "write")
         await db.query(
@@ -164,7 +202,7 @@ export function restRoutes(
       return result;
     });
   }
-  // Both transports only replay same-origin redirects. Recheck the session,
+  // Before a redirect, recheck the session,
   // membership and the snapshot that authorized the original transmission.
   async function accessStamp({ db, w, user, rights }: Context) {
     const values = await db.query(
@@ -256,7 +294,7 @@ export function restRoutes(
         (automated(req) && !["pin", "bundle"].includes(req.body.action))
       )
         unavailable();
-      return packages((mode, run) => scoped(req, mode, run), req.body);
+      return packages((mode, run) => scoped(req, mode, run), req.body, master);
     },
   );
   const connections = async (db: PoolClient, w: string) =>
@@ -305,7 +343,7 @@ export function restRoutes(
       async ({ db, w }) =>
         (
           await db.query<import("../../../common/api/mcp.js").WorkspaceAudit>(
-            "SELECT c.version,u.username AS actor,c.operation,c.created FROM mcp_changes c JOIN users u ON c.actor=u.id WHERE c.workspace_id=$1 ORDER BY c.version DESC LIMIT 100",
+            "SELECT c.version,coalesce(u.username,a.former_username) AS actor,c.operation,c.created FROM mcp_changes c JOIN attribution a ON c.actor=a.id LEFT JOIN users u ON c.actor=u.id WHERE c.workspace_id=$1 ORDER BY c.version DESC LIMIT 100",
             [w],
           )
         ).rows,
@@ -315,6 +353,7 @@ export function restRoutes(
     scoped(req, "read", async (c) => ({
       ...(await snapshot(c)),
       owner: c.rights.owner,
+      secureExport: c.rights.secure.includes("export"),
       dismissed: await dismissed(c.db, c.w, c.user),
     })),
   );
@@ -365,13 +404,14 @@ export function restRoutes(
     Params: Params;
     Body: import("../../../common/api/prepare.js").Prepared & {
       binary?: string;
+      verify?: boolean;
     };
   }>(path + "/transfer", large, async (req) => {
     await scoped(req, "read", () => Promise.resolve());
     const b = req.body;
     if (
       Object.is(b, null) ||
-      !methods.includes(b.method) ||
+      !validMethod(b.method) ||
       typeof b.address !== "string" ||
       typeof b.body !== "string" ||
       !Array.isArray(b.headers) ||
@@ -409,11 +449,16 @@ export function restRoutes(
     try {
       const result = await execute(
         b,
-        30,
+        typeof b.transport?.timeout === "number" &&
+          Number.isInteger(b.transport.timeout) &&
+          b.transport.timeout >= 1 &&
+          b.transport.timeout <= 3600
+          ? b.transport.timeout
+          : 30,
         controller.signal,
         undefined,
-        true,
-        false,
+        b.verify !== false,
+        b.transport?.follow === true,
         job,
         { id: "preview", files: {} },
       );
@@ -514,13 +559,10 @@ export function restRoutes(
         return row.value;
       }
       if (args.action === "presign") {
-        const method = cryptoText(
-          args.method,
-          "GET",
-        ) as Item["request"]["method"];
+        const method = cryptoText(args.method, "GET");
         const address = cryptoText(args.url);
         if (
-          !methods.includes(method) ||
+          !validMethod(method) ||
           !/^https?:\/\//i.test(address) ||
           !URL.canParse(address)
         )
@@ -571,9 +613,14 @@ export function restRoutes(
     async (req, reply) => {
       if (automated(req)) unavailable();
       reply.header("Cache-Control", "no-store");
-      return scoped(req, "read", async ({ db, w }) => {
+      return scoped(req, "read", async ({ db, w, rights }) => {
         if (!req.body) unavailable();
-        const item = await detail(db, w, req.body.id, master);
+        const item = await detail(
+          db,
+          w,
+          req.body.id,
+          rights.secure.includes("reveal") ? master : undefined,
+        );
         if (item.revision !== req.body.revision) conflict();
         return item.settings.variables;
       });
@@ -747,6 +794,7 @@ export function restRoutes(
           ? { version: rights.version }
           : await library(db, w, user, rights.version);
       if ("entries" in data) {
+        data.access = { role: rights.role, secure: rights.secure };
         if (own) await addPersonal(ctx, master, data);
         else {
           const shared = new Set(data.entries.map((e) => e.id));
@@ -872,7 +920,14 @@ export function restRoutes(
       "read",
       async (c) =>
         (!automated(req) && (await personalDetail(c, master, req.params.id))) ||
-        detail(c.db, c.w, req.params.id, automated(req) ? undefined : master),
+        detail(
+          c.db,
+          c.w,
+          req.params.id,
+          automated(req) || !c.rights.secure.includes("reveal")
+            ? undefined
+            : master,
+        ),
     ),
   );
   app.post<{
@@ -915,9 +970,22 @@ export function restRoutes(
           const item = definition
             ? definition.personal
               ? await savePersonal(c, master, definition)
-              : await save(db, w, user, definition, master)
+              : await save(
+                  db,
+                  w,
+                  user,
+                  definition,
+                  master,
+                  false,
+                  !c.rights.secure.includes("reveal"),
+                )
             : ((own ? await personalDetail(c, master, source.id) : undefined) ??
-              (await detail(db, w, source.id, master)));
+              (await detail(
+                db,
+                w,
+                source.id,
+                c.rights.secure.includes("reveal") ? master : undefined,
+              )));
           if (!item || !allowed(item.kind)) unavailable();
           if (!definition && item.revision !== source.revision) conflict();
           const keys = new Set(item.settings.variables.map((v) => v.key));
@@ -989,8 +1057,16 @@ export function restRoutes(
     path + "/items",
     { bodyLimit: 32 * 1024 * 1024 },
     async (req) =>
-      scoped(req, "write", ({ db, w, user }) =>
-        save(db, w, user, req.body, master, automated(req)),
+      scoped(req, "write", ({ db, w, user, rights }) =>
+        save(
+          db,
+          w,
+          user,
+          req.body,
+          master,
+          automated(req),
+          !rights.secure.includes("reveal"),
+        ),
       ),
   );
   app.post<{ Params: Params; Body: Move | null }>(
@@ -1053,6 +1129,11 @@ export function restRoutes(
         reply.raw.once("close", () => {
           if (!reply.raw.writableEnded) abort.abort();
         });
+        const view =
+          automated(req) || !req.body?.inspectSecrets
+            ? undefined
+            : req.body.controls;
+        const visible = new Set<string>();
         const sensitive = new Set<string>();
         const protectedValues = new Set<string>();
         const opaque = new Set<string>();
@@ -1177,8 +1258,17 @@ export function restRoutes(
                   ];
             try {
               const parents = [workspace, ...lineage(tree, item.parent)];
+              if (!rights.secure.includes("use")) {
+                item.settings.variables = item.settings.variables.filter(
+                  (v) => !v.secure,
+                );
+                if (script)
+                  script.shared = script.shared.filter(
+                    (v) => !v.secure && !v.secureId,
+                  );
+              }
               if (
-                automated(req) &&
+                (automated(req) || !rights.secure.includes("reveal")) &&
                 item.settings.variables.some((v) => v.secure)
               ) {
                 if (!item.id) unavailable();
@@ -1205,7 +1295,8 @@ export function restRoutes(
                   if (!row.secureId) return row;
                   const current = definitions.get(row.secureId);
                   if (!current || row.key !== current.key) unavailable();
-                  if (automated(req)) return current;
+                  if (automated(req) || !rights.secure.includes("reveal"))
+                    return current;
                   return { ...current, enabled: row.enabled, value: row.value };
                 });
               }
@@ -1235,6 +1326,8 @@ export function restRoutes(
                 );
                 if (source?.secure) used.add(source);
                 if (value && (privateValue || source?.secure)) {
+                  if (privateValue ? view?.revealPersonal : view?.revealSecure)
+                    visible.add(value);
                   opaque.add(value);
                   sensitive.add(value);
                   if (source?.secure || automated(req))
@@ -1271,10 +1364,17 @@ export function restRoutes(
                   if (found.value) sensitive.add(found.value);
                 }
               }
+              const authMode = effective([...parents, item]).auth?.config.mode;
+              const manualAuth =
+                item.request.transport?.collision === "manual" &&
+                effective([...parents, item]).headers.some(
+                  (h) => h.row.key.toLowerCase() === "authorization",
+                );
               const ready = {
                 ...(native ? { proxyValues } : {}),
-                ...(effective([...parents, item]).auth?.config.mode ===
-                "OAuth 2.0"
+                ...(!manualAuth &&
+                !item.request.transport?.literal &&
+                authMode === "OAuth 2.0"
                   ? {
                       oauth: await resolveOAuth(
                         db,
@@ -1308,6 +1408,12 @@ export function restRoutes(
                   script?.literal,
                   track,
                   (v) => {
+                    if (
+                      (authMode === "Basic" && view?.revealBasic) ||
+                      (authMode === "Bearer token" && view?.revealBearer) ||
+                      (authMode === "API key" && view?.revealApiKey)
+                    )
+                      visible.add(v);
                     sensitive.add(v);
                     if (v.startsWith("Basic ") && protectedValues.size)
                       protectedValues.add(v);
@@ -1381,7 +1487,7 @@ export function restRoutes(
         );
         if ("unfamiliar" in prepared) return prepared;
         const soap =
-          req.body?.item.request.mode === "SOAP"
+          !prepared.transport?.literal && req.body?.item.request.mode === "SOAP"
             ? req.body.item.request.soap
             : undefined;
         const checks: string[] = [];
@@ -1404,7 +1510,7 @@ export function restRoutes(
             const output = (await workers.phase(
               (await binding(req)) ?? "",
               req.params.workspace.toLowerCase(),
-              { id: req.body.script.id, seconds: 5 },
+              { id: req.body.script.id, seconds: req.body.script.seconds ?? 5 },
               abort.signal,
               { transmit: hookView.body },
             )) as { body?: string; failure?: string };
@@ -1437,6 +1543,26 @@ export function restRoutes(
               throw new Problem("Invalid OAuth placement or prefix.");
             }
           }
+          for (const [key, value] of prepared.headers) {
+            if (key.toLowerCase() === "cookie") {
+              for (const v of [
+                value,
+                ...value
+                  .split(";")
+                  .map((s) => s.slice(s.indexOf("=") + 1).trim()),
+              ])
+                if (v) {
+                  sensitive.add(v);
+                  if (view?.revealCookies) visible.add(v);
+                }
+            }
+            if (
+              key.toLowerCase() === "authorization" &&
+              ((/^basic /i.test(value) && view?.revealBasic) ||
+                (/^bearer /i.test(value) && view?.revealBearer))
+            )
+              visible.add(value);
+          }
           for (const [key, value] of prepared.headers)
             if (
               key.toLowerCase() === "authorization" ||
@@ -1447,6 +1573,10 @@ export function restRoutes(
           for (const value of [...sensitive])
             if (value) {
               const encoded = encodeURIComponent(value.toWellFormed());
+              if (visible.has(value)) {
+                visible.add(encoded);
+                visible.add(encoded.replaceAll("%20", "+"));
+              }
               sensitive.add(encoded);
               sensitive.add(encoded.replaceAll("%20", "+"));
               if (protectedValues.has(value)) {
@@ -1471,6 +1601,7 @@ export function restRoutes(
                 accessStamp: stamp,
                 protectedValues: [...protectedValues],
                 redact: [...sensitive],
+                ...(visible.size ? { visible: [...visible] } : {}),
                 ...(soap
                   ? {
                       soapDiagnostics: checks,
@@ -1497,10 +1628,26 @@ export function restRoutes(
           );
           if ("confirm" in auth) return auth;
           values = auth.values;
+          if (view?.revealOAuth) for (const v of values) visible.add(v);
         }
-        const scriptMask = automated(req)
-          ? [...values, ...protectedValues]
-          : values.slice();
+        const controls = automated(req) ? undefined : req.body?.controls;
+        prepared.transport = {
+          ...prepared.transport,
+          previewKiB: Math.min(
+            2048,
+            Math.max(1, Math.floor(Number(req.body?.previewKiB) || 2048)),
+          ),
+          forwardFiles: controls?.forwardFiles === true,
+          forwardCredentials: controls?.forwardCredentials === true,
+          capture: controls?.capturePrepared === true,
+          wire: controls?.captureWire === true,
+        };
+        const scriptMask =
+          automated(req) || controls?.maskScripts
+            ? [...values, ...protectedValues, ...sensitive]
+            : controls?.protectedStreams
+              ? []
+              : values.slice();
         const protect =
           protectedValues.size > 0 &&
           (automated(req) || !req.body?.showSecrets);
@@ -1566,7 +1713,7 @@ export function restRoutes(
             job,
             transfer,
             req.body?.cookieJar && !req.body.item.settings.disableCookies
-              ? new TargetJar(req.body.cookieJar)
+              ? new TargetJar(req.body.cookieJar, req.body.cookieRules)
               : undefined,
             stamp
               ? async () =>
@@ -1621,7 +1768,7 @@ export function restRoutes(
           const secrets = [...values, ...sensitive];
           const response = mask(
             { ...originalResponse },
-            script?.hooks && !req.body?.showSecrets ? secrets : values,
+            !req.body?.showSecrets ? secrets : values,
           );
           if (response.body !== original.body || values.length)
             delete response.raw;
@@ -1630,10 +1777,19 @@ export function restRoutes(
           if (protectedValues.size && !protect) response.unmasked = true;
           if (
             req.body?.inspectSecrets &&
-            protect &&
-            !automated(req) &&
-            !prepared.oauth
+            (protect ||
+              secrets.length ||
+              controls?.capturePrepared ||
+              controls?.captureWire) &&
+            !automated(req)
           ) {
+            if (visible.size) {
+              const { headers, body } = mask(
+                { ...originalResponse },
+                secrets.filter((s) => !visible.has(s)),
+              );
+              response.presentation = { headers, body };
+            }
             response.inspection = {
               body: original.body,
               headers: original.headers,
@@ -1649,7 +1805,9 @@ export function restRoutes(
             if (!original.incomplete) response.download = transfer.id;
           }
           if (trace)
-            response.trace = trace.map((row) => {
+            response.trace = trace.map((source) => {
+              const row = { ...source };
+              delete row.wire;
               const safe = mask(
                 {
                   ...originalResponse,

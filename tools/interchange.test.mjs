@@ -2194,7 +2194,8 @@ test("Requestly typed OAuth settings, scoped environment, inherited auth and pri
     "No Auth",
   );
   assert.equal(b.items.find((x) => x.kind === "environment").parent, "rq:c");
-  assert.doesNotMatch(JSON.stringify(b), /private-marker|vendor.example/);
+  assert.doesNotMatch(JSON.stringify(b.items), /private-marker|vendor.example/);
+  assert.ok(b.overrides.some((x) => x.value === "private-marker"));
   for (const format of [
     initial.format,
     "Requestly Collection 1.0.0",
@@ -2243,7 +2244,7 @@ test("Postman uses the selected registration, preserves distinct parameter locat
     ],
     defaults,
   );
-  assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+  assert.doesNotMatch(JSON.stringify(b.items), /private-marker/);
   const c = b.items.find((x) => x.oauth).oauth;
   assert.equal(c.web.auth, "client_secret_post");
   c.desktopAuthorization = "https://desktop.example/auth";
@@ -2274,7 +2275,7 @@ test("unsupported OAuth review never retains nested credentials, including legac
     ],
     defaults,
   );
-  assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+  assert.doesNotMatch(JSON.stringify(b.items), /private-marker/);
   const container = b.items.find((x) => x.kind === "collection");
   assert.equal(container.settings.book?.unsupportedAuth, undefined);
   container.settings.book ??= {};
@@ -2377,7 +2378,7 @@ test("Legacy grants retain behavior in Native and vendor round trips", () => {
       c.challengeMethod,
       grant_type.endsWith("pkce") ? "plain" : "S256",
     );
-    assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+    assert.doesNotMatch(JSON.stringify(b.items), /private-marker/);
     for (const format of [
       initial.format,
       "Postman Collection 2.1",
@@ -2461,7 +2462,7 @@ test("Credential references retain authored names without copying literal values
     ],
   ]) {
     const b = read([pmFile(properties)], defaults);
-    assert.doesNotMatch(JSON.stringify(b), /private-marker/);
+    assert.doesNotMatch(JSON.stringify(b.items), /private-marker/);
     for (const format of [
       initial.format,
       "Postman Collection 2.1",
@@ -2469,6 +2470,11 @@ test("Credential references retain authored names without copying literal values
     ]) {
       if (expected.codeVerifier && format.startsWith("Requestly")) continue;
       const back = roundTrip(b, format).items.find((x) => x.oauth).oauth;
+      if (expected.codeVerifier) {
+        assert.ok(b.overrides.some((x) => x.value === "private-marker"));
+        assert.match(back.credentialRefs.clientSecret, /^\{\{oauth_/);
+        delete back.credentialRefs.clientSecret;
+      }
       assert.deepEqual(back.credentialRefs, expected);
     }
   }

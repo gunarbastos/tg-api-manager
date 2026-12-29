@@ -143,6 +143,16 @@ interface Signing {
   options: Record<string, unknown>;
 }
 export interface Prepared {
+  transport?: Definition["transport"] & {
+    origins?: string[];
+    forwardCredentials?: boolean;
+    forwardFiles?: boolean;
+    capture?: boolean;
+    previewKiB?: number;
+    wire?: boolean;
+    omit?: string[];
+    timeout?: number;
+  };
   messageSecurity?: MessageSecurity;
   messageAction?: string;
   soapAuto?: boolean;
@@ -179,6 +189,15 @@ export function prepare(
   temporary: Field[] = [],
 ): Prepared {
   const d = item.request;
+  const transport = d.transport;
+  if (transport?.literal)
+    return {
+      address: d.base,
+      method: d.method,
+      body: "",
+      headers: [],
+      transport,
+    };
   const values = new Map<string, string>();
   const definitions = new Map<string, Field>();
   for (const f of [
@@ -208,6 +227,7 @@ export function prepare(
   }
   const substitute = (s: string, escape = false) => {
     charge(s.length);
+    if (transport?.verbatim) return s;
     return s.replace(/\{\{([^{}]+)\}\}/g, (_: string, name: string) => {
       function resolve(ref: string): string {
         const key = vaultKey(ref, definitions);
@@ -216,6 +236,12 @@ export function prepare(
         const value = ref.startsWith("vault#")
           ? definitions.get(key)?.value
           : ((key === ref ? local.get(key) : undefined) ?? values.get(key));
+        if (
+          value === undefined &&
+          transport?.missing &&
+          !ref.startsWith("vault")
+        )
+          return _;
         if (value === undefined)
           throw new PreparationError("Missing variable: " + ref);
         used?.(key, value);
@@ -274,8 +300,33 @@ export function prepare(
       substitute,
     ),
   );
-  const a = auth?.config;
-  const extra: Pick<Prepared, "signing"> = {};
+  const a =
+    transport?.collision === "manual" &&
+    pairs.some(([k]) => k.toLowerCase() === "authorization") &&
+    auth?.config.mode !== "API key"
+      ? undefined
+      : auth?.config;
+  const omit = [...parents, item]
+    .flatMap((x) => x.settings.headers)
+    .filter(
+      (h) =>
+        h.enabled &&
+        h.suppress &&
+        !pairs.some(([k]) => k.toLowerCase() === h.key.toLowerCase()),
+    )
+    .map((h) => h.key.toLowerCase())
+    .filter((k) =>
+      [
+        "host",
+        "content-length",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+        "transfer-encoding",
+      ].includes(k),
+    );
+  const extra: Pick<Prepared, "signing" | "transport"> =
+    transport || omit.length ? { transport: { ...transport, omit } } : {};
   if (a && signed(a.mode)) {
     let options: unknown;
     try {
@@ -306,19 +357,24 @@ export function prepare(
       throw new PreparationError("Complete the authorization fields.");
     credentialUsed?.(value);
     if (a.mode === "API key" && a.query) {
-      const keep = params.filter((p) => parts(p).key !== key);
-      params.splice(
-        0,
-        params.length,
-        ...keep,
-        encodeURIComponent(key.toWellFormed()) +
-          "=" +
-          encodeURIComponent(value.toWellFormed()),
+      const keep = params.filter(
+        (p) => transport?.collision === "both" || parts(p).key !== key,
       );
+      if (transport?.collision !== "manual" || keep.length === params.length)
+        params.splice(
+          0,
+          params.length,
+          ...keep,
+          encodeURIComponent(key.toWellFormed()) +
+            "=" +
+            encodeURIComponent(value.toWellFormed()),
+        );
     } else {
-      for (let i = pairs.length - 1; i >= 0; i--)
-        if (pairs[i]?.[0].toLowerCase() === key.toLowerCase())
-          pairs.splice(i, 1);
+      const manual = pairs.some(([k]) => k.toLowerCase() === key.toLowerCase());
+      if (!transport?.collision || transport.collision === "generated")
+        for (let i = pairs.length - 1; i >= 0; i--)
+          if (pairs[i]?.[0].toLowerCase() === key.toLowerCase())
+            pairs.splice(i, 1);
       let credential = value;
       if (a.mode === "Basic") {
         const bytes = new TextEncoder().encode(substitute(a.key) + ":" + value);
@@ -328,11 +384,31 @@ export function prepare(
       }
       if (a.mode === "Bearer token") credential = "Bearer " + value;
       credentialUsed?.(credential);
-      pairs.push([key, credential]);
+      if (!manual || transport?.collision !== "manual")
+        pairs.push([key, credential]);
     }
   }
-  const address =
+  let address =
     resolveBase(d, substitute) + (params.length ? "?" + params.join("&") : "");
+  const parsed = URL.parse(address);
+  if (parsed && (parsed.username || parsed.password)) {
+    if (
+      (!a || a.mode === "No Auth" || a.mode === "Inherit") &&
+      !pairs.some(([key]) => key.toLowerCase() === "authorization")
+    ) {
+      const secret = decode(parsed.password.replaceAll("+", "%2B"));
+      const bytes = new TextEncoder().encode(
+        decode(parsed.username.replaceAll("+", "%2B")) + ":" + secret,
+      );
+      const value =
+        "Basic " +
+        btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""));
+      if (secret) credentialUsed?.(secret);
+      credentialUsed?.(value);
+      pairs.push(["Authorization", value]);
+    }
+    address = address.replace(/^(https?:\/\/)[^/?#]*@/i, "$1");
+  }
   let body = "";
   if (d.mode === "Multipart" || d.mode === "Binary") {
     const suppress = [...parents, item].some((x) =>
@@ -394,7 +470,7 @@ export function prepare(
     const policy = [...parents, item].findLast(
       (x) => x.settings.messageSecurity,
     )?.settings.messageSecurity;
-    if (policy?.mode === "Enabled") {
+    if (policy?.mode === "Enabled" && !transport?.skipSecurity) {
       const resolved = { ...policy };
       for (const field of messageFields) {
         const template = policy[field];
@@ -446,7 +522,12 @@ export function referencedTemporary(
     scan(row.key);
     scan(row.value);
   }
-  const a = auth?.config;
+  const a =
+    d.transport?.collision === "manual" &&
+    headers.some(({ row }) => row.key.toLowerCase() === "authorization") &&
+    auth?.config.mode !== "API key"
+      ? undefined
+      : auth?.config;
   if (a && signed(a.mode)) scan(a.value);
   if (a && ["Basic", "API key", "Bearer token"].includes(a.mode)) {
     if (a.mode !== "Bearer token") scan(a.key);

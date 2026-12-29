@@ -24,6 +24,7 @@ export interface Binding {
   token?: string;
   readable?: boolean;
   mime?: string;
+  transient?: boolean;
   origin?: string;
 }
 export interface Progress {
@@ -62,7 +63,7 @@ export async function remember(c: Client, t: Tab, id: string, b?: Binding) {
     await native(
       c,
       "remember",
-      b?.token,
+      b?.transient ? undefined : b?.token,
       { revision: t.item.revision, origin: b?.origin },
       record(t, id),
     );

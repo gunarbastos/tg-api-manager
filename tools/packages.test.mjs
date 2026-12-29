@@ -145,3 +145,30 @@ test("package preparation rejects unavailable initialization APIs before activat
     /missing runtime API/,
   );
 });
+
+test("original console output remains independent from persistence and export after reopening", () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k),
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  };
+  const log = new ConsoleLog("log", storage);
+  const raw = {
+    message: "original-value",
+    kind: "log",
+    phase: "post",
+    source: "send",
+  };
+  const masked = { ...raw, message: "[redacted]" };
+  log.record("send", "request", "test", null, raw, masked, raw);
+  log.configure({ persist: true, days: 1, kib: 2 });
+  assert.equal(store.get("log").includes("original-value"), false);
+  assert.equal(log.output(log.rows, true)[0].message, raw.message);
+  log.configure({ ...log.options, original: true });
+  const restored = new ConsoleLog("log", storage);
+  assert.equal(restored.output(restored.rows)[0].message, masked.message);
+  assert.equal(restored.output(restored.rows, true)[0].message, raw.message);
+  restored.configure({ ...restored.options, original: false });
+  assert.equal(store.get("log").includes("original-value"), false);
+});

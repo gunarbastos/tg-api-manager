@@ -163,7 +163,7 @@ pub struct Worker {
     started: Instant,
     directions: Vec<String>,
     capture: Option<Capture>,
-    retried: bool,
+    retries: u64,
     pending: Option<Suspension>,
     source: Option<crate::payload::Shared>,
     bindings: Value,
@@ -242,7 +242,7 @@ fn start() -> Result<Worker> {
             started: Instant::now(),
             directions: vec![],
             capture: None,
-            retried: false,
+            retries: 1,
             pending: None,
             source: None,
             bindings: Value::Null,
@@ -293,7 +293,7 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             s.scripts.remove(&key).ok_or("Script execution expired.")?
         }
     };
-    let deadline = if let Some(pending) = worker.pending.take() {
+    let mut deadline = if let Some(pending) = worker.pending.take() {
         if !resume
             || text(&body["resume"], "token") != pending.token
             || !body["resume"]["result"].is_object()
@@ -308,6 +308,34 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
         }
         if pre {
             worker.bindings = body["start"]["localBindings"].take();
+            let start = &body["start"];
+            worker.retries = start["retries"].as_u64().unwrap_or(1).min(20);
+            if worker.bindings.is_object() {
+                use sha2::{Digest, Sha256};
+                let chain: Vec<Value> = start["parents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain([&start["item"], &start["environment"]])
+                    .map(|x| {
+                        json!([
+                            x["id"],
+                            x["settings"]["scripts"],
+                            x["settings"]["libraries"]
+                        ])
+                    })
+                    .collect();
+                let revision = Sha256::digest(
+                    json!([chain, start["packages"], worker.bindings["request"]]).to_string(),
+                );
+                worker.bindings["revision"] = json!(
+                    revision
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                );
+                worker.bindings["title"] = start["item"]["name"].clone();
+            }
         }
         Instant::now() + Duration::from_secs(seconds)
     };
@@ -346,6 +374,8 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     let label_id = label.to_owned();
     let ws = workspace.to_owned();
     let bindings = worker.bindings.clone();
+    let asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let prompt = asking.clone();
     let source = worker.source.clone();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -365,9 +395,9 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
                         .as_ref()
                         .ok_or_else(|| "Download unavailable.".to_owned())
                         .and_then(|s| crate::payload::script_range(s, payload)),
-                    "database" | "attachment" => {
-                        crate::connections::host(&context, &label_id, &ws, op, payload, &bindings)
-                    }
+                    "database" | "attachment" => crate::connections::host(
+                        &context, &label_id, &ws, op, payload, &bindings, &prompt,
+                    ),
                     "validateSoap" => validate_soap(payload),
                     "crypto" => crate::script_crypto::operate(payload),
                     "codec" => crate::script_codec::operate(payload),
@@ -400,6 +430,11 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
     let value: Value = loop {
         if cancel.load(Ordering::Acquire) {
             return Err("Request cancelled.".into());
+        }
+        if asking.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(20));
+            deadline += Duration::from_millis(20);
+            continue;
         }
         if Instant::now() >= deadline {
             return Err("Script timed out.".into());
@@ -434,13 +469,13 @@ pub fn phase(state: &State, label: &str, data: &Value, cancel: Cancel) -> Result
             .map(str::to_owned)
             .collect();
     }
-    let repeat = !pre && !worker.retried && value["retry"] == true;
+    let repeat = !pre && worker.retries > 0 && value["retry"] == true;
     if (transmit || pre || repeat || worker.pending.is_some())
         && value.get("failure").is_none()
         && value.get("skipped").is_none()
     {
         if repeat {
-            worker.retried = true;
+            worker.retries -= 1;
             worker.source = None;
         }
         worker.touch();
@@ -607,7 +642,13 @@ pub fn transfer(
         .as_array()
         .is_some_and(|a| !a.is_empty())
         && body["showSecrets"] != true;
-    let script_mask = !oauth.is_empty() || (protect && body["automation"].is_object());
+    let interactive = !body["automation"].is_object();
+    let script_mask = if interactive {
+        body["controls"]["maskScripts"] == true
+            || (!oauth.is_empty() && body["controls"]["protectedStreams"] != true)
+    } else {
+        !oauth.is_empty() || protect
+    };
     let source = request.job.clone();
     if let Some(stream) = capture.as_ref().and_then(|slot| slot.stream.clone()) {
         if script_mask {
@@ -640,20 +681,60 @@ pub fn transfer(
     let mut checks = inspect_soap(&mut res, body, prepared);
     let mut trace = std::mem::take(&mut res.trace);
     // Interactive scripts receive the original transfer independently of display settings.
-    let inspection = (body["inspectSecrets"] == true && !body["automation"].is_object() && protect && oauth.is_empty())
+    let inspection = (body["inspectSecrets"] == true && !body["automation"].is_object() && (protect||!oauth.is_empty()||prepared["redact"].as_array().is_some_and(|a|!a.is_empty())||body["controls"]["captureWire"]==true||body["controls"]["capturePrepared"]==true))
         .then(|| json!({"body":res.body,"headers":res.headers,"trace":trace,"statusText":res.status_text,"raw":res.raw}));
+    let presentation = if inspection.is_some()
+        && (prepared["visible"].is_array() || body["controls"]["revealOAuth"] == true)
+    {
+        let mut view = res.clone();
+        for secret in oauth
+            .iter()
+            .map(String::as_str)
+            .filter(|_| body["controls"]["revealOAuth"] != true)
+            .chain(
+                prepared["redact"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|v| {
+                        !prepared["visible"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|s| s == v))
+                    }),
+            )
+            .filter(|s| !s.is_empty())
+        {
+            mask_response(
+                &mut view,
+                secret,
+                if secret.chars().count() < 10 {
+                    "*"
+                } else {
+                    "[redacted]"
+                },
+            );
+        }
+        Some(json!({"body":view.body,"headers":view.headers}))
+    } else {
+        None
+    };
     if script_mask {
         res.raw = None;
         for secret in oauth
             .iter()
             .map(String::as_str)
             .chain(
-                prepared["protectedValues"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|_| protect),
+                prepared[if body["controls"]["maskScripts"] == true {
+                    "redact"
+                } else {
+                    "protectedValues"
+                }]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|_| protect || body["controls"]["maskScripts"] == true),
             )
             .filter(|s| !s.is_empty())
         {
@@ -718,7 +799,7 @@ pub fn transfer(
                 }
             }
         }
-        if (body["script"]["hooks"] != true || body["showSecrets"] == true)
+        if body["showSecrets"] == true
             && !protect
             && (!body["automation"].is_object() || body["showSecrets"] == true)
             && !oauth.iter().any(|v| v == secret)
@@ -736,6 +817,9 @@ pub fn transfer(
         res.url.clear();
     }
     for line in &mut trace {
+        if let Some(object) = line.as_object_mut() {
+            object.remove("wire");
+        }
         if let Some(rows) = line["headers"].as_array_mut() {
             for row in rows {
                 if matches!(
@@ -751,6 +835,9 @@ pub fn transfer(
     let mut result = json!(res);
     if !checks.is_empty() {
         result["soapDiagnostics"] = json!(checks);
+    }
+    if let Some(rendered) = presentation {
+        result["presentation"] = rendered;
     }
     if let Some(mut original) = inspection {
         if original["raw"].is_null() {
@@ -795,6 +882,7 @@ mod tests {
         let secret = "private-test-token";
         let request = crate::transport::Request {
             recheck: None,
+            transport: serde_json::Value::Null,
             cookies: None,
             connection: None,
             negotiate: None,

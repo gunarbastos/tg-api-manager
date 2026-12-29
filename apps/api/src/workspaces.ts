@@ -76,7 +76,7 @@ export async function visibleWorkspaces(
     `
     SELECT w.id, w.name, w.description, w.icon, w.color,
            json_build_object('id', u.id, 'username', u.username, 'displayName', u.display_name) AS owner,
-           CASE WHEN w.owner_id = m.user_id THEN 'owner' ELSE 'member' END AS role
+           CASE WHEN w.owner_id = m.user_id THEN 'owner' ELSE m.role END AS role
     FROM workspace_members m
     JOIN workspaces w ON w.id = m.workspace_id
     JOIN users u ON u.id = w.owner_id

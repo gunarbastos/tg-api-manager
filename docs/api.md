@@ -132,11 +132,15 @@ TE, Trailer and Transfer-Encoding.
 
 ## Administration and authentication
 
-Production serves these paths below the public URL plus `/api`. Setup grants the first administrator. A password login or completed provider login with a second factor returns 202 and a short-lived challenge. Only POST `/auth/factor` with that challenge and a fresh authenticator or backup code then creates a session. POST `/auth/recover` takes a code and new password for activation or reset. The browser fragment keeps the code out of the web request URL.
+Production serves these paths below the public URL plus `/api`. Setup grants the first administrator. A password login or completed provider login with a second factor returns 202 and a short-lived challenge. POST `/auth/factor` with the challenge and a fresh authenticator or backup code completes the second factor. If password replacement is mandatory, the result is HTTP 202 with a single-use `change` value instead of session credentials. POST `/auth/change` with that value and `password` within three minutes to receive a fresh session on that client, or send `cancel: true` to discard the challenge. The requirement survives expiration and cancellation. POST `/auth/recover` takes a code and new password for activation or reset. The browser fragment keeps the code out of the web request URL.
 
 GET `/auth/providers` exposes enabled labels and branding. POST `/auth/start` takes a provider key and optional authenticated link flag and returns an authorization URL and receipt. GET `/auth/oidc/:key/callback` verifies the provider response and displays a one-time code. POST `/auth/finish` consumes the receipt and code. Linking creates an identity association without switching user.
 
-POST `/account` with an empty object returns account security status. Actions include recovery, begin, enable, regenerate, disable, unlink and owner-only members. POST `/admin` returns the directory to administrators and handles create, reset, enable, disable, promote, demote, clearFactor and provider actions. Secret values are write-only. See `common/api/accounts.ts`.
+GET `/auth/registration` returns public signup and email recovery options. POST `/auth/register` creates a local account when allowed. External registration uses HTTP 202 from `/auth/finish` with a short-lived `enroll` value. Send it back to that endpoint with the chosen account fields. POST `/auth/verify-email` consumes an email confirmation code. POST `/auth/email` with a username requests recovery, or verification with `resend: true`. Registration status is `email`, `approval` or `ready`. Registration creates no workspace membership.
+
+POST `/account` with an empty object returns account security status. Actions include recovery, begin, enable, regenerate, disable, unlink and members for owners and managers. Only owners can edit shared Secure permissions. POST `/admin` returns the directory to administrators and handles account actions (create, edit, approve, verifyEmail, temporary, reset, logout, enable, disable, promote, demote, clearFactor and delete), workspace actions (rename, transfer and delete), policy, provider, registration, smtp and testEmail. Secret values are write-only. See `common/api/accounts.ts`.
+
+Administrators can include `administration` (see `AdministrationChanges` in `common/api/accounts.ts`) in `POST /settings` to save policy, registration, SMTP and provider changes in the same transaction as personal server preferences. Omitted sections are unchanged. Set `smtp` to null to remove the server or send a provider entry with `key` and `remove: true` to delete it. Testing email remains a separate `/admin` action.
 
 ## Desktop protocol and shared settings
 
@@ -307,7 +311,7 @@ Version conflicts return HTTP 409. Rebuild the preview from a fresh snapshot.
 An exchange plan has a 256 MiB request ceiling. The
 per-definition editor and execution limits apply independently.
 
-The exchange snapshot carries an `owner` flag and empty Secure placeholders. Interactive exports can request shared Secure values as workspace owner and private environment values as their owner. Automation cannot use `/exchange-values`.
+The exchange snapshot carries `owner` and `secureExport` flags and empty Secure placeholders. Interactive exports can request shared Secure values with the role export grant and private environment values as their owner. Automation cannot use `/exchange-values`.
 
 The import plan carries explicit `variableEdits`. Each edit has an item `id`, `key` and `secure` flag. Omit `value` to keep the existing value or send an empty string to clear it. The optional `privateEnvironments` and revisioned `overrides` arrays apply to the importer. Undo snapshots are encrypted. Undo with personal changes requires the original importer and unchanged revisions.
 

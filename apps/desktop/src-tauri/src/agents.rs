@@ -180,7 +180,7 @@ fn modify(
 pub fn agent(window: &WebviewWindow, v: &Value) -> Result<Value> {
     let name = text(v, "name");
     let action = text(v, "action");
-    let session = bridge::descriptor(window)?;
+    let session = bridge::descriptor(window)?.with_file_name(format!("mcp-{name}.json"));
     let root = session.parent().unwrap();
     let sandbox = window.app_handle().config().identifier.contains(".dev.");
     let home = if sandbox {
@@ -234,7 +234,20 @@ pub fn agent(window: &WebviewWindow, v: &Value) -> Result<Value> {
         .join(filename);
     let original = load(&path)?;
     let stamp = digest(original.as_deref().unwrap_or("").as_bytes());
-    let (state, next) = modify(name, original.as_deref(), action, &bin, &session)?;
+    let legacy = bridge::descriptor(window)?;
+    let old = modify(name, original.as_deref(), "inspect", &bin, &legacy)?.0;
+    let (state, next) = if matches!(
+        old.as_str(),
+        "Installed" | "Update available" | "Disabled" | "Missing"
+    ) {
+        let source = original
+            .as_ref()
+            .map(|s| s.replace("mcp-session.json", &format!("mcp-{name}.json")));
+        let (_, next) = modify(name, source.as_deref(), action, &bin, &session)?;
+        ("Update available".to_owned(), next)
+    } else {
+        modify(name, original.as_deref(), action, &bin, &session)?
+    };
     if action != "inspect" {
         if text(v, "stamp") != stamp {
             return Err("Configuration changed. Review again.".into());

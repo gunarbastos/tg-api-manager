@@ -104,7 +104,7 @@ interface Job {
   pending?: { token: string; pre: boolean; deadline: number };
   // undefined until reserved, null during a transfer or after a transport error.
   response?: Result | null;
-  retried?: boolean;
+  retries: number;
   worker: ChildProcessWithoutNullStreams;
   busy: boolean;
   timer: NodeJS.Timeout;
@@ -200,6 +200,7 @@ export function scriptWorkers() {
       worker.once("exit", ended);
       jobs.set(key, {
         worker,
+        retries: Math.max(0, Math.min(20, input.start.retries ?? 1)),
         busy: false,
         timer: setTimeout(() => {
           if (!jobs.get(key)?.busy) stop(key);
@@ -389,8 +390,8 @@ export function scriptWorkers() {
       ) {
         stop(key);
       } else if (!job.pending && !pre) {
-        if ("retry" in output && output.retry === true && !job.retried) {
-          job.retried = true;
+        if ("retry" in output && output.retry === true && job.retries > 0) {
+          job.retries--;
           delete job.response;
           delete job.read;
         } else stop(key);

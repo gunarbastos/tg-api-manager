@@ -68,6 +68,7 @@ pub fn host(
     op: &str,
     data: &Value,
     bindings: &Value,
+    asking: &std::sync::atomic::AtomicBool,
 ) -> Result<Value> {
     let lock = state.lock().unwrap();
     let s = lock.windows.get(label).ok_or(EXPIRED)?;
@@ -87,7 +88,64 @@ pub fn host(
     if p["driver"] == "SQLite" {
         picked(&vault(&lock.store.db, s, w)?, w, &mut p, "database")?;
     }
+    let policy = profile["scripts"].as_str().unwrap_or("ask");
+    if policy == "never" {
+        return Err("Script access disabled for this connection.".into());
+    }
+    let revision = bindings["revision"]
+        .as_str()
+        .ok_or("Missing script revision.")?;
+    let approval = format!(
+        "db-grant:{}:{}:{}",
+        text(profile, "name"),
+        text(profile, "grantsId"),
+        revision
+    );
+    let allowed =
+        policy == "workspace" || vault(&lock.store.db, s, w)?.get(w, "device", &approval)? == true;
+    let identity = (s.user.clone(), s.server.clone());
     drop(lock);
+    if !allowed {
+        if policy != "ask" {
+            return Err("This script revision has no database approval.".into());
+        }
+        use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+        use std::sync::atomic::Ordering;
+        asking.store(true, Ordering::Release);
+        let choice = MessageDialog::new()
+            .set_title("TGAM · Script access")
+            .set_description(format!(
+                "Allow {} to query {} ({})?\nRevision {}",
+                text(bindings, "title"),
+                text(profile, "name"),
+                text(profile, "access"),
+                &revision[..12]
+            ))
+            .set_buttons(MessageButtons::YesNoCancelCustom(
+                "Allow once".into(),
+                "Remember revision".into(),
+                "Deny".into(),
+            ))
+            .show();
+        asking.store(false, Ordering::Release);
+        let lock = state.lock().unwrap();
+        let s = lock
+            .windows
+            .get(label)
+            .filter(|s| s.user == identity.0 && s.server == identity.1)
+            .ok_or(EXPIRED)?;
+        let store = vault(&lock.store.db, s, w)?;
+        if store.get(w, "connection", "profiles")? != list {
+            return Err("Connection changed. Run again.".into());
+        }
+        match choice {
+            MessageDialogResult::Custom(v) if v == "Remember revision" => {
+                store.put(w, "device", &approval, &json!(true))?
+            }
+            MessageDialogResult::Custom(v) if v == "Allow once" => {}
+            _ => return Err("Database access denied.".into()),
+        }
+    }
     database::query(
         &p,
         text(data, "sql"),

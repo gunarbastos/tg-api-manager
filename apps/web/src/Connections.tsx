@@ -356,6 +356,43 @@ function Manager({ workspace }: { workspace: string }) {
             />
           </label>
         )}
+        {!cert && !isProxy && (
+          <>
+            <label className="setting-row">
+              {t("Script access")}
+              <select
+                value={p.scripts ?? "ask"}
+                onChange={(e) => {
+                  edit({
+                    ...p,
+                    scripts: e.target.value as NonNullable<Profile["scripts"]>,
+                  });
+                }}
+              >
+                {(
+                  [
+                    ["never", "Never"],
+                    ["ask", "Ask"],
+                    ["selected", "Selected scripts"],
+                    ["workspace", "Workspace scripts"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                edit({ ...p, grantsId: crypto.randomUUID() });
+              }}
+            >
+              {t("Forget script approvals")}
+            </button>
+          </>
+        )}
         <label className="setting-row">
           {t("My override")}
           <select

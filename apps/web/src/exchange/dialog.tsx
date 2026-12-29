@@ -25,7 +25,12 @@ import {
 } from "../../../../common/api/merge";
 import { type Result } from "../../../../common/api/rest";
 import type { Client } from "../client";
-import { desktop, errorMessage, RequestError } from "../platform";
+import {
+  localExecution,
+  desktop,
+  errorMessage,
+  RequestError,
+} from "../platform";
 import type { Source } from "./read";
 import { definition, type Batch, defaults, json, type Options } from "./data";
 import { scan, applyReview, type Decisions as ValueChoices } from "./review";
@@ -129,6 +134,36 @@ function ImportSource({
       <details className="import-options">
         <summary>{tr("Import options")}</summary>
         {check("Review sensitive values", reviewValues, inspect)}
+        <details>
+          <summary>{tr("Import limits")}</summary>
+          {(
+            [
+              ["analysisSeconds", "Analysis timeout (s)", 3600],
+              ["fileMiB", "Per file (MiB)", 512],
+              ["totalMiB", "Total (MiB)", 1024],
+              ["fileCount", "Files", 10000],
+              ["definitionCount", "Definitions", 10000],
+            ] as const
+          ).map(([key, label, max]) => (
+            <label key={key}>
+              {tr(label)}
+              <input
+                type="number"
+                min={1}
+                max={max}
+                value={options[key]}
+                onChange={(e) => {
+                  configure({
+                    [key]: Math.min(
+                      max,
+                      Math.max(1, Math.floor(+e.target.value)),
+                    ),
+                  });
+                }}
+              />
+            </label>
+          ))}
+        </details>
         {check(
           "Infer Content-Type for vendor bodies",
           options.implicit,
@@ -381,8 +416,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     nextOptions = options,
     nextSensitive = sensitive,
   ) {
-    if (input.some((f) => f.content.length > 33554432)) {
-      fail("Input exceeds 32 MiB.");
+    if (input.some((f) => f.content.length > nextOptions.fileMiB * 1048576)) {
+      fail("Import size limit exceeded.");
       return;
     }
     setBusy(true);
@@ -409,8 +444,8 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     };
     const timer = setTimeout(() => {
       finish();
-      fail("Parsing exceeded 30 seconds. Select fewer files.");
-    }, 30000);
+      fail("Analysis timed out. Adjust the import limits.");
+    }, nextOptions.analysisSeconds * 1000);
     w.onerror = (e) => {
       finish();
       fail(e.message || "Cannot start file reader.");
@@ -460,11 +495,11 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
     if (!input?.length || busy) return;
     const files = Array.from(input);
     if (
-      files.length > 1000 ||
-      files.some((f) => f.size > 33554432) ||
-      files.reduce((n, f) => n + f.size, 0) > 134217728
+      files.length > options.fileCount ||
+      files.some((f) => f.size > options.fileMiB * 1048576) ||
+      files.reduce((n, f) => n + f.size, 0) > options.totalMiB * 1048576
     ) {
-      fail("Select up to 1,000 files, 32 MiB each and 128 MiB total.");
+      fail("Check the selected file count and size limits.");
       return;
     }
     setBusy(true);
@@ -1015,7 +1050,11 @@ export function Exchange({ c, mode }: { c: Client; mode: Mode }) {
                         }}
                       >
                         {tr("Fetch once via") + " "}
-                        {desktop ? tr("desktop") : tr("server")}
+                        {desktop
+                          ? tr("desktop")
+                          : localExecution()
+                            ? tr("Local Connector")
+                            : tr("server")}
                       </button>
                     </article>
                   ))}

@@ -1,3 +1,12 @@
+import { get } from "node:https";
+import { lookup } from "node:dns/promises";
+import { allowed, policy, type Policy } from "./execute.js";
+import type { Registry } from "../../../common/api/packages.js";
+function registry(name: string, registries: Registry[] = []) {
+  return registries.find(
+    (r) => name === r.scope || name.startsWith(r.scope + "/"),
+  );
+}
 // Registry data and archives are inert inputs. This process has no TGAM
 // credentials, database access, writable directory or lifecycle script runner.
 import { createHash } from "node:crypto";
@@ -38,26 +47,64 @@ interface Module {
   deps: Map<string, string>;
 }
 
-async function fetchBytes(path: string, max: number) {
-  const url = new URL(path, "https://registry.npmjs.org/");
+async function fetchBytes(
+  path: string,
+  max: number,
+  source?: Registry,
+  network: Policy = policy(),
+) {
+  const base = new URL(
+    (source?.url ?? "https://registry.npmjs.org").replace(/\/*$/, "/"),
+  );
+  const url = new URL(path.startsWith("/") ? "." + path : path, base);
   if (
-    url.origin !== "https://registry.npmjs.org" ||
+    url.origin !== base.origin ||
+    !url.pathname.startsWith(base.pathname) ||
     url.username ||
     url.password
   )
-    throw Error("Only public npm registry packages are supported.");
-  const res = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(12000),
-    headers: {
-      Accept: "application/vnd.npm.install-v1+json, application/json;q=0.8",
+    throw Error("Unexpected registry artifact URL.");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = await lookup(host, { all: true });
+  const ip = addresses[0];
+  if (
+    !ip ||
+    addresses.some(
+      (a) =>
+        !allowed(a.address, url.hostname + ":" + (url.port || "443"), network),
+    )
+  )
+    throw Error("Registry blocked by outbound policy.");
+  const res = await new Promise<import("node:http").IncomingMessage>(
+    (resolve, reject) => {
+      get(
+        url,
+        {
+          agent: false,
+          family: ip.family,
+          lookup: (_h, _opts, done) => {
+            done(null, ip.address, ip.family);
+          },
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            Accept:
+              "application/vnd.npm.install-v1+json, application/json;q=0.8",
+            ...(source?.token
+              ? { Authorization: "Bearer " + source.token }
+              : {}),
+          },
+        },
+        resolve,
+      ).on("error", reject);
     },
-  });
-  if (!res.ok || !res.body)
-    throw Error("Registry HTTP " + String(res.status) + " for " + url.pathname);
+  );
+  if (res.statusCode !== 200) {
+    res.destroy();
+    throw Error("Registry HTTP " + String(res.statusCode));
+  }
   let n = 0;
-  const buffers = [];
-  for await (const chunk of res.body) {
+  const buffers: Buffer[] = [];
+  for await (const chunk of res as AsyncIterable<Buffer>) {
     n += chunk.length;
     if (n > max)
       throw Error("Registry response exceeds the preparation limit.");
@@ -65,19 +112,34 @@ async function fetchBytes(path: string, max: number) {
   }
   return Buffer.concat(buffers);
 }
-async function metadata(name: string): Promise<Metadata> {
+async function metadata(
+  name: string,
+  source?: Registry,
+  network?: Policy,
+): Promise<Metadata> {
   if (!validPackageName(name)) throw Error("Invalid npm package name.");
   return JSON.parse(
-    (await fetchBytes("/" + encodeURIComponent(name), 16 * mib)).toString(),
+    (
+      await fetchBytes(
+        "/" + encodeURIComponent(name),
+        16 * mib,
+        source,
+        network,
+      )
+    ).toString(),
   ) as Metadata;
 }
 
-export async function search(query: string): Promise<RegistryMatch[]> {
+export async function search(
+  query: string,
+  registries?: Registry[],
+): Promise<RegistryMatch[]> {
   if (typeof query !== "string" || !query.trim() || query.length > 214)
     throw Error("Enter a package name.");
   const bytes = await fetchBytes(
     "/-/v1/search?size=20&text=" + encodeURIComponent(query),
     mib,
+    registry(query, registries),
   );
   const data = JSON.parse(bytes.toString()) as {
     objects: { package: RegistryMatch }[];
@@ -86,8 +148,11 @@ export async function search(query: string): Promise<RegistryMatch[]> {
     .map(({ package: { name, version } }) => ({ name, version }))
     .filter((r) => validPackageName(r.name));
 }
-export async function versions(name: string): Promise<PackageVersions> {
-  const data = await metadata(name);
+export async function versions(
+  name: string,
+  registries?: Registry[],
+): Promise<PackageVersions> {
+  const data = await metadata(name, registry(name, registries));
   return {
     latest: data["dist-tags"].latest,
     versions: Object.keys(data.versions).reverse(),
@@ -241,6 +306,8 @@ export async function bundle(name: string, modules: Map<string, Module>) {
   }
 }
 export interface BuildInput {
+  registries?: Registry[];
+  network?: Policy;
   manifest: PackageManifest;
   lock?: PackageLock;
   importing: boolean;
@@ -274,7 +341,9 @@ export async function prepare(input: BuildInput): Promise<Prepared> {
       range.length > 512
     )
       throw Error("Invalid registry dependency.");
-    const info = cache.get(name) ?? (await metadata(name));
+    const source = registry(name, input.registries);
+    const info =
+      cache.get(name) ?? (await metadata(name, source, input.network));
     cache.set(name, info);
     const pinned = preferred?.startsWith(name + "@")
       ? preferred.slice(name.length + 1)
@@ -290,7 +359,12 @@ export async function prepare(input: BuildInput): Promise<Prepared> {
     if (modules.size >= 256) throw Error("More than 256 dependencies.");
     const dist = info.versions[version]?.dist;
     if (!dist) throw Error("Missing registry artifact " + key);
-    const bytes = await fetchBytes(dist.tarball, 16 * mib);
+    const bytes = await fetchBytes(
+      dist.tarball,
+      16 * mib,
+      source,
+      input.network,
+    );
     const integrity =
       "sha512-" + createHash("sha512").update(bytes).digest("base64");
     const previous = prior?.[key];

@@ -407,6 +407,9 @@ function Configuration({
                   {
                     clientSecret: "Client secret",
                     manualToken: "Access token",
+                    accessToken: "Access token",
+                    refreshToken: "Refresh token",
+                    idToken: "ID token",
                     username: "Username",
                     password: "Password",
                     codeVerifier: "PKCE verifier",
@@ -486,6 +489,12 @@ export function PrivateSettings({
   const [removeLogin, clearLogin] = useState(false),
     [removeVerifier, clearVerifier] = useState(false);
   const [verify, check] = useState(status.verify);
+  const [sessionOnly, temporary] = useState(!!status.sessionOnly),
+    [rules, setRules] = useState(status.tokenRules ?? {}),
+    [target, setTarget] = useState("");
+  const [endpointTimeout, seconds] = useState(status.endpointTimeout ?? 30),
+    [redirectHops, hops] = useState(status.redirectHops ?? 0),
+    [origins, setOrigins] = useState((status.redirectOrigins ?? []).join("\n"));
   const [allowHttp, allow] = useState(status.allowHttp);
   async function commit() {
     const clearsGrant =
@@ -516,6 +525,11 @@ export function PrivateSettings({
       op: "settings",
       verify,
       allowHttp,
+      sessionOnly,
+      tokenRules: rules,
+      endpointTimeout,
+      redirectHops,
+      redirectOrigins: origins.split(/\s+/).filter(Boolean),
       ...(removeLogin || username || password
         ? {
             username: removeLogin ? "" : username,
@@ -686,6 +700,7 @@ export function PrivateSettings({
         </label>
         <label className="check">
           <input
+            name="allowHttp"
             checked={allowHttp}
             type="checkbox"
             onChange={(e) => {
@@ -694,6 +709,116 @@ export function PrivateSettings({
           />
           {tr("Allow HTTP for development")}
         </label>
+        <label>
+          {tr("Timeout (s)")}
+          <input
+            type="number"
+            min="1"
+            max="3600"
+            value={endpointTimeout}
+            onChange={(e) => {
+              seconds(+e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          {tr("Maximum redirects")}
+          <input
+            type="number"
+            min="0"
+            max="100"
+            value={redirectHops}
+            onChange={(e) => {
+              hops(+e.target.value);
+            }}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={sessionOnly}
+            onChange={(e) => {
+              temporary(e.target.checked);
+            }}
+          />
+          {tr("Session-only OAuth grant")}
+        </label>
+        <details>
+          <summary>{tr("OAuth target rules")}</summary>
+          {Object.entries(rules).map(([origin, r]) => (
+            <div key={origin}>
+              {origin}
+              {(["expired", "unverified"] as const).map((k) => (
+                <label key={k}>
+                  {tr(
+                    k === "expired" ? "Expired token" : "Unverified connection",
+                  )}
+                  <select
+                    value={r[k]}
+                    onChange={(e) => {
+                      setRules({
+                        ...rules,
+                        [origin]: { ...r, [k]: e.target.value },
+                      });
+                    }}
+                  >
+                    {(["ask", "allow", "stop"] as const).map((s, i) => (
+                      <option key={s} value={s}>
+                        {[tr("Ask"), tr("Allow"), tr("Stop")][i]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setRules(
+                    Object.fromEntries(
+                      Object.entries(rules).filter(([name]) => name !== origin),
+                    ),
+                  );
+                }}
+              >
+                {tr("Remove")}
+              </button>
+            </div>
+          ))}
+          <input
+            type="url"
+            value={target}
+            aria-label={tr("Origin")}
+            onChange={(e) => {
+              setTarget(e.target.value);
+            }}
+          />
+          <button
+            type="button"
+            disabled={!/^https?:/.test(URL.parse(target)?.protocol ?? "")}
+            onClick={() => {
+              const origin = new URL(target).origin;
+              if (!rules[origin])
+                setRules({
+                  ...rules,
+                  [origin]: { expired: "ask", unverified: "ask" },
+                });
+              setTarget("");
+            }}
+          >
+            {tr("Add")}
+          </button>
+        </details>
+        {redirectHops > 0 && (
+          <label>
+            {tr("Additional origins for OAuth credential replay")}
+            <textarea
+              value={origins}
+              onChange={(e) => {
+                setOrigins(e.target.value);
+              }}
+            />
+          </label>
+        )}
         <footer>
           <button onClick={close}>{tr("Cancel")}</button>
           <button

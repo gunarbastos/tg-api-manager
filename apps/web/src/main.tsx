@@ -8,12 +8,12 @@ import {
 } from "./i18n";
 import { LanguagePicker } from "./LanguagePicker";
 import { decide, problem } from "./feedback";
-import { Access, Help } from "./accounts";
+import { Help } from "./accounts";
 import { Mcp, type McpDraft } from "./mcp/panel";
 import { prefix } from "./platform";
 import { desktop, platform } from "./platform";
 import { Session } from "./session";
-import { Settings } from "./Settings";
+import { Settings, type Category } from "./Settings";
 import { Servers, Modal } from "./controls";
 import { LibraryView } from "./library";
 import { useRef, useState, useEffect, useSyncExternalStore } from "react";
@@ -39,8 +39,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
   useSyncExternalStore(session.subscribe, session.snapshot);
   useEffect(() => session.start(), [session]);
   const [workspaces, setWorkspaces] = useState(page.workspaces);
-  const [access, openAccess] = useState("");
-  const [panel, show] = useState<"servers" | "settings" | "mcp" | null>(null);
+  const [panel, show] = useState<Category | null>(null);
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const draft = useRef<McpDraft>(null);
   const current = workspaces.find((w) => w.id === session.active?.workspace);
@@ -109,35 +108,21 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
       }}
     >
       <Help />
-      {access && !session.locked && (
-        <Access
-          mode={access}
-          workspace={current?.id ?? ""}
-          close={() => {
-            openAccess("");
-          }}
-        />
-      )}
       {session.locked && (
         <div className="locked">
           <Authentication setup={false} reauth={(id) => session.unlock(id)} />
         </div>
       )}
       {session.recovery && !session.locked && <Recovery session={session} />}
-      {panel === "servers" && !session.locked && (
-        <Servers
-          close={() => {
-            show(null);
-          }}
+      {panel && !session.locked && (
+        <Settings
+          start={panel}
+          onEdit={setDialog}
+          onWorkspaces={setWorkspaces}
           leave={(proceed) => {
             show(null);
             session.leave(proceed);
           }}
-        />
-      )}
-      {(panel === "settings" || panel === "mcp") && !session.locked && (
-        <Settings
-          mcp={panel === "mcp"}
           draft={draft}
           setTarget={setTarget}
           workspaces={workspaces}
@@ -163,7 +148,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             <button
               className="switch"
               onClick={() => {
-                show("servers");
+                show("Manage servers");
               }}
             >
               <Icon name="server" />
@@ -211,7 +196,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
               target={target}
               draft={draft}
               onOpen={() => {
-                show("mcp");
+                show("MCP");
               }}
               onClose={() => {
                 show(null);
@@ -238,14 +223,14 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             </div>
             <button
               onClick={() => {
-                show("settings");
+                show("General");
               }}
             >
               {tr("Settings")}
             </button>
             <button
               onClick={() => {
-                openAccess("Account security");
+                show("Account security");
               }}
             >
               {tr("Account security & administration")}
@@ -257,7 +242,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             </button>
             <button
               onClick={() => {
-                openAccess("About TGAM");
+                show("About TGAM");
               }}
             >
               {tr("About TGAM")}
@@ -265,7 +250,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
             {desktop && (
               <button
                 onClick={() => {
-                  show("servers");
+                  show("Manage servers");
                 }}
               >
                 {tr("Manage servers")}
@@ -398,6 +383,9 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                 session={session}
                 c={client}
                 owner={current.role === "owner"}
+                openOverview={() => {
+                  show("Workspace overview");
+                }}
                 overview={
                   <section className="detail">
                     <div className="line">
@@ -408,7 +396,7 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                       {current.role === "owner" && (
                         <button
                           onClick={() => {
-                            setDialog(current);
+                            show("Workspace overview");
                           }}
                         >
                           <Icon name="edit" />
@@ -416,10 +404,11 @@ function Workspaces({ page }: { page: Extract<Page, { view: "signedIn" }> }) {
                         </button>
                       )}
                     </div>
-                    {current.role === "owner" && (
+                    {(current.role === "owner" ||
+                      current.role === "manager") && (
                       <button
                         onClick={() => {
-                          openAccess("Members");
+                          show("Members");
                         }}
                       >
                         {tr("Manage members")}
@@ -568,7 +557,7 @@ function Application({ page, error }: { page?: Page; error?: unknown }) {
   );
 }
 app.render(<Application />);
-(location.hash.startsWith("#reset=")
+(location.hash.startsWith("#reset=") || location.hash.startsWith("#verify=")
   ? Promise.resolve({ view: "login" } as const)
   : load()
 )

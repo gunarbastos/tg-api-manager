@@ -46,7 +46,7 @@ import {
   urlText,
 } from "./prepare.js";
 import {
-  methods,
+  validMethod,
   field,
   type Field,
   type Definition,
@@ -96,7 +96,10 @@ function encode(value: unknown) {
 function format(value: unknown) {
   return typeof value === "string" ? value : encode(value);
 }
+let detailed = false;
 function describe(v: unknown) {
+  if (detailed && v instanceof Error)
+    return (v.stack ?? String(v)).slice(0, 16384);
   if (v instanceof Error)
     return (
       String(v) +
@@ -1118,6 +1121,7 @@ function session(
     if (encode !== undefined) row.literal = !encode;
     d.paths = rows;
   }
+  detailed = p.detailed === true;
   let attempt = 0;
   let verdict: RequestVerdict | undefined;
   let retry = false;
@@ -1188,8 +1192,8 @@ function session(
     },
     retry(reason = "") {
       postOnly();
-      if (attempt >= 2) {
-        console.warn("Only one retry is allowed per Send");
+      if (attempt >= 1 + (p.retries ?? 1)) {
+        console.warn("Retry limit reached");
         return false;
       }
       retry = true;
@@ -1201,8 +1205,8 @@ function session(
     },
     set method(v: string) {
       edit();
-      const method = string(v).toUpperCase() as Definition["method"];
-      check(methods.includes(method), "Unsupported HTTP method: " + method);
+      const method = string(v);
+      check(validMethod(method), "Unsupported HTTP method: " + method);
       d.method = method;
     },
     get url() {

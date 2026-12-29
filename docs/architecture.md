@@ -91,7 +91,7 @@ Before deleting folders, including through import and undo, the transaction reco
 
 Shared secure variables use the installation key and AES-256-GCM with a fresh nonce. The authenticated context includes a domain tag, workspace ID, item ID and server-assigned variable UUID. The name can change without moving the secret between identities. The JSONB variable holds an empty value, a presence flag and authenticated ciphertext. Conversion clears invalidated import undo data in the save transaction. Earlier database pages, WAL, copies made by scripts, backups and external files can retain pre-conversion values.
 
-An authorized editor can obtain the plaintext definition. Polls, exchange snapshots, completions and direct MCP reads omit the value. Execution opens only the applicable scopes. A running API or an operator with the key and database can read the values. Secure storage does not hide values from a workspace member who can edit that definition. Desktop continues to execute requests natively.
+A role with Reveal can obtain the plaintext definition. Polls, exchange snapshots, completions and direct MCP reads omit the value. Execution opens only the applicable scopes. A running API or an operator with the key and database can read the values. A role with Use can observe reflected credentials at the target. Desktop continues to execute requests natively.
 
 ## Preparing and executing requests
 
@@ -108,11 +108,10 @@ and preparation logic in `common/api/` serve both transports.
    Match names case-insensitively. Keep repeats at the winning level.
    A suppression hides an inherited name. The nearest explicit authorization
    wins, including No Auth. Generated credentials replace matching headers
-   or API key parameters last.
+   or API key parameters last by default. The request can select manual values or both.
 3. For browser requests, use Node's HTTP or HTTPS transport. Check every resolved address
    against installation policy and connect to a checked IP while retaining
-   the original Host and TLS hostname. Verify certificates by default. Allow up to five
-   same-origin redirects with renewed checks. Apply one deadline across
+   the original Host and TLS hostname. Verify certificates by default. Default to five same-origin redirects. Check each new target. Apply one deadline across
    lookup, redirects and response reading. Client disconnection aborts I/O.
 
 Personal overrides live in a separate table, encrypted using AES-256-GCM
@@ -151,8 +150,7 @@ directly, without installation cookies, implicit proxies, browser CORS
 preflights or a backend execution fallback. User-defined OPTIONS is a real
 request. libcurl connects to a checked OS-resolved IP with the original
 Host and TLS identity. Private targets and loopback are supported. Metadata,
-link-local and other prohibited addresses are blocked. Each of up to five
-same-origin redirects is checked again. One target deadline covers DNS,
+link-local and other prohibited addresses are blocked by default. Check every hop against device policy. One target deadline covers DNS,
 connection, redirects and receiving the response. Cancellation ends the
 transfer but cannot undo effects at the target.
 
@@ -261,7 +259,9 @@ The single production Node process serves static content and routes the configur
 
 Migration 012 leaves existing accounts active with no administrator privilege. The first account on a new database becomes administrator in the setup transaction. Recovery and activation credentials are random, stored as digests and consumed under row locks. Password replacement revokes sessions and pending challenges. TOTP uses a 30-second step, an adjacent-step allowance and monotonic replay protection. Factor secrets and provider credentials use authenticated encryption with distinct context labels. Challenge and provider state is transient in the single API process.
 
-OIDC links use provider key and verified subject. Issuer and client ID stay fixed for a provider. Discovery, keys and token requests use HTTPS with a separately scoped private target policy. Authorization uses the external browser, state, nonce and PKCE. Only the initiating client holds the receipt required alongside the returned code. Local account access requires membership as before.
+OIDC links use provider key and verified subject. Issuer and client ID stay fixed for a provider. Discovery, keys and token requests use HTTPS with a separately scoped private target policy. Authorization uses the external browser, state, nonce and PKCE. Only the initiating client holds the receipt required alongside the returned code. GitHub OAuth exchanges the code using PKCE and reads the stable user ID through the authenticated GitHub API. Only enabled providers with registration permission may enroll new accounts. The same session checks apply to local and external sign-in.
+
+Migration 032 separates author IDs from account rows so history survives account deletion. Account registration tracks email verification, administrator approval and mandatory password replacement independently. A temporary password results in a short-lived challenge after any required second factor. Only the completing client receives a new session. The server checks account state when resolving sessions, including paired connector sessions. SMTP uses a separate context label for the encrypted password. Email verification codes are single-use digests with a configurable lifetime.
 
 ## Safe scripting
 
@@ -423,11 +423,13 @@ History omits transfer IDs, raw buffers and attempt traces. A target may
 echo input into its text response or headers. Scripts, saved examples and
 history can therefore contain sensitive response data.
 
-Both hosts follow at most five same-origin redirects with fresh outbound
-checks. 301, 302, 307 and 308 preserve method and body. A 303 stops unless
-the request is a bodyless GET or HEAD. Other origins and exhausted chains
-return the redirect for inspection. Only post-response code can schedule
-one retry. A missing, changed or unavailable replay source stops execution.
+Both hosts default to five same-origin redirects with fresh outbound checks.
+301, 302, 307 and 308 preserve method and body. A 303 stops unless
+the request is a bodyless GET or HEAD. The sender can limit hops,
+stop at redirects or enable cross-origin redirects. See the
+[forwarding and capture controls](security-controls.md).
+Post-response code can schedule retries within the configured limit.
+A missing, changed or unavailable replay source stops execution.
 
 ## Desktop MCP
 

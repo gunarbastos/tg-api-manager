@@ -26,6 +26,8 @@ export interface Profile extends Partial<Record<Field, string>> {
   name: string;
   driver: (typeof drivers)[number];
   access: "read" | "write";
+  scripts?: "ask" | "never" | "selected" | "workspace";
+  grantsId?: string;
   shared?: boolean;
   overrides?: Record<string, Partial<Record<Field, string>>>;
 }

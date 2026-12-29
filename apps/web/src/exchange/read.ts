@@ -29,7 +29,17 @@ export function read(
     mismatches: [],
     remote: [],
   };
-  if (sources.length > 1000) throw Error("Select at most 1,000 files.");
+  if (sources.length > options.fileCount)
+    throw Error("Too many files for the selected import limits.");
+  let size = 0;
+  for (const f of sources) {
+    const bytes = new TextEncoder().encode(f.content).length;
+    if (
+      bytes > options.fileMiB * 1048576 ||
+      (size += bytes) > options.totalMiB * 1048576
+    )
+      throw Error("Import size limit exceeded.");
+  }
   if (
     sources.some(
       (f) =>
@@ -170,16 +180,14 @@ export function read(
         }
       }
     }
+    if (b.items.length > options.definitionCount)
+      throw Error("Too many definitions for the selected import limit.");
     b.noMerge = b.items.map((i) => i.id);
     return b;
   }
   const docs = new Map<string, unknown>(),
     bad: string[] = [];
-  let size = 0;
   for (const f of sources) {
-    const bytes = new TextEncoder().encode(f.content).length;
-    if (bytes > 33554432 || (size += bytes) > 134217728)
-      throw Error("File limit exceeded (32 MiB each, 128 MiB total).");
     if (docs.has(f.name)) throw Error("Duplicate filename: " + f.name);
     try {
       const data: unknown = /\.json$/i.test(f.name)
@@ -301,8 +309,8 @@ export function read(
   for (const file of docs.keys())
     if (!used.has(file))
       b.issues.push("Skipped unrecognized document: " + file);
-  if (b.items.length > 10000)
-    throw Error("Maximum 10,000 definitions per import.");
+  if (b.items.length > options.definitionCount)
+    throw Error("Too many definitions for the selected import limit.");
   if (b.issues.length) b.complete = false;
   const names = new Map(b.items.map((i) => [i.id, i.name]));
   for (const issue of b.scriptIssues)

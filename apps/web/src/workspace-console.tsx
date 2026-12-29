@@ -58,7 +58,7 @@ if (typeof document !== "undefined")
   }, 60000);
 
 export interface ConsoleLogger {
-  event: (e: EventLine) => void;
+  event: (e: EventLine, masked?: EventLine, original?: EventLine) => void;
   finish: (error?: string) => void;
   child: (
     requestId: string | null,
@@ -75,8 +75,8 @@ export function beginConsole(
   send: string = crypto.randomUUID(),
 ): ConsoleLogger {
   const log = consoleFor(user, workspace);
-  const event = (e: EventLine) => {
-    log.record(send, requestId, request, environment, e);
+  const event = (e: EventLine, masked?: EventLine, original?: EventLine) => {
+    log.record(send, requestId, request, environment, e, masked, original);
   };
   event({ kind: "log", source: request, message: tr("Send"), phase: "pre" });
   return {
@@ -160,7 +160,8 @@ function Panel({ c, close }: { c: Client; close: () => void }) {
         });
     });
   };
-  const text = () => JSON.stringify(rows, null, 2);
+  const [exportOriginal, original] = useState(false);
+  const text = () => JSON.stringify(log.output(rows, exportOriginal), null, 2);
   return (
     <section className="workspace-console">
       <div className="line">
@@ -175,6 +176,16 @@ function Panel({ c, close }: { c: Client; close: () => void }) {
             search(e.target.value);
           }}
         />
+        <label>
+          <input
+            type="checkbox"
+            checked={exportOriginal}
+            onChange={(e) => {
+              original(e.target.checked);
+            }}
+          />
+          {tr("Original")}
+        </label>
         <button
           onClick={() => {
             c.run(() => navigator.clipboard.writeText(text()));
@@ -257,6 +268,16 @@ function Panel({ c, close }: { c: Client; close: () => void }) {
               }}
             />
             {tr("Keep on this device")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={!!options.original}
+              onChange={(e) => {
+                change({ ...options, original: e.target.checked });
+              }}
+            />
+            {tr("Persist original console messages")}
           </label>
           <label>
             {tr("Retention (days)")}{" "}

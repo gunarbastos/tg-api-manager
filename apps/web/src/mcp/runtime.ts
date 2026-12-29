@@ -204,17 +204,49 @@ export class Runtime {
     private session: Session,
     private access: Access,
     private ask: Ask,
-    private trust: (origin: string) => void,
+    private trust: (origin: string, registration?: string) => void,
     private record: (event: Activity) => void,
   ) {}
-  async start() {
+  private agents = new Map<string, Runtime>();
+  async start(profiles: Record<string, Access> = {}) {
+    for (const [name, access] of Object.entries(profiles)) {
+      this.agents.set(
+        name,
+        new Runtime(
+          this.session,
+          access,
+          this.ask,
+          (origin) => {
+            this.trust(origin, name);
+          },
+          (entry) => {
+            this.record({ ...entry, registration: name });
+          },
+        ),
+      );
+    }
+    const catalog = (access: Access) =>
+      tools
+        .filter((t) => permitted(access, t.name))
+        .map(({ name, description, annotations, inputSchema }) => ({
+          name,
+          description,
+          annotations,
+          inputSchema,
+        }));
     const listeners = await Promise.all([
       listen<Command>("tgam-mcp", (e) => {
-        if (e.payload.epoch === this.epoch) void this.handle(e.payload);
+        if (e.payload.epoch !== this.epoch) return;
+        const target = e.payload.registration
+          ? this.agents.get(e.payload.registration)
+          : this;
+        if (target) void target.handle(e.payload);
       }),
-      listen<string>("tgam-mcp-cancel", (e) =>
-        this.pending.get(e.payload)?.controller.abort(),
-      ),
+      listen<string>("tgam-mcp-cancel", (e) => {
+        [this, ...this.agents.values()].forEach((r) =>
+          r.pending.get(e.payload)?.controller.abort(),
+        );
+      }),
     ]);
     if (!this.active) {
       listeners.forEach((f) => {
@@ -225,17 +257,14 @@ export class Runtime {
     this.off = listeners;
     await local("bridge-on", {
       epoch: this.epoch,
-      tools: tools
-        .filter((t) => permitted(this.access, t.name))
-        .map(({ name, description, annotations, inputSchema }) => ({
-          name,
-          description,
-          annotations,
-          inputSchema,
-        })),
+      tools: catalog(this.access),
+      registrations: Object.fromEntries(
+        Object.entries(profiles).map(([k, v]) => [k, catalog(v)]),
+      ),
     });
     const timer = setInterval(() => {
       void this.check();
+      for (const runtime of this.agents.values()) void runtime.check();
     }, 2000);
     if (!this.isActive()) clearInterval(timer);
     else
@@ -273,13 +302,15 @@ export class Runtime {
     release(run.c, run.t.result?.download);
     this.runs.delete(id);
   }
-  stop() {
+  stop(child = false) {
     if (!this.active) return;
     this.active = false;
     for (const p of this.pending.values()) p.controller.abort();
     for (const [id, r] of this.runs) this.release(id, r);
     for (const f of this.off) f();
-    void local("bridge-stop", { epoch: this.epoch }).catch(() => undefined);
+    for (const r of this.agents.values()) r.stop(true);
+    if (!child)
+      void local("bridge-stop", { epoch: this.epoch }).catch(() => undefined);
   }
   private async handle(cmd: Command) {
     const { id, name, args, agent } = cmd;

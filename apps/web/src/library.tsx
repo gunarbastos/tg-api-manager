@@ -1,3 +1,4 @@
+import { knownMethod } from "../../../common/api/rest";
 import { useTesting } from "./testing/workspace";
 import { WorkspaceConsole } from "./workspace-console";
 import { formatMessage, notice, tr, labelText, quantity } from "./i18n";
@@ -46,7 +47,14 @@ function ItemIcon({ item }: { item: Entry | Item }) {
         : "method" in item
           ? item.method
           : item.request.method;
-      return <strong className={method}>{method}</strong>;
+      return (
+        <strong
+          title={method}
+          className={knownMethod(method) ? method : "CUSTOM"}
+        >
+          {method.length > 7 ? "CUSTOM" : method}
+        </strong>
+      );
     }
     case "workspace":
       return null;
@@ -538,6 +546,7 @@ function Prompt({ c }: { c: Client }) {
   );
 }
 interface TreeProps {
+  openOverview: () => void;
   c: Client;
   owner: boolean;
 }
@@ -568,13 +577,12 @@ function indexTree(tree: Entry[], query: string) {
 }
 
 function Tree({
+  openOverview,
   tests,
   c,
   owner,
   session,
-}: {
-  c: Client;
-  owner: boolean;
+}: TreeProps & {
   session: Session;
   tests: ReturnType<typeof useTesting>;
 }) {
@@ -1276,12 +1284,7 @@ function Tree({
               <Icon name="grid" />
               {tr("Personal overrides")}
             </button>
-            <button
-              className="tool"
-              onClick={() => {
-                c.focus();
-              }}
-            >
+            <button className="tool" onClick={openOverview}>
               <Icon name="box" />
               {tr("Workspace overview")}
             </button>
@@ -1296,6 +1299,7 @@ export function LibraryView({
   c,
   owner,
   overview,
+  openOverview,
   session,
 }: TreeProps & { overview: ReactNode; session: Session; username: string }) {
   useSyncExternalStore(c.subscribe, c.snapshot);
@@ -1316,7 +1320,13 @@ export function LibraryView({
         kind="sidebar"
         preferences={preferences}
       >
-        <Tree c={c} owner={owner} session={session} tests={tests} />
+        <Tree
+          openOverview={openOverview}
+          c={c}
+          owner={owner}
+          session={session}
+          tests={tests}
+        />
         <div className="work" ref={workRef}>
           <div className="tabstrip">
             <div className="open-tabs">

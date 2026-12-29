@@ -361,6 +361,16 @@ struct Private {
     verifier: String,
     auto: bool,
     verify: bool,
+    #[serde(default)]
+    endpoint_timeout: Option<u64>,
+    #[serde(default)]
+    session_only: bool,
+    #[serde(default)]
+    token_rules: Value,
+    #[serde(default)]
+    redirect_hops: u64,
+    #[serde(default)]
+    redirect_origins: Vec<String>,
     allow_http: bool,
     grant: Option<Grant>,
 }
@@ -374,6 +384,11 @@ impl Default for Private {
             verifier: String::new(),
             auto: false,
             verify: true,
+            session_only: false,
+            token_rules: Value::Null,
+            endpoint_timeout: None,
+            redirect_hops: 0,
+            redirect_origins: vec![],
             allow_http: false,
             grant: None,
         }
@@ -515,6 +530,7 @@ impl Context<'_> {
             }
             Request {
                 recheck: None,
+                transport: serde_json::Value::Null,
                 cookies: None,
                 connection: None,
                 negotiate: None,
@@ -549,7 +565,11 @@ impl Context<'_> {
     fn save(&self, p: &Private) -> Result<()> {
         self.vault(|v| {
             if let Some(v) = v {
-                v.put(self.workspace, "oauth", &self.record, &json!(p))?
+                let mut stored = json!(p);
+                if p.session_only {
+                    stored["grant"] = Value::Null;
+                }
+                v.put(self.workspace, "oauth", &self.record, &stored)?
             }
             Ok(())
         })
@@ -634,6 +654,7 @@ impl Context<'_> {
         let res = transport::oauth(
             Request {
                 recheck: None,
+                transport: json!({"timeout":p.endpoint_timeout.unwrap_or(30),"hops":p.redirect_hops,"crossOrigin":true,"forwardCredentials":true,"origins":p.redirect_origins}),
                 cookies: None,
                 connection: None,
                 negotiate: None,
@@ -718,7 +739,7 @@ impl Context<'_> {
                 c.callback
             )
         };
-        let mut v = json!({"stamp":self.stamp,"grant":c.grant,"hasVariableToken":c.credentials.contains_key("manualToken"),"hasPassword":!changed&&!p.password.is_empty(),"hasVerifier":!changed&&!p.verifier.is_empty(),"hasSecret":!changed&&!p.secret.is_empty(),"auto":!changed && p.auto,"verify":changed || p.verify,"allowHttp":!changed && p.allow_http,"changed":changed,"token":c.token,"refreshUrl":c.refresh_url,"authorization":c.authorization,"device":c.device,"revoke":c.revoke,"client":c.client,"callback":callback});
+        let mut v = json!({"stamp":self.stamp,"grant":c.grant,"hasVariableToken":c.credentials.contains_key("manualToken"),"hasPassword":!changed&&!p.password.is_empty(),"hasVerifier":!changed&&!p.verifier.is_empty(),"hasSecret":!changed&&!p.secret.is_empty(),"auto":!changed && p.auto,"verify":changed || p.verify,"sessionOnly":p.session_only,"tokenRules":if changed{json!({})}else{p.token_rules.clone()},"endpointTimeout":p.endpoint_timeout.unwrap_or(30),"redirectOrigins":if changed{vec![]}else{p.redirect_origins.clone()},"redirectHops":if changed{0}else{p.redirect_hops},"allowHttp":!changed && p.allow_http,"changed":changed,"token":c.token,"refreshUrl":c.refresh_url,"authorization":c.authorization,"device":c.device,"revoke":c.revoke,"client":c.client,"callback":callback});
         if !changed && let Some(g) = &p.grant {
             v["uncertain"] = json!(g.uncertain);
             v["acquired"] = json!(g.acquired);
@@ -1016,6 +1037,40 @@ impl Context<'_> {
             p.auto = input["auto"].as_bool().unwrap_or(p.auto);
             p.verify = verify;
             p.allow_http = http;
+            p.session_only = input["sessionOnly"].as_bool().unwrap_or(p.session_only);
+            if changed {
+                p.token_rules = Value::Null;
+            }
+            if let Some(rules) = input["tokenRules"].as_object() {
+                for (origin, r) in rules {
+                    if transport::parse(origin)?.origin().ascii_serialization() != *origin
+                        || ["expired", "unverified"]
+                            .iter()
+                            .any(|k| !matches!(text(r, k), "ask" | "allow" | "stop"))
+                    {
+                        return Err("Check OAuth target origins.".into());
+                    }
+                }
+                p.token_rules = input["tokenRules"].clone();
+            }
+            if let Some(n) = input["endpointTimeout"].as_u64() {
+                if !(1..=3600).contains(&n) {
+                    return Err("Invalid timeout.".into());
+                }
+                p.endpoint_timeout = Some(n);
+            }
+            if let Some(n) = input["redirectHops"].as_u64() {
+                p.redirect_hops = n.min(100);
+                p.redirect_origins = serde_json::from_value(input["redirectOrigins"].clone())
+                    .map_err(|_| "Invalid redirect origins.")?;
+                for o in &p.redirect_origins {
+                    let url = transport::parse(o)?;
+                    if url.origin().ascii_serialization() != *o || (!http && url.scheme() == "http")
+                    {
+                        return Err("Check redirect origins.".into());
+                    }
+                }
+            }
             slot.flow = None;
             self.save(p)?;
             return Ok(self.status(p));
@@ -1092,6 +1147,20 @@ impl Context<'_> {
         }
         if !p.auto && g.expires.is_some_and(|e| e <= now()) {
             reasons.push("Expired token")
+        }
+        for (key, message) in [
+            ("expired", "Expired token"),
+            ("unverified", "Unverified connection"),
+        ] {
+            if let Some(i) = reasons.iter().position(|s| *s == message) {
+                match text(&p.token_rules[&origin], key) {
+                    "stop" => return Err(message.into()),
+                    "allow" => {
+                        reasons.remove(i);
+                    }
+                    _ => {}
+                }
+            }
         }
         let stamp = hash(&json!([self.stamp, origin, reasons, p.auto]).to_string());
         if !reasons.is_empty() && text(input, "confirmed") != stamp {
@@ -1177,6 +1246,20 @@ pub fn run(
         }
         Ok(guard.memory.take().unwrap_or_default())
     })?;
+    if p.session_only
+        && let Some(saved) = guard.memory.take()
+        && p.stamp == saved.stamp
+    {
+        p.grant = saved.grant;
+    }
+    if p.stamp.is_empty()
+        && p.grant.is_none()
+        && let Some(token) = ctx.plan.credentials.get("accessToken")
+    {
+        p.grant=Some(ctx.issued(&json!({"access_token":token,"refresh_token":ctx.plan.credentials.get("refreshToken"),"id_token":ctx.plan.credentials.get("idToken"),"token_type":"Bearer"}),&ctx.plan.scope,now(),"")?);
+        p.stamp = ctx.stamp.clone();
+        ctx.save(&p)?;
+    }
     let outcome = if request.is_some() {
         ctx.authorize(&mut p, prepared, input)
     } else {
@@ -1193,12 +1276,9 @@ pub fn run(
         guard.flow = None
     }
     // A cancelled operation must not discard the previous memory-only grant.
-    if d.lock()
-        .unwrap()
-        .windows
-        .get(label)
-        .is_some_and(|s| s.key.is_none() && s.server == ctx.server && s.user == ctx.user)
-    {
+    if d.lock().unwrap().windows.get(label).is_some_and(|s| {
+        (s.key.is_none() || p.session_only) && s.server == ctx.server && s.user == ctx.user
+    }) {
         guard.memory = Some(p)
     }
     ctx.vault(|_| Ok(()))?;

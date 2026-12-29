@@ -120,6 +120,7 @@ export interface Packet {
 }
 export interface Snapshot {
   owner?: boolean;
+  secureExport?: boolean;
   overrides?: PortableOverride[];
   dismissed?: string[];
   version: number;

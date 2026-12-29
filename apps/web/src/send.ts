@@ -300,6 +300,10 @@ async function run(
     if (policy) item.settings.messageSecurity = policy;
   }
   const scripted =
+    (c.automation ||
+      (!account.skipScripts &&
+        !account.skipScopes[c.workspace] &&
+        !parents.some((e) => account.skipScopes[e.id]))) &&
     !skip &&
     (item.request.mode === "SOAP"
       ? (["pre", "transmit", "post"] as const)
@@ -359,7 +363,7 @@ async function run(
     tab.timeout = task.options.timeout ?? initialTimeout;
     tab.verify = task.options.verifyTLS ?? verify;
     const level = (parent?.depth ?? 0) + 1;
-    if (level > 5) throw Error("Nested request depth exceeded");
+    if (level > account.nesting) throw Error("Nested request depth exceeded");
     const nested: ParentRun = {
       logger,
       id,
@@ -471,9 +475,11 @@ async function run(
       text = text.replaceAll(secret, secret.length < 10 ? "*" : "[redacted]");
     return text;
   }
-  function safeEvent(event: Outcome["events"][number]) {
-    if (!secrets.size || (!c.automation && account.originalConsole))
-      return event;
+  function safeEvent(
+    event: Outcome["events"][number],
+    original = account.originalConsole,
+  ) {
+    if (!secrets.size || (!c.automation && original)) return event;
     const safe = {
       ...event,
       source: safeText(event.source),
@@ -490,7 +496,11 @@ async function run(
   async function serve({ call }: Suspension, childSignal: AbortSignal) {
     if (call.op === "events" && Array.isArray(call.payload)) {
       for (const event of call.payload as Outcome["events"]) {
-        logger.event(safeEvent(event));
+        logger.event(
+          safeEvent(event),
+          safeEvent(event, false),
+          safeEvent(event, true),
+        );
         published++;
       }
       return true;
@@ -584,7 +594,9 @@ async function run(
             event.phase !== key ||
             (event.kind === "result"
               ? !validResult(event.result) ||
-                (event.attempt !== 1 && event.attempt !== 2)
+                event.attempt === undefined ||
+                event.attempt < 1 ||
+                event.attempt > 1 + account.retries
               : event.result !== undefined) ||
             ![
               "pass",
@@ -600,7 +612,12 @@ async function run(
           )
             throw new RequestError(400, "Invalid script report.");
           if (published > 0) published--;
-          else logger.event(safeEvent(event));
+          else
+            logger.event(
+              safeEvent(event),
+              safeEvent(event, false),
+              safeEvent(event, true),
+            );
           report.events.push(safeEvent(event));
         }
       }
@@ -648,12 +665,14 @@ async function run(
     if (
       copied &&
       (c.automation ||
-        !(await decide({
-          title: tr("Secure"),
-          message: tr("Saving will store this value in plaintext."),
-          accept: tr("Save"),
-          signal,
-        })))
+        account.plaintext[c.workspace] === "block" ||
+        (account.plaintext[c.workspace] !== "allow" &&
+          !(await decide({
+            title: tr("Secure"),
+            message: tr("Saving will store this value in plaintext."),
+            accept: tr("Save"),
+            signal,
+          }))))
     )
       throw new Cancelled();
     if (parent) {
@@ -728,6 +747,27 @@ async function run(
       });
   }
   const request: Execution = {
+    ...(!c.automation
+      ? {
+          controls: {
+            revealBasic: account.revealBasic,
+            revealBearer: account.revealBearer,
+            revealApiKey: account.revealApiKey,
+            revealOAuth: account.revealOAuth,
+            revealSecure: account.revealSecure,
+            revealPersonal: account.revealPersonal,
+            revealCookies: account.revealCookies,
+            binaryHistory: account.binaryHistory,
+            forwardCredentials: account.forwardCredentials,
+            forwardFiles: account.forwardFiles,
+            capturePrepared: account.capturePrepared,
+            captureWire: account.captureWire,
+            protectedStreams: account.protectedStreams,
+            maskScripts: account.maskScripts,
+          },
+        }
+      : {}),
+    previewKiB: account.previewKiB,
     inspectSecrets: !c.automation,
     showSecrets: !!c.automation?.original,
     ...(env?.personal ? { personalRevision: env.revision } : {}),
@@ -784,7 +824,12 @@ async function run(
       const pre = await phase({
         id,
         seconds,
-        start: { ...program, parents: program.parents.map(scriptScope) },
+        start: {
+          ...program,
+          retries: account.retries,
+          detailed: account.detailedErrors,
+          parents: program.parents.map(scriptScope),
+        },
       });
       if (pre.skipped !== undefined) {
         if (
@@ -823,6 +868,7 @@ async function run(
       };
       request.script = {
         id,
+        seconds,
         hooks: true,
         transmit:
           pre.request.mode === "SOAP" &&
@@ -857,7 +903,8 @@ async function run(
         literal: false,
       };
     }
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    const originalAttempts: typeof files.trace = [];
+    for (let attempt = 1; attempt <= 1 + account.retries; attempt++) {
       signal.throwIfAborted();
       if (request.script) {
         const overlay = request.script;
@@ -1042,6 +1089,11 @@ async function run(
         response.responses = report.responses;
       }
       if (response?.trace) {
+        originalAttempts.push(
+          ...(response.inspection?.trace ?? response.trace),
+        );
+        if (response.inspection)
+          response.inspection.trace = originalAttempts.slice();
         files.trace.push(...response.trace);
         response.trace = files.trace.slice();
       }
@@ -1062,7 +1114,7 @@ async function run(
         }
         if (out.retry) {
           if (
-            attempt !== 1 ||
+            attempt > account.retries ||
             !request.script?.hooks ||
             !Array.isArray(out.shared) ||
             !Array.isArray(out.temporary)

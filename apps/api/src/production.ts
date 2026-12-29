@@ -42,11 +42,9 @@ export function validate(env: NodeJS.ProcessEnv) {
       ? origin.protocol !== "http:" ||
         !["localhost", "127.0.0.1"].includes(origin.hostname) ||
         env.TGAM_BIND_ADDRESS !== "127.0.0.1"
-      : origin.protocol !== "https:"
+      : !["http:", "https:"].includes(origin.protocol)
   )
-    throw Error(
-      "Use HTTPS for remote access. Local HTTP requires loopback binding.",
-    );
+    throw Error("Use HTTP or HTTPS. Local mode requires loopback HTTP.");
   if (!/^[0-9a-f]{64}$/.test(env.TGAM_DB_PASSWORD ?? ""))
     throw Error("Missing or invalid TGAM_DB_PASSWORD. Run ./tgam init.");
   for (const name of [
@@ -60,7 +58,11 @@ export function validate(env: NodeJS.ProcessEnv) {
   }
   if (!["true", "false"].includes(env.TGAM_ALLOW_PUBLIC ?? ""))
     throw Error("Set TGAM_ALLOW_PUBLIC to true or false.");
-  for (const name of ["TGAM_PRIVATE_TARGETS", "TGAM_OIDC_PRIVATE_TARGETS"])
+  for (const name of [
+    "TGAM_PRIVATE_TARGETS",
+    "TGAM_OIDC_PRIVATE_TARGETS",
+    "TGAM_TARGET_EXCEPTIONS",
+  ])
     if (env[name])
       for (const pair of env[name].split(",")) {
         const m = /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\]):([1-9]\d{0,4})$/i.exec(pair);
@@ -82,7 +84,7 @@ export async function serve() {
   const origin = validate(process.env),
     prefix = origin.pathname.replace(/\/$/, "");
   const tls =
-    process.env.TGAM_MODE === "direct"
+    process.env.TGAM_MODE === "direct" && origin.protocol === "https:"
       ? {
           key: readFileSync("/tls/key.pem"),
           cert: readFileSync("/tls/cert.pem"),

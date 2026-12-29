@@ -1,3 +1,31 @@
+import { seal, unseal } from "./account-codes.js";
+import { policy } from "./execute.js";
+import type { Registry } from "../../../common/api/packages.js";
+type RegistryRow = {
+  scope: string;
+  url: string;
+  token: Buffer | null;
+  workspace_id: string | null;
+};
+async function sources(c: Scope, key: Buffer): Promise<Registry[]> {
+  const { rows } = await c.db.query<RegistryRow>(
+    "SELECT * FROM package_registries WHERE workspace_id IS NULL OR workspace_id=$1 ORDER BY workspace_id NULLS LAST",
+    [c.w],
+  );
+  return rows.map((r) => ({
+    scope: r.scope,
+    url: r.url,
+    ...(r.token
+      ? {
+          token: unseal(
+            key,
+            JSON.stringify([r.workspace_id, r.scope, r.url]),
+            r.token,
+          ),
+        }
+      : {}),
+  }));
+}
 import { execFile, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -197,7 +225,70 @@ export async function buildPackages(input: BuildInput) {
   }
 }
 
-export async function packages(access: Access, request: PackageRequest) {
+export async function packages(
+  access: Access,
+  request: PackageRequest,
+  master: Buffer,
+) {
+  if (request.action === "registries")
+    return access("read", async (c) => {
+      const global = !!(
+        await c.db.query("SELECT 1 FROM users WHERE id=$1 AND administrator", [
+          c.user,
+        ])
+      ).rowCount;
+      const workspace = !!(
+        await c.db.query(
+          "SELECT 1 FROM workspaces WHERE id=$1 AND owner_id=$2",
+          [c.w, c.user],
+        )
+      ).rowCount;
+      const id = request.global ? null : c.w;
+      if (request.source) {
+        if (!(request.global ? global : workspace)) unavailable();
+        const { scope, url, token } = request.source;
+        const endpoint = URL.parse(url);
+        if (
+          typeof scope !== "string" ||
+          !/^@[a-z0-9_-][a-z0-9._-]{0,212}$/.test(scope) ||
+          typeof url !== "string" ||
+          !endpoint ||
+          endpoint.protocol !== "https:" ||
+          endpoint.username ||
+          endpoint.password ||
+          endpoint.search ||
+          endpoint.hash ||
+          url.length > 2048 ||
+          (token !== undefined &&
+            (typeof token !== "string" ||
+              token.length > 4096 ||
+              /[\r\n]/.test(token)))
+        )
+          throw new Problem("Enter an npm scope and HTTPS registry URL.");
+        if (request.remove)
+          await c.db.query(
+            "DELETE FROM package_registries WHERE workspace_id IS NOT DISTINCT FROM $1 AND scope=$2",
+            [id, scope],
+          );
+        else
+          await c.db.query(
+            "INSERT INTO package_registries(workspace_id,scope,url,token) VALUES($1,$2,$3,$4) ON CONFLICT(workspace_id,scope) DO UPDATE SET url=excluded.url,token=excluded.token",
+            [
+              id,
+              scope,
+              url,
+              token
+                ? seal(master, JSON.stringify([id, scope, url]), token)
+                : null,
+            ],
+          );
+      }
+      const rows = await c.db.query<Registry>(
+        "SELECT scope,url FROM package_registries WHERE workspace_id IS NOT DISTINCT FROM $1 ORDER BY scope",
+        [id],
+      );
+      return { sources: rows.rows, workspace, global };
+    });
   if (Object.is(request, null) || typeof request !== "object")
     throw new Problem("Invalid package command.");
   if (request.action === "activate" || request.action === "restore") {
@@ -263,18 +354,23 @@ export async function packages(access: Access, request: PackageRequest) {
       );
       return result.rows[0] ?? unavailable();
     });
-  const { user, w, base } = await access("read", async (c) => ({
+  const { user, w, base, registries } = await access("read", async (c) => ({
     user: c.user,
     w: c.w,
     base: await revision(c),
+    registries: await sources(c, master),
   }));
   try {
-    if (request.action === "search") return await search(request.query);
-    if (request.action === "versions") return await versions(request.name);
+    if (request.action === "search")
+      return await search(request.query, registries);
+    if (request.action === "versions")
+      return await versions(request.name, registries);
     if (!Object.is(request.action, "preview"))
       throw new Problem("Unknown package command.");
     if (request.revision !== base.revision) conflict();
     const prepared = await buildPackages({
+      registries,
+      network: policy(),
       manifest: request.manifest,
       lock: request.lock ?? base.lock,
       importing: request.lock !== undefined,

@@ -1,3 +1,4 @@
+import { useAdminDraft, adminChanges, adminIssue } from "./admin-draft";
 import { readPolicy, savePolicy, VisualizationSettings } from "./visualizer";
 import { Fragment } from "react";
 import { Destinations } from "./Destinations";
@@ -24,7 +25,12 @@ import { configure, readOptions, type StorageOptions } from "./edit/options";
 import { api, errorMessage } from "./api";
 import { desktop, local, platform, preferences, profiles } from "./platform";
 import { Icon } from "./icons";
-import { Modal } from "./controls";
+import { Modal, Servers } from "./controls";
+import { adminCategories, type AdminCategory } from "./Administration";
+import { Access, type AccessTab } from "./accounts";
+import type { Security } from "../../../common/api/accounts";
+import type { WorkspaceList } from "../../../common/api/workspaces";
+import { Badge } from "./workspace-dialog";
 import "./settings.less";
 
 const categories = {
@@ -35,11 +41,40 @@ const categories = {
   Security: "shield",
   MCP: "terminal",
   "My overrides": "layers",
+  "Account security": "key",
+  Backup: "history",
+  "Manage servers": "server",
+  "About TGAM": "book",
+  "Workspace overview": "grid",
+  Members: "users",
   Packages: "box",
   Destinations: "globe",
   "Database Connections": "database",
+  ...adminCategories,
 } as const;
-type Category = keyof typeof categories;
+export type Category = keyof typeof categories;
+const accessTerms: Record<AccessTab, string> = {
+  "Account security":
+    "password sign in login two-factor authentication 2FA providers recovery codes",
+  Backup: "encrypted restore history files",
+  "About TGAM": "version release notes licenses scripting reference",
+  Members:
+    "workspace manage members roles permissions shared secure variables use reveal replace export owner manager member guest",
+};
+const adminTerms: Record<AdminCategory, string> = {
+  Accounts:
+    "users administrator password temporary activation approval reset block logout email 2FA",
+  Workspaces: "transfer ownership owner rename delete",
+  Registration:
+    "sign up approval verification domain email notifications temporary password lifetime",
+  Email: "smtp sender encryption STARTTLS test",
+  "Authentication providers": "sign in login github google oidc openid connect",
+  "Sessions and service logs":
+    "remember me logging rotation retention diagnostics",
+};
+function canManage(w: Workspace) {
+  return w.role === "owner" || w.role === "manager";
+}
 
 const warningLabels: Record<WarningKey, string> = {
   warnTranslation: "Script translation limitations",
@@ -54,7 +89,10 @@ const warningLabels: Record<WarningKey, string> = {
   warnDiscard: "Discarding unsaved changes",
 };
 export function Settings({
-  mcp,
+  start,
+  onEdit,
+  onWorkspaces,
+  leave,
   draft,
   setTarget,
   close,
@@ -63,7 +101,10 @@ export function Settings({
   workspaces,
   initialWorkspace,
 }: {
-  mcp: boolean;
+  start: Category;
+  onEdit: (workspace: Workspace) => void;
+  onWorkspaces: (list: Workspace[]) => void;
+  leave: (proceed: () => void) => void;
   draft: RefObject<McpDraft | null>;
   setTarget: (target: HTMLDivElement | null) => void;
   workspaces: Workspace[];
@@ -85,7 +126,64 @@ export function Settings({
       paint(skin);
     };
   }, [preview, skin]);
-  const [category, choose] = useState<Category>(mcp ? "MCP" : "General");
+  const [info, setInfo] = useState<Security>();
+  const [workspaceId, pickWorkspace] = useState(initialWorkspace);
+  const workspace =
+    workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
+  const managed = workspaces.filter(canManage);
+  const [selected, choose] = useState<Category>(start);
+  const category =
+    selected === "Members" && !managed.length ? "Workspace overview" : selected;
+  const memberWorkspace =
+    workspace && canManage(workspace) ? workspace : managed[0];
+  function available(group: Category) {
+    if (group === "MCP" || group === "Backup" || group === "Manage servers")
+      return desktop;
+    if (Object.hasOwn(adminCategories, group)) return !!info?.administrator;
+    if (group === "Workspace overview") return !!workspace;
+    if (group === "Members") return !!memberWorkspace;
+    return true;
+  }
+  async function refreshWorkspaces() {
+    onWorkspaces((await api<WorkspaceList>("/workspaces")).workspaces);
+  }
+  function workspacePicker(options: Workspace[], selectedWorkspace: Workspace) {
+    return (
+      <label className="setting-row">
+        {tr("Workspace")}
+        <select
+          value={selectedWorkspace.id}
+          onChange={(e) => {
+            pickWorkspace(e.target.value);
+          }}
+        >
+          {options.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name} · @{w.owner.username}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  useEffect(() => {
+    let active = true;
+    void api<Security>("/account", {})
+      .then(setInfo)
+      .catch((e: unknown) => {
+        problem(errorMessage(e));
+      });
+    void api<WorkspaceList>("/workspaces")
+      .then(({ workspaces: list }) => {
+        if (active) onWorkspaces(list);
+      })
+      .catch((e: unknown) => {
+        problem(errorMessage(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [onWorkspaces]);
   const [query, filter] = useState("");
   const pane = useRef<HTMLFieldSetElement>(null);
   const search = query.trim().toLowerCase();
@@ -107,12 +205,21 @@ export function Settings({
     ).toLowerCase();
     return search.split(/\s+/).every((word) => text.includes(word));
   }
+  const adminPages = (Object.keys(adminCategories) as AdminCategory[]).filter(
+    (page) =>
+      available(page) &&
+      show(page, `Administration ${tr("Administration")} ${adminTerms[page]}`),
+  );
+  const admin = useAdminDraft(adminPages.length > 0);
   function navigate(group: Category) {
     choose(group);
     filter("");
   }
   useEffect(() => {
     pane.current?.scrollTo(0, 0);
+    pane.current?.parentElement
+      ?.querySelector('nav [aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest" });
   }, [category, search]);
   const [policy, setPolicy] = useState(readPolicy);
   const [p, update] = useState({ ...preferences });
@@ -177,8 +284,9 @@ export function Settings({
       if (busy || !saved || verify === undefined || choice === undefined)
         return;
       // A draft can be invalid in a different category or outside the filter.
-      const bad =
-        pane.current?.querySelector<HTMLInputElement>("input:invalid");
+      const bad = pane.current?.querySelector<HTMLInputElement>(
+        "input:invalid:not(.access input,.server-settings input)",
+      );
       if (bad) {
         if (bad.closest(".mcp-panel")) {
           navigate("MCP");
@@ -206,6 +314,20 @@ export function Settings({
         problem(tr("Invalid visualization domains."));
         return;
       }
+      const administration = admin && adminChanges(admin);
+      if (admin && administration) {
+        const issue = adminIssue(admin, administration);
+        if (issue) {
+          if (issue.provider !== undefined)
+            admin.update({ selected: issue.provider });
+          navigate(issue.page);
+          invalid(
+            issue.message,
+            `[data-category="${issue.page}"] [name="${issue.field}"]`,
+          );
+          return;
+        }
+      }
       const applyAccess = await draft.current?.prepare();
       if (applyAccess === false) {
         navigate("MCP");
@@ -215,6 +337,7 @@ export function Settings({
       const changes = preferenceChanges(original.current, prefs);
       await api("/settings", {
         preferences: changes,
+        administration,
         ...(preview !== skin ? { skin: preview } : {}),
         ...(verify !== saved.verify ? { verify } : {}),
         ...(memory !== saved.scriptMemory ? { scriptMemory: memory } : {}),
@@ -336,10 +459,14 @@ export function Settings({
         </div>
         <nav aria-label={tr("Settings categories")}>
           {(Object.keys(categories) as Category[])
-            .filter((name) => name !== "MCP" || desktop)
+            .filter(available)
             .map((name) => (
               <Fragment key={name}>
-                {name === "Packages" && <small>{tr("Workspace")}</small>}
+                {name === "Accounts" && <small>{tr("Administration")}</small>}
+                {name === "Account security" && <small>{tr("Account")}</small>}
+                {name === (workspace ? "Workspace overview" : "Packages") && (
+                  <small>{tr("Workspace")}</small>
+                )}
                 <button
                   type="button"
                   aria-current={
@@ -360,6 +487,100 @@ export function Settings({
           ref={pane}
           disabled={busy || verify === undefined || choice === undefined}
         >
+          {workspace &&
+            show(
+              "Workspace overview",
+              "edit workspace name icon color description owner role",
+            ) && (
+              <div data-category="Workspace overview">
+                <h2>{tr("Workspace overview")}</h2>
+                <section>
+                  {workspacePicker(workspaces, workspace)}
+                  <div className="workspace-summary">
+                    <Badge workspace={workspace} />
+                    <strong>{workspace.name}</strong>
+                    {workspace.role === "owner" && (
+                      <button
+                        onClick={() => {
+                          onEdit(workspace);
+                        }}
+                      >
+                        <Icon name="edit" />
+                        {tr("Edit workspace")}
+                      </button>
+                    )}
+                  </div>
+                  {workspace.description && <p>{workspace.description}</p>}
+                  <dl>
+                    <dt>{tr("Owner")}</dt>
+                    <dd>@{workspace.owner.username}</dd>
+                    <dt>{tr("Your role")}</dt>
+                    <dd>{labelText(workspace.role)}</dd>
+                  </dl>
+                  {canManage(workspace) && (
+                    <button
+                      onClick={() => {
+                        navigate("Members");
+                      }}
+                    >
+                      <Icon name="users" />
+                      {tr("Manage members")}
+                    </button>
+                  )}
+                </section>
+              </div>
+            )}
+          {admin && adminPages.length > 0 && (
+            <Access
+              tab={{ pages: adminPages, draft: admin }}
+              info={info}
+              show={setInfo}
+              refreshWorkspaces={refreshWorkspaces}
+              workspace=""
+            />
+          )}
+          {(Object.keys(accessTerms) as AccessTab[])
+            .filter(
+              (tab) =>
+                available(tab) &&
+                show(
+                  tab,
+                  accessTerms[tab] +
+                    " " +
+                    (tab === "Members" ? tr("Shared Secure variables") : ""),
+                ),
+            )
+            .map((tab) => (
+              <div data-category={tab} key={tab}>
+                <h2>{labelText(tab)}</h2>
+                <section>
+                  {tab === "Members" &&
+                    memberWorkspace &&
+                    workspacePicker(managed, memberWorkspace)}
+                  <Access
+                    key={tab === "Members" ? memberWorkspace?.id : tab}
+                    tab={tab}
+                    info={info}
+                    show={setInfo}
+                    refreshWorkspaces={refreshWorkspaces}
+                    workspace={
+                      tab === "Members" ? (memberWorkspace?.id ?? "") : ""
+                    }
+                  />
+                </section>
+              </div>
+            ))}
+          {desktop &&
+            show(
+              "Manage servers",
+              "desktop installation profiles connect URL",
+            ) && (
+              <div data-category="Manage servers">
+                <section className="server-settings">
+                  <Servers embedded close={close} leave={leave} />
+                </section>
+              </div>
+            )}
           <div data-category="General">
             <h2>{tr("General")}</h2>
             <section className="filtered">
@@ -584,6 +805,59 @@ export function Settings({
                       "history",
                       "Keep encrypted request and response history",
                     )}
+                    {(
+                      [
+                        ["historyTemplate", "Request template"],
+                        ["historyFailure", "Failed requests"],
+                        ["historyCancelled", "Cancelled requests"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <label className="check" key={k}>
+                        <input
+                          type="checkbox"
+                          checked={prefs[k]}
+                          onChange={(e) => {
+                            setPrefs({ ...prefs, [k]: e.target.checked });
+                          }}
+                        />
+                        {tr(label)}
+                      </label>
+                    ))}
+                    {(
+                      [
+                        ["historyBody", "Response body"],
+                        ["historyHeaders", "Response headers"],
+                        ["historyAttempts", "Request attempts"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <label key={k}>
+                        {tr(label)}{" "}
+                        <select
+                          value={prefs[k]}
+                          onChange={(e) => {
+                            setPrefs({ ...prefs, [k]: e.target.value });
+                          }}
+                        >
+                          {(k === "historyHeaders"
+                            ? ([
+                                "Omit",
+                                "Masked",
+                                "Filtered",
+                                "Original",
+                              ] as const)
+                            : (["Omit", "Masked", "Original"] as const)
+                          ).map((v) => (
+                            <option key={v} value={v}>
+                              {tr(
+                                v === "Filtered"
+                                  ? "Original except authentication and Set-Cookie"
+                                  : v,
+                              )}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
 
                     <div className="line">
                       {(["days", "entries", "mb"] as const).map((k, i) => (
@@ -720,6 +994,137 @@ export function Settings({
                   />
                   {tr("Show reflected secrets in interactive responses")}
                 </label>
+                {!prefs.showSecrets && (
+                  <details>
+                    <summary>{tr("Reveal by credential type")}</summary>
+                    {(
+                      [
+                        ["revealBasic", "Basic"],
+                        ["revealBearer", "Bearer token"],
+                        ["revealApiKey", "API key"],
+                        ["revealOAuth", "OAuth 2.0"],
+                        ["revealSecure", "Secure variables"],
+                        ["revealPersonal", "Personal overrides"],
+                        ["revealCookies", "Cookies"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <label className="check" key={k}>
+                        <input
+                          type="checkbox"
+                          checked={prefs[k]}
+                          onChange={(e) => {
+                            setPrefs({ ...prefs, [k]: e.target.checked });
+                          }}
+                        />
+                        {tr(label)}
+                      </label>
+                    ))}
+                  </details>
+                )}
+                <label>
+                  {tr("Response preview (KiB)")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={2048}
+                    value={prefs.previewKiB}
+                    onChange={(e) => {
+                      setPrefs({
+                        ...prefs,
+                        previewKiB: Math.max(
+                          1,
+                          Math.min(2048, Math.floor(+e.target.value)),
+                        ),
+                      });
+                    }}
+                  />
+                </label>
+                {initialWorkspace && (
+                  <label>
+                    {tr("Script copies to plaintext")} ·{" "}
+                    {workspaces.find((w) => w.id === initialWorkspace)?.name}
+                    <select
+                      value={prefs.plaintext[initialWorkspace] ?? "ask"}
+                      onChange={(e) => {
+                        setPrefs({
+                          ...prefs,
+                          plaintext: {
+                            ...prefs.plaintext,
+                            [initialWorkspace]: e.target.value as
+                              "ask" | "allow" | "block",
+                          },
+                        });
+                      }}
+                    >
+                      {(["ask", "allow", "block"] as const).map((v, i) => (
+                        <option key={v} value={v}>
+                          {[tr("Ask"), tr("Allow"), tr("Block")][i]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(["retries", "nesting"] as const).map((key) => (
+                  <label key={key}>
+                    {tr(
+                      key === "retries"
+                        ? "Script retry limit"
+                        : "Nested request depth",
+                    )}{" "}
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={prefs[key]}
+                      onChange={(e) => {
+                        setPrefs({
+                          ...prefs,
+                          [key]: Math.min(
+                            20,
+                            Math.max(0, Math.floor(+e.target.value)),
+                          ),
+                        });
+                      }}
+                    />
+                  </label>
+                ))}
+                {(
+                  [
+                    [
+                      "forwardCredentials",
+                      "Forward credentials across origins",
+                    ],
+                    ["forwardFiles", "Forward files across origins"],
+                    ["capturePrepared", "Capture prepared messages"],
+                    ["captureWire", "Capture HTTP bytes"],
+                    ["detailedErrors", "Detailed script errors"],
+                    [
+                      "protectedStreams",
+                      "Allow scripts to read protected response bytes",
+                    ],
+                    ["maskScripts", "Mask credentials in interactive scripts"],
+                    ["skipScripts", "Skip interactive scripts"],
+                    ["binaryHistory", "Keep complete bodies in local history"],
+                    ["localExamples", "Keep example files on this device"],
+                  ] as const
+                ).map(
+                  ([key, label]) =>
+                    (desktop ||
+                      !(
+                        key === "binaryHistory" || key === "localExamples"
+                      )) && (
+                      <label key={key} className="check">
+                        <input
+                          type="checkbox"
+                          checked={prefs[key]}
+                          onChange={(e) => {
+                            setPrefs({ ...prefs, [key]: e.target.checked });
+                          }}
+                        />
+                        {tr(label)}
+                      </label>
+                    ),
+                )}
                 <label className="check">
                   <input
                     type="checkbox"
@@ -730,21 +1135,6 @@ export function Settings({
                   />
                   {tr("Show original script output")}
                 </label>
-                {desktop && (
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={prefs.originalHistory}
-                      onChange={(e) => {
-                        setPrefs({
-                          ...prefs,
-                          originalHistory: e.target.checked,
-                        });
-                      }}
-                    />
-                    {tr("Retain original responses in Desktop history")}
-                  </label>
-                )}
               </section>
             )}
             {show(
@@ -875,7 +1265,12 @@ export function Settings({
             onClick={() => {
               void save();
             }}
-            disabled={busy || verify === undefined || choice === undefined}
+            disabled={
+              busy ||
+              admin?.readingIcon ||
+              verify === undefined ||
+              choice === undefined
+            }
           >
             {tr("Save settings")}
           </button>

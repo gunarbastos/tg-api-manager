@@ -277,7 +277,24 @@ test("a request verdict is independent of HTTP status, tests and staged variable
   assert.match(run("tgam.request.retry()")[0].failure, /after Send/);
 });
 
-test("only one explicit retry, preserving the run and re-resolving staged variables", () => {
+test("zero and extended script retry limits change the accepted attempts", () => {
+  const code = "tgam.request.retry()";
+  const [, disabled] = run("", code, (p) => {
+    p.retries = 0;
+  });
+  assert.equal(disabled.retry, false);
+  const [, first, second] = run(
+    "",
+    code,
+    (p) => {
+      p.retries = 2;
+    },
+    { response: { status: 401, headers: [], body: "{}" }, error: null },
+  );
+  assert.equal(first.retry, true);
+  assert.equal(second.retry, true);
+});
+test("default of one explicit retry, preserving the run and re-resolving staged variables", () => {
   const [pre, first, last] = run(
     `
    tgam.run.calls=0;

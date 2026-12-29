@@ -32,9 +32,11 @@ export function Modal({
 }
 
 export function Servers({
+  embedded = false,
   close,
   leave,
 }: {
+  embedded?: boolean;
   close?: () => void;
   leave?: (proceed: () => void) => void;
 }) {
@@ -265,7 +267,7 @@ export function Servers({
               />
             </label>
             <footer>
-              {close && (
+              {close && !embedded && (
                 <button type="button" onClick={close}>
                   {tr("Cancel")}
                 </button>
@@ -279,6 +281,7 @@ export function Servers({
       )}
     </>
   );
+  if (embedded) return content;
   return close ? (
     <Modal close={close}>{content}</Modal>
   ) : (

@@ -24,6 +24,8 @@ const POLL: Duration = Duration::from_millis(25);
 
 #[derive(Deserialize)]
 pub struct Request {
+    #[serde(default)]
+    pub transport: Value,
     #[serde(skip)]
     pub recheck: Option<Box<Request>>,
     #[serde(skip)]
@@ -53,10 +55,11 @@ impl Request {
             negotiate: None,
             job: None,
             recheck: None,
+            transport: serde_json::Value::Null,
         }
     }
 }
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct Response {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<Value>,
@@ -95,6 +98,10 @@ impl Response {
 }
 #[derive(Default)]
 struct Sink {
+    wire: bool,
+    sent: Vec<u8>,
+    received: Vec<u8>,
+    clipped: bool,
     presented: bool,
     job: Option<crate::payload::Shared>,
     error: Option<String>,
@@ -142,6 +149,19 @@ impl Handler for Sink {
     }
 
     fn debug(&mut self, kind: curl::easy::InfoType, data: &[u8]) {
+        use curl::easy::InfoType::*;
+        if self.wire {
+            let dest = match kind {
+                HeaderOut | DataOut => Some(&mut self.sent),
+                HeaderIn | DataIn => Some(&mut self.received),
+                _ => None,
+            };
+            if let Some(dest) = dest {
+                let count = data.len().min((2 * MIB).saturating_sub(dest.len()));
+                dest.extend_from_slice(&data[..count]);
+                self.clipped |= count != data.len();
+            }
+        }
         // Observe outbound TLS Certificate handshake messages only. A client
         // may send an empty certificate list when the server rejects its CA.
         if matches!(kind, curl::easy::InfoType::SslDataOut)
@@ -315,7 +335,18 @@ fn resolve(url: &Url, cancel: &Cancel, deadline: Instant) -> Outcome<IpAddr> {
         check(cancel, deadline)?;
         match rx.recv_timeout(POLL) {
             Ok(Ok(ips)) if !ips.is_empty() => {
-                if ips.iter().copied().any(blocked)
+                let matches = |var: &str, pair: &str| {
+                    std::env::var(var)
+                        .is_ok_and(|s| s.split(',').any(|v| v.trim().eq_ignore_ascii_case(pair)))
+                };
+                let authority = format!("{}:{port}", url.host_str().unwrap_or_default());
+                if matches("TGAM_NATIVE_DENY", &authority)
+                    || ips.iter().any(|ip| {
+                        let pair = std::net::SocketAddr::new(*ip, port).to_string();
+                        matches("TGAM_NATIVE_DENY", &pair)
+                            || (blocked(*ip)
+                                && !(authority == pair && matches("TGAM_NATIVE_EXCEPTIONS", &pair)))
+                    })
                     || (url.scheme() == "http"
                         && url.host_str() == Some("localhost")
                         && ips.iter().any(|ip| !ip.is_loopback()))
@@ -341,19 +372,20 @@ fn headers(req: &Request) -> Outcome<List> {
             return Err("Invalid or oversized HTTP headers.".into());
         }
         let key = name.to_ascii_lowercase();
-        if key.starts_with("proxy-")
-            || matches!(
-                key.as_str(),
-                "host"
-                    | "content-length"
-                    | "connection"
-                    | "keep-alive"
-                    | "upgrade"
-                    | "expect"
-                    | "te"
-                    | "trailer"
-                    | "transfer-encoding"
-            )
+        if req.transport["manual"] != true
+            && (key.starts_with("proxy-")
+                || matches!(
+                    key.as_str(),
+                    "host"
+                        | "content-length"
+                        | "connection"
+                        | "keep-alive"
+                        | "upgrade"
+                        | "expect"
+                        | "te"
+                        | "trailer"
+                        | "transfer-encoding"
+                ))
         {
             return Err("Remove transport-managed headers before sending.".into());
         }
@@ -364,6 +396,22 @@ fn headers(req: &Request) -> Outcome<List> {
         };
         list.append(&line).map_err(net)?;
     }
+    let omitted = |name: &str| {
+        req.transport["omit"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|k| k == name))
+    };
+    for name in [
+        "host",
+        "content-length",
+        "user-agent",
+        "connection",
+        "accept-encoding",
+    ] {
+        if omitted(name) {
+            list.append(&format!("{name}:")).map_err(net)?;
+        }
+    }
     for name in ["Content-Type", "Accept", "Expect"] {
         if !req
             .headers
@@ -373,14 +421,21 @@ fn headers(req: &Request) -> Outcome<List> {
             list.append(&format!("{name}:")).map_err(net)?;
         }
     }
-    if !req
-        .headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("Accept-Encoding"))
+    if !omitted("accept-encoding")
+        && !req
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Accept-Encoding"))
     {
         list.append("Accept-Encoding: identity").map_err(net)?;
     }
-    if req.negotiate.is_none() {
+    if req.negotiate.is_none()
+        && !omitted("connection")
+        && !req
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("connection"))
+    {
         list.append("Connection: close").map_err(net)?;
     }
     Ok(list)
@@ -398,6 +453,124 @@ fn net(e: curl::Error) -> String {
 fn multi(_: curl::MultiError) -> String {
     "Could not run HTTP transfer.".into()
 }
+// CONNECT_ONLY keeps DNS pinning, proxy selection and TLS verification on
+// the same handle. Only the bytes entered in the message go to the peer.
+fn literal(
+    mut easy: Easy2<Sink>,
+    req: &Request,
+    url: &Url,
+    cancel: &Cancel,
+    deadline: Instant,
+    routing: Option<Value>,
+) -> Outcome<Response> {
+    let message = req.transport["message"]
+        .as_str()
+        .filter(|m| !m.is_empty() && m.len() <= MIB)
+        .ok_or("Enter an HTTP message up to 1 MiB.")?;
+    easy.connect_only(true).map_err(net)?;
+    easy.timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(net)?;
+    easy.perform().map_err(net)?;
+    let mut rest = message.as_bytes();
+    while !rest.is_empty() {
+        check(cancel, deadline)?;
+        match easy.send(rest) {
+            Ok(0) => return Err("Connection closed.".into()),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.is_again() => std::thread::sleep(POLL),
+            Err(e) => return Err(net(e)),
+        }
+    }
+    let mut buffer = Vec::new();
+    let mut chunk = [0; 16384];
+    let mut start = None;
+    let mut size = None;
+    loop {
+        check(cancel, deadline)?;
+        match easy.recv(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buffer.extend_from_slice(&chunk[..n]);
+                if buffer.len() > 2 * MIB + 65536 {
+                    return Err("Literal response exceeds 2 MiB.".into());
+                }
+                if start.is_none()
+                    && let Some(i) = buffer.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    start = Some(i + 4);
+                    size = String::from_utf8_lossy(&buffer[..i])
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        });
+                    if message.starts_with("HEAD ") {
+                        size = Some(0);
+                    }
+                }
+                if let Some(i) = start
+                    && (size.is_some_and(|n| buffer.len() - i >= n)
+                        || buffer.ends_with(b"\r\n0\r\n\r\n"))
+                {
+                    break;
+                }
+            }
+            Err(e) if e.is_again() => std::thread::sleep(POLL),
+            Err(e) => return Err(net(e)),
+        }
+    }
+    let offset = start.unwrap_or_default();
+    let head = String::from_utf8_lossy(&buffer[..offset]);
+    let mut lines = head.lines();
+    let mut status = lines.next().unwrap_or_default().splitn(3, ' ');
+    status.next();
+    let code = status
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_default();
+    let data = &buffer[offset..];
+    let bytes = data.len();
+    let incomplete = size.is_some_and(|n| n > bytes);
+    if let Some(job) = &req.job {
+        job.lock().unwrap().receive(data, bytes as u64)?;
+    }
+    Ok(Response {
+        bytes,
+        routing,
+        decoding: None,
+        transfers: vec![
+            json!({"status":code,"sentHeaders":0,"sentBody":message.len(),"receivedHeaders":offset,"receivedBody":bytes,"incomplete":incomplete}),
+        ],
+        cookie_lines: vec![],
+        cookie_updates: vec![],
+        authentication: None,
+        raw: Some(STANDARD.encode(data)),
+        truncated: incomplete,
+        incomplete,
+        trace: if req.transport["wire"] == true {
+            vec![
+                json!({"source":"literal","sent":STANDARD.encode(message),"received":STANDARD.encode(&buffer),"truncated":incomplete}),
+            ]
+        } else {
+            vec![]
+        },
+        status: code,
+        status_text: status.next().unwrap_or_default().to_string(),
+        url: url.to_string(),
+        headers: lines
+            .filter_map(|line| {
+                line.split_once(':')
+                    .map(|(k, v)| (k.to_owned(), v.trim().to_owned()))
+            })
+            .collect(),
+        body: String::from_utf8_lossy(data).into_owned(),
+        elapsed: 0,
+    })
+}
 fn once(
     req: &Request,
     url: &Url,
@@ -408,6 +581,16 @@ fn once(
     if let Some(job) = &req.job {
         let mut guard = job.lock().unwrap();
         guard.start()?;
+        if !guard.upload {
+            guard.record_input(if req.transport["literal"] == true {
+                req.transport["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .as_bytes()
+            } else {
+                req.body.as_bytes()
+            })?;
+        }
         if !guard.upload
             && let Some((stream, cancel)) = &guard.stream
         {
@@ -415,6 +598,7 @@ fn once(
         }
     }
     let mut easy = Easy2::new(Sink {
+        wire: req.transport["wire"] == true,
         job: req.job.clone(),
         limit,
         ..Sink::default()
@@ -452,6 +636,9 @@ fn once(
     }
     let (proxied, mut routing) =
         crate::connections::configure(&mut easy, req.connection.as_ref(), url)?;
+    if req.transport["wire"] == true {
+        easy.verbose(true).map_err(net)?;
+    }
     if !proxied {
         let ip = resolve(url, cancel, deadline)?;
         let port = url.port_or_known_default().ok_or("Invalid port.")?;
@@ -468,6 +655,9 @@ fn once(
     easy.http_version(HttpVersion::V11).map_err(net)?;
     easy.ssl_verify_peer(req.verify).map_err(net)?;
     easy.ssl_verify_host(req.verify).map_err(net)?;
+    if req.transport["literal"] == true {
+        return literal(easy, req, url, cancel, deadline, routing);
+    }
     if let Some(job) = &req.job
         && job.lock().unwrap().upload
     {
@@ -616,7 +806,13 @@ fn once(
         raw: req.job.as_ref().map(|_| STANDARD.encode(&sink.buffer)),
         truncated: incomplete || bytes > sink.buffer.len(),
         incomplete,
-        trace: vec![],
+        trace: if sink.wire {
+            vec![
+                json!({"source":"libcurl","sent":STANDARD.encode(&sink.sent),"received":STANDARD.encode(&sink.received),"truncated":sink.clipped||incomplete}),
+            ]
+        } else {
+            vec![]
+        },
         status,
         status_text: std::mem::take(&mut sink.status_text),
         url: url.to_string(),
@@ -628,18 +824,8 @@ fn once(
 }
 
 pub fn oauth(req: Request, cancel: &Cancel) -> Outcome<Response> {
-    crate::bridge::spend()?;
-    let url = parse(&req.address)?;
-    if req.body.len() > MIB {
-        return Err("OAuth request too large.".into());
-    }
-    once(
-        &req,
-        &url,
-        cancel,
-        Instant::now() + Duration::from_secs(30),
-        MIB,
-    )
+    let seconds = req.transport["timeout"].as_u64().unwrap_or(30);
+    execute(req, seconds, cancel)
 }
 pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
     let url = parse(&req.address)?;
@@ -660,10 +846,8 @@ pub fn api(req: Request, cancel: &Cancel) -> Outcome<Response> {
 }
 pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
     if !(1..=3600).contains(&seconds)
-        || !matches!(
-            req.method.as_str(),
-            "GET" | "QUERY" | "POST" | "PATCH" | "PUT" | "DELETE" | "HEAD" | "OPTIONS"
-        )
+        || req.method.len() > 128
+        || tauri::http::Method::from_bytes(req.method.as_bytes()).is_err()
         || req.body.len() > MIB
     {
         return Err("Invalid method, timeout or body size.".into());
@@ -672,16 +856,12 @@ pub fn validate(req: &Request, seconds: u64) -> Outcome<()> {
     headers(req)?;
     Ok(())
 }
-pub fn preview(req: Request, cancel: &Cancel) -> Outcome<Response> {
-    validate(&req, 30)?;
-    let url = parse(&req.address)?;
-    once(
-        &req,
-        &url,
-        cancel,
-        Instant::now() + Duration::from_secs(30),
-        2 * MIB,
-    )
+pub fn preview(mut req: Request, cancel: &Cancel) -> Outcome<Response> {
+    let seconds = req.transport["timeout"].as_u64().unwrap_or(30);
+    req.transport = json!({"follow":req.transport["follow"]==true,"hops":req.transport["hops"],"crossOrigin":req.transport["crossOrigin"]==true});
+    let mut result = execute(req, seconds, cancel)?;
+    result.trace.clear();
+    Ok(result)
 }
 pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Response> {
     validate(&req, seconds)?;
@@ -691,7 +871,12 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
     let mut trace = vec![];
     let mut transfers = vec![];
     let mut cookie_updates = vec![];
-    for hop in 0..=5 {
+    let limit = if req.transport["literal"] == true || req.transport["follow"] == false {
+        0
+    } else {
+        req.transport["hops"].as_u64().unwrap_or(5).min(100)
+    };
+    for hop in 0..=limit {
         if hop > 0
             && let Some(check) = req.recheck.as_ref()
         {
@@ -705,7 +890,12 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
             }
         }
         crate::bridge::spend()?;
-        let mut res = once(&req, &url, cancel, deadline, 2 * MIB)?;
+        let limit_bytes = req.transport["previewKiB"]
+            .as_u64()
+            .unwrap_or(2048)
+            .clamp(1, 2048) as usize
+            * 1024;
+        let mut res = once(&req, &url, cancel, deadline, limit_bytes)?;
         for exchange in res
             .transfers
             .iter()
@@ -721,11 +911,13 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
         if let Some(job) = &req.job {
             let j = job.lock().unwrap();
             let mut headers = req.headers.clone();
-            headers.push((
-                "Host".into(),
-                url.host_str().unwrap_or("").to_string()
-                    + &url.port().map(|n| format!(":{n}")).unwrap_or_default(),
-            ));
+            if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+                headers.push((
+                    "Host".into(),
+                    url.host_str().unwrap_or("").to_string()
+                        + &url.port().map(|n| format!(":{n}")).unwrap_or_default(),
+                ));
+            }
             if !req
                 .headers
                 .iter()
@@ -733,18 +925,45 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
             {
                 headers.push(("Accept-Encoding".into(), "identity".into()));
             }
-            if req.negotiate.is_none() {
+            if req.negotiate.is_none()
+                && !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("connection"))
+            {
                 headers.push(("Connection".into(), "close".into()));
             }
-            if j.upload
+            if (j.upload
                 || !req.body.is_empty()
-                || matches!(req.method.as_str(), "POST" | "PATCH" | "QUERY" | "PUT")
+                || matches!(req.method.as_str(), "POST" | "PATCH" | "QUERY" | "PUT"))
+                && !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
             {
                 headers.push(("Content-Length".into(), j.size.to_string()))
             }
-            trace.push(json!({"url":url.as_str(),"method":req.method,"headers":headers,"status":res.status,"preview":j.preview,"bytes":j.size,"warnings":j.warnings}));
+            headers.retain(|(k, _)| {
+                !req.transport["omit"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == &k.to_ascii_lowercase()))
+            });
+            let preview = if req.transport["capture"] == true && !j.upload {
+                &req.body
+            } else {
+                &j.preview
+            };
+            let mut row = json!({"url":url.as_str(),"method":req.method,"headers":headers,"status":res.status,"preview":preview,"bytes":j.size,"warnings":j.warnings});
+            if req.transport["literal"] == true {
+                row["headers"] = json!([]);
+                row["preview"] = json!("[literal HTTP message]");
+                row["bytes"] = json!(req.transport["message"].as_str().unwrap_or_default().len());
+                row["method"] = json!("HTTP/1.1");
+            }
+            if let Some(wire) = res.trace.pop() {
+                row["wire"] = wire;
+            }
+            trace.push(row);
         }
-        if hop < 5
+        if hop < limit
             && !res.incomplete
             && matches!(res.status, 301 | 302 | 303 | 307 | 308)
             && (res.status != 303
@@ -753,10 +972,32 @@ pub fn execute(mut req: Request, seconds: u64, cancel: &Cancel) -> Outcome<Respo
                     && !req.job.as_ref().is_some_and(|j| j.lock().unwrap().upload))
             && let Some(location) = res.header("location")
             && let Ok(next) = url.join(location)
-            && next.origin() == url.origin()
+            && (next.origin() == url.origin()
+                || (req.transport["crossOrigin"] == true
+                    && req.transport["origins"].as_array().is_none_or(|a| {
+                        a.iter().any(|o| o == &next.origin().ascii_serialization())
+                    })
+                    && (req.body.is_empty() || req.transport["forwardCredentials"] == true)
+                    && (!req.job.as_ref().is_some_and(|j| j.lock().unwrap().upload)
+                        || req.transport["forwardFiles"] == true)))
             && next.username().is_empty()
             && next.password().is_none()
         {
+            if next.origin() != url.origin() && req.transport["forwardCredentials"] != true {
+                req.headers.retain(|(k, _)| {
+                    matches!(
+                        k.to_ascii_lowercase().as_str(),
+                        "user-agent"
+                            | "accept"
+                            | "accept-encoding"
+                            | "content-type"
+                            | "content-length"
+                    )
+                });
+                req.cookies = None;
+                req.negotiate = None;
+                req.connection = None;
+            }
             url = parse(next.as_str())?;
             continue;
         }
@@ -781,6 +1022,7 @@ pub fn wsdl(input: &Value, cancel: &Cancel) -> Outcome<Value> {
     }
     let request = Request {
         recheck: None,
+        transport: serde_json::Value::Null,
         connection: None,
         cookies: None,
         negotiate: None,
@@ -809,6 +1051,7 @@ mod tests {
     fn request(port: u16, method: &str) -> Request {
         Request {
             recheck: None,
+            transport: serde_json::Value::Null,
             cookies: None,
             connection: None,
             negotiate: None,
@@ -855,6 +1098,39 @@ mod tests {
                 .contains("302")
         );
         server.join().unwrap();
+    }
+    #[test]
+    fn literal_and_native_capture_match_peer_bytes() {
+        for literal in [true, false] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut req = request(server.local_addr().unwrap().port(), "PROPFIND");
+            let message =
+                "PROPFIND /unchanged HTTP/1.1\r\nHost: virtual.test\r\nX-A:  1\r\nX-A:2\r\n\r\n";
+            let reply = b"HTTP/1.1 302 Found\r\nLocation: /stop\r\nContent-Length: 2\r\n\r\nok";
+            req.body.clear();
+            req.job = Some(crate::payload::preview(&json!({"body":""})).unwrap());
+            req.transport = json!({"wire":true,"literal":literal,"message":message,"follow":false});
+            let handle = thread::spawn(move || {
+                let (mut connection, _) = server.accept().unwrap();
+                let mut bytes = vec![];
+                let mut buf = [0; 2048];
+                while !bytes.ends_with(b"\r\n\r\n") {
+                    let n = connection.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buf[..n]);
+                }
+                connection.write_all(reply).unwrap();
+                bytes
+            });
+            let res = execute(req, 3, &Cancel::default()).unwrap();
+            let received = handle.join().unwrap();
+            if literal {
+                assert_eq!(received, message.as_bytes());
+            }
+            assert_eq!(res.status, 302);
+            assert_eq!(res.trace[0]["wire"]["sent"], STANDARD.encode(received));
+            assert_eq!(res.trace[0]["wire"]["received"], STANDARD.encode(reply));
+        }
     }
     #[test]
     fn real_wire_methods() {

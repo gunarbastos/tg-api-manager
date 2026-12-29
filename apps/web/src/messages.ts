@@ -1,5 +1,491 @@
 // English source text → Brazilian Portuguese, Japanese. Keep placeholders intact.
 export const messages = {
+  "Domain restrictions disable local registration until SMTP is configured.": [
+    "Com restrições de domínio, o cadastro local fica desativado até a configuração do SMTP.",
+    "ドメイン制限を使用すると、SMTP を設定するまでローカル登録は無効になります。",
+  ],
+  "Pending activation or approval": [
+    "Aguardando ativação ou aprovação",
+    "有効化または承認待ち",
+  ],
+  "GitHub preset": ["Predefinição do GitHub", "GitHub プリセット"],
+  "Provider type": ["Tipo de provedor", "プロバイダーの種類"],
+  "Allow registration through this provider": [
+    "Permitir cadastro por este provedor",
+    "このプロバイダーでの登録を許可",
+  ],
+  "Test email sent.": [
+    "E-mail de teste enviado.",
+    "テストメールを送信しました。",
+  ],
+  "Username, display name or email": [
+    "Usuário, nome de exibição ou e-mail",
+    "ユーザー名、表示名、メールアドレス",
+  ],
+  "No matching accounts": [
+    "Nenhuma conta encontrada",
+    "該当するアカウントはありません",
+  ],
+  "Waiting for administrator approval.": [
+    "Aguardando aprovação do administrador.",
+    "管理者の承認待ちです。",
+  ],
+  "Check your email to verify your account.": [
+    "Verifique seu e-mail para confirmar a conta.",
+    "メールを確認してアカウントを認証してください。",
+  ],
+  "Your account is ready. Sign in to continue.": [
+    "Sua conta está pronta. Entre para continuar.",
+    "アカウントの準備ができました。サインインしてください。",
+  ],
+  "If the account is eligible, check your email for a link.": [
+    "Se a conta for elegível, você receberá um link por e-mail.",
+    "対象のアカウントにはリンクがメールで届きます。",
+  ],
+  "Change temporary password": [
+    "Alterar senha temporária",
+    "仮パスワードの変更",
+  ],
+  "Verify email": ["Confirmar e-mail", "メールアドレスを確認"],
+  "Email recovery": ["Recuperação por e-mail", "メールで復旧"],
+  Email: ["E-mail", "メールアドレス"],
+  "Send password reset link": [
+    "Enviar link para redefinir senha",
+    "パスワード再設定リンクを送信",
+  ],
+  "Resend verification email": [
+    "Reenviar e-mail de confirmação",
+    "確認メールを再送",
+  ],
+  Blocked: ["Bloqueada", "ブロック済み"],
+  "Awaiting verification": ["Aguardando confirmação", "確認待ち"],
+  "Awaiting approval": ["Aguardando aprovação", "承認待ち"],
+  "Temporary password": ["Senha temporária", "仮パスワード"],
+  "Temporary password · 15–128 characters": [
+    "Senha temporária · 15–128 caracteres",
+    "仮パスワード（15～128文字）",
+  ],
+  "Search accounts": ["Buscar contas", "アカウントを検索"],
+  "First sign-in": ["Primeiro acesso", "初回サインイン"],
+  "Activation link": ["Link de ativação", "有効化リンク"],
+  Created: ["Criação", "作成日"],
+  "Last sign-in": ["Último acesso", "最終サインイン"],
+  "Owned workspaces": ["Espaços de trabalho próprios", "所有ワークスペース"],
+  "Password expires": ["Validade da senha", "パスワードの有効期限"],
+  Unlimited: ["Sem limite", "無期限"],
+  Verified: ["Confirmado", "確認済み"],
+  Unverified: ["Não confirmado", "未確認"],
+  "Save account": ["Salvar conta", "アカウントを保存"],
+  "Assign a temporary password and sign @{name} out everywhere?": [
+    "Definir senha temporária e desconectar @{name} de todas as sessões?",
+    "仮パスワードを設定し、@{name} を全端末からサインアウトしますか？",
+  ],
+  "Set temporary password": ["Definir senha temporária", "仮パスワードを設定"],
+  Unblock: ["Desbloquear", "ブロック解除"],
+  Approve: ["Aprovar", "承認"],
+  "Force logout": ["Forçar saída", "強制サインアウト"],
+  "Delete @{name} and their private server data? Shared content and attribution will remain.":
+    [
+      "Excluir @{name} e seus dados privados no servidor? O conteúdo compartilhado e a autoria serão mantidos.",
+      "@{name} とサーバー上の個人データを削除しますか？共有コンテンツと作成者情報は残ります。",
+    ],
+  "Delete account": ["Excluir conta", "アカウントを削除"],
+  "Transfer or delete owned workspaces first.": [
+    "Transfira ou exclua os espaços de trabalho dessa conta primeiro.",
+    "先に所有ワークスペースを譲渡または削除してください。",
+  ],
+  Rename: ["Renomear", "名前を変更"],
+  "Transfer {workspace} to @{name}?": [
+    "Transferir {workspace} para @{name}?",
+    "{workspace} を @{name} に譲渡しますか？",
+  ],
+  "The previous owner’s private overrides and grants will be removed.": [
+    "As substituições privadas e permissões do proprietário anterior serão removidas.",
+    "以前の所有者の個人設定と許可が削除されます。",
+  ],
+  "New owner": ["Novo proprietário", "新しい所有者"],
+  "Select account": ["Selecionar conta", "アカウントを選択"],
+  "Previous owner": ["Proprietário anterior", "以前の所有者"],
+  "Remove access": ["Remover acesso", "アクセス権を削除"],
+  "Transfer ownership": ["Transferir propriedade", "所有権を譲渡"],
+  "Delete {workspace} and all its shared and private data for every member?": [
+    "Excluir {workspace} e todos os dados compartilhados e privados de todos os membros?",
+    "{workspace} と全メンバーの共有データおよび個人データを削除しますか？",
+  ],
+  "Delete workspace": ["Excluir espaço de trabalho", "ワークスペースを削除"],
+  "Search workspaces": ["Buscar espaços de trabalho", "ワークスペースを検索"],
+  "No matching workspaces": [
+    "Nenhum espaço de trabalho encontrado",
+    "該当するワークスペースはありません",
+  ],
+  "Allow self-registration": [
+    "Permitir cadastro pelo usuário",
+    "ユーザーの自己登録を許可",
+  ],
+  "Require administrator approval": [
+    "Exigir aprovação do administrador",
+    "管理者の承認を必須にする",
+  ],
+  "Require email address": [
+    "Exigir endereço de e-mail",
+    "メールアドレスを必須にする",
+  ],
+  "Require email verification": [
+    "Exigir confirmação de e-mail",
+    "メール認証を必須にする",
+  ],
+  "Accept provider-verified email": [
+    "Aceitar e-mail verificado pelo provedor",
+    "プロバイダーが確認したメールアドレスを許可",
+  ],
+  "Notify administrators of new registrations": [
+    "Notificar administradores sobre novos cadastros",
+    "新規登録を管理者に通知",
+  ],
+  "Configure SMTP to enable verification, notifications and recovery.": [
+    "Configure o SMTP para ativar confirmação, notificações e recuperação.",
+    "確認、通知、復旧を有効にするには SMTP を設定してください。",
+  ],
+  "Let owners and managers search accounts when adding members": [
+    "Permitir que proprietários e gerentes busquem contas ao adicionar membros",
+    "メンバー追加時に所有者と管理担当者のアカウント検索を許可",
+  ],
+  "Allowed email domains (comma-separated)": [
+    "Domínios de e-mail permitidos (separados por vírgula)",
+    "許可するメールドメイン（カンマ区切り）",
+  ],
+  "Restricted domains require verified email.": [
+    "A restrição de domínios exige e-mail verificado.",
+    "ドメイン制限にはメール認証が必要です。",
+  ],
+  "Verification link lifetime (h)": [
+    "Validade do link de confirmação (h)",
+    "確認リンクの有効期間（時間）",
+  ],
+  "Temporary password lifetime (h, 0 = unlimited)": [
+    "Validade da senha temporária (h, 0 = sem limite)",
+    "仮パスワードの有効期間（時間、0 は無期限）",
+  ],
+  "Provider keys must be unique.": [
+    "Use uma chave diferente para cada provedor.",
+    "プロバイダーごとに異なるキーを使用してください。",
+  ],
+  "Check session durations and logging limits.": [
+    "Verifique a duração das sessões e os limites dos logs.",
+    "セッション時間とログの上限を確認してください。",
+  ],
+  "SMTP host": ["Servidor SMTP", "SMTP ホスト"],
+  Encryption: ["Criptografia", "暗号化"],
+  "Sender name": ["Nome do remetente", "送信者名"],
+  "Sender address": ["Endereço do remetente", "送信元アドレス"],
+  "Remove SMTP settings": ["Remover configurações SMTP", "SMTP 設定を削除"],
+  "Test recipient": ["Destinatário de teste", "テストの宛先"],
+  "Send test email": ["Enviar e-mail de teste", "テストメールを送信"],
+  Accounts: ["Contas", "アカウント"],
+  Registration: ["Cadastro", "登録"],
+  "Missing service policy.": [
+    "Política do serviço ausente.",
+    "サービスポリシーがありません。",
+  ],
+  "Enter a valid email address.": [
+    "Informe um endereço de e-mail válido.",
+    "有効なメールアドレスを入力してください。",
+  ],
+  "Check registration settings.": [
+    "Verifique as configurações de cadastro.",
+    "登録設定を確認してください。",
+  ],
+  "Enter email domains without @.": [
+    "Informe os domínios de e-mail sem @.",
+    "メールドメインは @ なしで入力してください。",
+  ],
+  "Configure email delivery first.": [
+    "Configure o envio de e-mails primeiro.",
+    "先にメール送信を設定してください。",
+  ],
+  "Email delivery failed. Check SMTP settings and recipient.": [
+    "Falha ao enviar e-mail. Verifique o SMTP e o destinatário.",
+    "メールを送信できません。SMTP 設定と宛先を確認してください。",
+  ],
+  "Resolve pending verification and turn off verification and notifications first.":
+    [
+      "Resolva as confirmações pendentes e desative a confirmação e as notificações primeiro.",
+      "未処理の確認を完了し、確認と通知を無効にしてください。",
+    ],
+  "Check SMTP host, port and encryption.": [
+    "Verifique o servidor SMTP, a porta e a criptografia.",
+    "SMTP ホスト、ポート、暗号化を確認してください。",
+  ],
+  "Enter the SMTP password for this server.": [
+    "Informe a senha SMTP deste servidor.",
+    "このサーバーの SMTP パスワードを入力してください。",
+  ],
+  "SMTP connection failed. Check server, encryption and credentials.": [
+    "Falha na conexão SMTP. Verifique o servidor, a criptografia e as credenciais.",
+    "SMTP に接続できません。サーバー、暗号化、認証情報を確認してください。",
+  ],
+  "Registration is unavailable for this email domain.": [
+    "O cadastro não está disponível para esse domínio de e-mail.",
+    "このメールドメインは登録できません。",
+  ],
+  "This domain requires a verified provider email.": [
+    "Este domínio exige e-mail verificado pelo provedor.",
+    "このドメインにはプロバイダーによるメール認証が必要です。",
+  ],
+  "Workspace ownership changed. Reopen Settings.": [
+    "O proprietário do espaço mudou. Reabra as configurações.",
+    "ワークスペースの所有者が変わりました。設定を開き直してください。",
+  ],
+  "Select an active account.": [
+    "Selecione uma conta ativa.",
+    "有効なアカウントを選択してください。",
+  ],
+  "Verify your email to sign in.": [
+    "Confirme seu e-mail para entrar.",
+    "サインインするにはメールアドレスを確認してください。",
+  ],
+  "Temporary password expired. Request a new password.": [
+    "A senha temporária expirou. Solicite uma nova senha.",
+    "仮パスワードが期限切れです。新しいパスワードを依頼してください。",
+  ],
+  "Choose a different password.": [
+    "Escolha outra senha.",
+    "別のパスワードを選択してください。",
+  ],
+  "Retry limit reached": [
+    "Limite de tentativas atingido",
+    "再試行回数の上限に達しました",
+  ],
+  "Server execution uppercases methods. Use Desktop or Local Connector to preserve case.":
+    [
+      "O servidor usa métodos em maiúsculas. Use o Desktop ou o Local Connector para preservar a grafia.",
+      "サーバーはメソッドを大文字にします。大文字小文字を維持するには Desktop または Local Connector を使用してください。",
+    ],
+  "Original except authentication and Set-Cookie": [
+    "Originais exceto autenticação e Set-Cookie",
+    "認証と Set-Cookie を除く元の値",
+  ],
+  "Download original": ["Baixar original", "元のファイルをダウンロード"],
+  "Save masked preview": [
+    "Salvar prévia mascarada",
+    "マスクしたプレビューを保存",
+  ],
+  "Workspaces for this profile": [
+    "Espaços de trabalho deste perfil",
+    "このプロファイルのワークスペース",
+  ],
+  "This profile can read original responses, including files and credentials returned by targets.":
+    [
+      "Este perfil pode ler respostas originais, incluindo arquivos e credenciais retornados pelos destinos.",
+      "このプロファイルは宛先が返すファイルや認証情報を含む元のレスポンスを読み取れます。",
+    ],
+  "Skip collection scripts": [
+    "Ignorar scripts da coleção",
+    "コレクションのスクリプトをスキップ",
+  ],
+  "Skip workspace scripts": [
+    "Ignorar scripts do espaço de trabalho",
+    "ワークスペースのスクリプトをスキップ",
+  ],
+  "Forget destination": ["Esquecer destino", "宛先を削除"],
+  "Remember file": ["Lembrar arquivo", "ファイルを記憶"],
+  Definitions: ["Definições", "定義"],
+  "Per file (MiB)": ["Por arquivo (MiB)", "ファイルごと (MiB)"],
+  "Analysis timeout (s)": [
+    "Tempo limite de análise (s)",
+    "解析タイムアウト (秒)",
+  ],
+  "Import limits": ["Limites de importação", "インポート上限"],
+  "OAuth 2.0": ["OAuth 2.0", "OAuth 2.0"],
+  Basic: ["Básica", "Basic"],
+  Cookies: ["Cookies", "Cookie"],
+  "Secure variables": ["Variáveis seguras", "保護された変数"],
+  "Reveal by credential type": [
+    "Revelar por tipo de credencial",
+    "認証情報の種類ごとに表示",
+  ],
+  Masked: ["Mascarado", "マスク"],
+  "Request attempts": ["Tentativas de solicitação", "送信試行"],
+  "Response headers": ["Cabeçalhos da resposta", "レスポンスヘッダー"],
+  "Cancelled requests": ["Solicitações canceladas", "キャンセルしたリクエスト"],
+  "Failed requests": ["Solicitações com falha", "失敗したリクエスト"],
+  "Request template": ["Modelo de solicitação", "リクエストテンプレート"],
+  "Script copies to plaintext": [
+    "Cópias de script em texto simples",
+    "スクリプトによる平文へのコピー",
+  ],
+  "Response preview (KiB)": [
+    "Prévia da resposta (KiB)",
+    "レスポンスプレビュー (KiB)",
+  ],
+  "Persist original console messages": [
+    "Persistir mensagens originais do console",
+    "元のコンソールメッセージを保存",
+  ],
+  "Detailed script errors": [
+    "Erros detalhados de script",
+    "スクリプトの詳細なエラー",
+  ],
+  "Copy original": ["Copiar original", "元のテキストをコピー"],
+  "Copy masked": ["Copiar mascarado", "マスクしてコピー"],
+  Stop: ["Parar", "停止"],
+  Origin: ["Origem", "オリジン"],
+  "OAuth target rules": ["Regras de destino OAuth", "OAuth 送信先ルール"],
+  "Session-only OAuth grant": [
+    "Autorização OAuth apenas nesta sessão",
+    "このセッションのみの OAuth 認可",
+  ],
+  "Registry URL": ["URL do registro", "レジストリ URL"],
+  "Package scope": ["Escopo do pacote", "パッケージスコープ"],
+  "npm registries": ["Registros npm", "npm レジストリ"],
+  "Local attachment unavailable.": [
+    "Anexo local indisponível.",
+    "ローカル添付ファイルがありません。",
+  ],
+  "Save original response body": [
+    "Salvar corpo original da resposta",
+    "元のレスポンス本文を保存",
+  ],
+  "Save original request body": [
+    "Salvar corpo original da solicitação",
+    "元のリクエスト本文を保存",
+  ],
+  Agent: ["Agente", "エージェント"],
+  "All agents": ["Todos os agentes", "すべてのエージェント"],
+  "Send Secure cookies over HTTP": [
+    "Enviar cookies Secure por HTTP",
+    "Secure Cookie を HTTP で送信",
+  ],
+  "Accept legacy cookie syntax and prefixes": [
+    "Aceitar sintaxe e prefixos antigos de cookies",
+    "従来の Cookie 構文と接頭辞を許可",
+  ],
+  "Additional origins for OAuth credential replay": [
+    "Origens adicionais para reenvio de credenciais OAuth",
+    "OAuth 認証情報の再送を許可する追加オリジン",
+  ],
+  "Forget script approvals": [
+    "Esquecer autorizações de scripts",
+    "スクリプトの承認を削除",
+  ],
+  "Workspace scripts": [
+    "Scripts do espaço de trabalho",
+    "ワークスペースのスクリプト",
+  ],
+  "Selected scripts": ["Scripts selecionados", "選択したスクリプト"],
+  Never: ["Nunca", "許可しない"],
+  "Script access": ["Acesso de scripts", "スクリプトのアクセス"],
+  Metadata: ["Metadados", "メタデータ"],
+  Logging: ["Logs", "ログ"],
+  "Managed log files": ["Arquivos de log gerenciados", "ログファイルを管理"],
+  "Total (MiB)": ["Total (MiB)", "合計 (MiB)"],
+  "Rotate at (MiB)": ["Rotacionar em (MiB)", "ローテーション (MiB)"],
+  "Remembered session (h)": [
+    "Sessão lembrada (h)",
+    "保持するセッション (時間)",
+  ],
+  "Session (h)": ["Sessão (h)", "セッション (時間)"],
+  "Sessions and service logs": [
+    "Sessões e logs do serviço",
+    "セッションとサービスログ",
+  ],
+  "Remember me": ["Lembrar de mim", "ログイン状態を保持"],
+  "Other records": ["Outros registros", "その他のレコード"],
+  Authorizations: ["Autorizações", "認可"],
+  "Nested request depth": [
+    "Profundidade de solicitações aninhadas",
+    "リクエストのネスト深度",
+  ],
+  "Script retry limit": [
+    "Limite de novas tentativas de script",
+    "スクリプト再試行上限",
+  ],
+  "Verify TLS": ["Verificar TLS", "TLS を検証"],
+  "Keep example files on this device": [
+    "Manter arquivos de exemplos neste dispositivo",
+    "この端末に例のファイルを保存",
+  ],
+  "Keep complete bodies in local history": [
+    "Manter corpos completos no histórico local",
+    "ローカル履歴に本文全体を保存",
+  ],
+  "Skip interactive scripts": [
+    "Ignorar scripts interativos",
+    "対話スクリプトをスキップ",
+  ],
+  "Mask credentials in interactive scripts": [
+    "Mascarar credenciais em scripts interativos",
+    "対話スクリプトで認証情報をマスク",
+  ],
+  "Allow scripts to read protected response bytes": [
+    "Permitir que scripts leiam bytes de respostas protegidas",
+    "保護された応答のバイト列をスクリプトに許可",
+  ],
+  "Capture HTTP bytes": ["Capturar bytes HTTP", "HTTP バイト列を記録"],
+  "Capture prepared messages": [
+    "Capturar mensagens preparadas",
+    "準備済みメッセージを記録",
+  ],
+  "Forward files across origins": [
+    "Encaminhar arquivos entre origens",
+    "別オリジンにファイルを転送",
+  ],
+  "Forward credentials across origins": [
+    "Encaminhar credenciais entre origens",
+    "別オリジンに認証情報を転送",
+  ],
+  "HTTP/1.1 · Desktop / Local Connector": [
+    "HTTP/1.1 · Desktop / Conector local",
+    "HTTP/1.1 · デスクトップ / ローカルコネクタ",
+  ],
+  "Keep both": ["Manter ambos", "両方を保持"],
+  "Use manual": ["Usar manual", "手動入力を使用"],
+  "Use generated": ["Usar gerado", "自動生成を使用"],
+  "Authentication conflicts": ["Conflitos de autenticação", "認証の競合"],
+  "Maximum redirects": ["Máximo de redirecionamentos", "最大リダイレクト数"],
+  "Send as written": ["Enviar como escrito", "記述通りに送信"],
+  "Skip SOAP message security": [
+    "Ignorar segurança da mensagem SOAP",
+    "SOAP メッセージのセキュリティをスキップ",
+  ],
+  "Skip variable substitution": [
+    "Ignorar substituição de variáveis",
+    "変数の置換をスキップ",
+  ],
+  "Keep unresolved variables": [
+    "Manter variáveis não resolvidas",
+    "未解決の変数を保持",
+  ],
+  "Override managed headers": [
+    "Substituir cabeçalhos automáticos",
+    "自動ヘッダーを上書き",
+  ],
+  "Follow across origins": ["Seguir entre origens", "別オリジンも追跡"],
+  "Follow redirects": ["Seguir redirecionamentos", "リダイレクトを追跡"],
+  Transport: ["Transporte", "転送"],
+  "Your role cannot export shared Secure values.": [
+    "Sua função não permite exportar valores seguros compartilhados.",
+    "共有セキュア値をエクスポートする権限がありません。",
+  ],
+  "Your role cannot change shared Secure variables.": [
+    "Sua função não permite alterar variáveis seguras compartilhadas.",
+    "共有セキュア変数を変更する権限がありません。",
+  ],
+  "Guest access is read-only.": [
+    "Convidados têm acesso somente para leitura.",
+    "ゲストは読み取り専用です。",
+  ],
+  "Custom method": ["Método personalizado", "カスタムメソッド"],
+  export: ["Exportar", "エクスポート"],
+  reveal: ["Revelar", "表示"],
+  use: ["Usar", "使用"],
+  guest: ["Convidado", "ゲスト"],
+  manager: ["Gerente", "管理者"],
+  Role: ["Função", "ロール"],
+  "Shared Secure variables": [
+    "Variáveis seguras compartilhadas",
+    "共有セキュア変数",
+  ],
   merge: ["mesclar", "マージ"],
   keep: ["manter", "保持"],
   copy: ["copiar", "コピー"],
@@ -3302,6 +3788,10 @@ export const messages = {
     "1回のインポートで最大10,000件の定義を登録できます。",
   ],
   "Media type": ["Tipo de mídia", "メディアタイプ"],
+  "Membership and permission changes apply immediately.": [
+    "Alterações nos membros e nas permissões entram em vigor imediatamente.",
+    "メンバーと権限の変更はすぐに反映されます。",
+  ],
   Members: ["Membros", "メンバー"],
   "Message exceeds 8 MiB": [
     "A mensagem excede 8 MiB",
@@ -4587,7 +5077,6 @@ export const messages = {
   "Save name": ["Salvar nome", "名前を保存"],
   "Save override": ["Salvar substituição", "上書き設定を保存"],
   "Save privately": ["Salvar em privado", "非公開で保存"],
-  "Save provider": ["Salvar provedor", "プロバイダーを保存"],
   "Save settings": ["Salvar configurações", "設定を保存"],
   "Save the open example before updating its publication and responses.": [
     "Salve o exemplo aberto antes de atualizar sua publicação e respostas.",

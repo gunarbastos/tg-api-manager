@@ -25,6 +25,18 @@ test("account preferences preserve independent changes and reset missing fields"
   assert.equal(original.warnDiscard, true);
   assert.equal(original.timeout, 12);
   assert.equal(accountValues({}).timeout, 30);
+  assert.equal(
+    accountValues({ originalHistory: true }).historyHeaders,
+    "Filtered",
+  );
+  assert.equal(
+    accountValues({ originalHistory: true }).historyBody,
+    "Original",
+  );
+  assert.equal(
+    accountValues({ originalHistory: true, historyBody: "Masked" }).historyBody,
+    "Masked",
+  );
   assert.deepEqual(
     preferenceChanges(original, { ...original, warnDiscard: false }),
     { warnDiscard: false },

@@ -111,7 +111,14 @@ export async function call<T>(
   body?: object,
   verb = "POST",
   signal?: AbortSignal,
-  user = path === "/auth/login" ? "" : platform.user,
+  // Desktop clears its account binding when the server revokes a session.
+  // Authentication can resume before that binding exists again.
+  user = path === "/auth/login" ||
+  (desktop &&
+    platform.locked &&
+    (path.startsWith("/auth/") || path === "/session-policy"))
+    ? ""
+    : platform.user,
   automation?: { http: number },
 ): Promise<T> {
   const method = body ? verb : "GET";

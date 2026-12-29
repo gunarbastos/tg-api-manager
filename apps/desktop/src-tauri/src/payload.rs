@@ -263,12 +263,16 @@ pub struct Transfer {
     pub preview: String,
     pub warnings: Value,
     pub progress: Value,
-    output: Option<File>,
+    pub output: Option<File>,
+    pub input: Option<File>,
+    retain: bool,
+    retained: u64,
     pub incomplete: bool,
 }
 impl Drop for Transfer {
     fn drop(&mut self) {
-        USED.fetch_sub(self.received, Ordering::Relaxed);
+        USED.fetch_sub(self.received + self.retained, Ordering::Relaxed);
+        self.retained = 0;
     }
 }
 pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Result<Shared> {
@@ -398,13 +402,47 @@ pub fn prepare(s: &mut Session, w: &str, body: &Value, prepared: &Value) -> Resu
     if job.size > limit("TGAM_REQUEST_MIB", 2048) {
         return Err("Request exceeds configured limit.".into());
     }
+    job.retain = body["controls"]["binaryHistory"] == true && !body["automation"].is_object();
     let shared = Arc::new(Mutex::new(job));
     s.files
         .results
         .insert(format!("{}:{}", w, text(t, "id")), shared.clone());
     Ok(shared)
 }
+fn temporary() -> Result<File> {
+    let path = std::env::temp_dir().join(format!("tgam-{}", id()));
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x04000000);
+    }
+    let file = opts.open(&path).map_err(|_| IO)?;
+    #[cfg(unix)]
+    std::fs::remove_file(path).map_err(|_| IO)?;
+    Ok(file)
+}
 impl Transfer {
+    pub fn record_input(&mut self, bytes: &[u8]) -> Result<()> {
+        if let Some(f) = &mut self.input {
+            let n = bytes.len() as u64;
+            let quota = limit("TGAM_TEMP_MIB", 8192);
+            USED.try_update(Ordering::Relaxed, Ordering::Relaxed, |x| {
+                (x + n <= quota).then_some(x + n)
+            })
+            .map_err(|_| "Temporary storage limit exceeded.")?;
+            self.retained += n;
+            f.write_all(bytes).map_err(|_| IO)?;
+        }
+        Ok(())
+    }
+
     pub fn start(&mut self) -> Result<()> {
         self.index = 0;
         self.sent = 0;
@@ -420,23 +458,12 @@ impl Transfer {
                 }
             }
         }
-        let path = std::env::temp_dir().join(format!("tgam-{}", id()));
-        let mut opts = OpenOptions::new();
-        opts.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        self.output = Some(temporary()?);
+        if self.retain {
+            self.input = Some(temporary()?);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            opts.custom_flags(0x04000000);
-        }
-        self.output = Some(opts.open(&path).map_err(|_| IO)?);
-        #[cfg(unix)]
-        std::fs::remove_file(path).map_err(|_| IO)?;
-        USED.fetch_sub(self.received, Ordering::Relaxed);
+        USED.fetch_sub(self.received + self.retained, Ordering::Relaxed);
+        self.retained = 0;
         self.received = 0;
         self.progress = json!({"phase":"Sending","bytes":0,"total":self.size});
         Ok(())
@@ -457,6 +484,7 @@ impl Transfer {
                 if let Some((stream, cancel)) = &self.stream {
                     stream.notify("upload", &buf[..n], cancel)?;
                 }
+                self.record_input(&buf[..n])?;
                 self.sent += n as u64;
                 self.progress["bytes"] = json!(self.sent);
                 return Ok(n);

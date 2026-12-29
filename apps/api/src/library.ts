@@ -1,3 +1,10 @@
+import {
+  operations,
+  defaultPermissions,
+  type Operation,
+  type Permissions,
+  type WorkspaceRole,
+} from "../../../common/api/workspaces.js";
 import { retainReferences } from "../../../common/api/import-data.js";
 import { validDatasets, validLibraries } from "../../../common/api/scripts.js";
 import { randomUUID } from "node:crypto";
@@ -8,7 +15,8 @@ import type { PoolClient } from "pg";
 import {
   isSoap,
   messageFields,
-  methods,
+  validMethod,
+  validTransport,
   newItem,
   bodyModes,
   authModes,
@@ -289,7 +297,8 @@ export function validate(
     throw new Problem("Invalid headers, authorization or variables.");
   if (
     !d ||
-    !methods.includes(d.method) ||
+    !validTransport(d.transport) ||
+    !validMethod(d.method) ||
     !bodyModes.includes(d.mode) ||
     (d.mode === "SOAP" && !d.soap) ||
     (d.soap !== undefined &&
@@ -423,6 +432,9 @@ export function validate(
     throw new Problem("Enter a header name without surrounding spaces.");
 }
 interface Access {
+  role: WorkspaceRole;
+  secure: Operation[];
+  permissions: Permissions;
   owner: boolean;
   version: number;
 }
@@ -436,12 +448,14 @@ export async function access(
   const {
     rows: [a],
   } = await db.query<Access>(
-    `SELECT w.owner_id=m.user_id AS owner,w.rest_version AS version
+    `SELECT w.owner_id=m.user_id AS owner,w.rest_version AS version,CASE WHEN w.owner_id=m.user_id THEN 'owner' ELSE m.role END AS role,w.secure_permissions as permissions
  FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id
  WHERE w.id=$1 AND m.user_id=$2 ${write ? "FOR UPDATE OF w,m" : "FOR SHARE OF w,m"}`,
     [workspace, user],
   );
   if (!a) unavailable();
+  a.permissions = { ...defaultPermissions, ...a.permissions };
+  a.secure = a.role === "owner" ? [...operations] : a.permissions[a.role];
   return a;
 }
 const columns = "id,parent,kind,name,description,revision";
@@ -494,7 +508,7 @@ export async function detail(
   const {
     rows: [row],
   } = await db.query<Item>(
-    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END || CASE WHEN soap IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('soap',soap) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
+    `SELECT ${columns},settings,(json_build_object('method',method,'base',base,'params',params,'fragment',fragment,'mode',mode,'body',body,'form',form,'paths',path_values)::jsonb || CASE WHEN payload IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('payload',payload) END || CASE WHEN strip_comments IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('stripComments',strip_comments) END || CASE WHEN soap IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('soap',soap) END || CASE WHEN transport IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('transport',transport) END) AS request FROM rest_items WHERE workspace_id=$1 AND id=$2`,
     [w, id],
   );
   if (!row) unavailable();
@@ -568,6 +582,7 @@ export async function save(
   item: Item,
   master?: Buffer,
   automated = false,
+  hidden = false,
 ) {
   validate(item);
   if (item.personal)
@@ -606,27 +621,30 @@ export async function save(
   const siblings = tree.filter((e) => e.parent === item.parent);
   const pos = old && item.parent === old.parent ? null : siblings.length;
   const id = old?.id ?? randomUUID();
-  if (automated) {
-    const secured = old?.settings.variables.filter((v) => v.secure) ?? [];
+  const previous =
+    old && item.kind === "request" ? await detail(db, w, id) : old;
+  if (automated || hidden) {
+    const secured = previous?.settings.variables.filter((v) => v.secure) ?? [];
     const incoming = item.settings.variables.filter((v) => v.secure);
     if (
-      incoming.length !== secured.length ||
-      secured.some(
-        (v) =>
-          !incoming.some(
-            (x) =>
-              x.key === v.key &&
-              x.secureId === v.secureId &&
-              x.value === "" &&
-              x.hasValue === v.hasValue,
-          ),
-      )
+      automated &&
+      (incoming.length !== secured.length ||
+        secured.some(
+          (v) =>
+            !incoming.some(
+              (x) =>
+                x.key === v.key &&
+                x.secureId === v.secureId &&
+                x.value === "" &&
+                x.hasValue === v.hasValue,
+            ),
+        ))
     )
       throw new Problem("Use the secure variable tools.");
     if (secured.length) {
       const current = await detail(db, w, id, master);
       item.settings.variables = item.settings.variables.map((v) =>
-        v.secure
+        v.secure && (automated || v.hasValue !== undefined)
           ? (current.settings.variables.find(
               (x) => x.secureId === v.secureId,
             ) ?? conflict())
@@ -634,7 +652,7 @@ export async function save(
       );
     }
   }
-  await prepareVariables(db, w, master, item, old, tree);
+  await prepareVariables(db, w, master, item, previous, tree);
   const d = item.request;
   const fields = [
     w,
@@ -657,16 +675,17 @@ export async function save(
     d.payload ?? null,
     d.stripComments ?? null,
     d.soap ?? null,
+    d.transport ?? null,
   ];
   const {
     rows: [row],
   } = old
     ? await db.query<{ id: string }>(
-        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,strip_comments=$16,soap=$17,revision=revision+1 WHERE workspace_id=$1 AND id=$18 RETURNING id`,
+        `UPDATE rest_items SET parent=$2,name=$3,description=$4,settings=$5,method=$6,base=$7,fragment=$8,params=$9,mode=$10,body=$11,form=$12,position=COALESCE($13,position),path_values=$14,payload=$15,strip_comments=$16,soap=$17,transport=$18,revision=revision+1 WHERE workspace_id=$1 AND id=$19 RETURNING id`,
         [...fields, item.id],
       )
     : await db.query<{ id: string }>(
-        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,soap,creator,kind,id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+        `INSERT INTO rest_items(workspace_id,parent,name,description,settings,method,base,fragment,params,mode,body,form,position,path_values,payload,strip_comments,soap,transport,creator,kind,id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
         [...fields, user, item.kind, id],
       );
   if (!row) unavailable();
@@ -679,7 +698,7 @@ export async function save(
       tree.filter((e) => e.parent === old.parent && e.id !== old.id),
     );
   }
-  return detail(db, w, row.id, automated ? undefined : master);
+  return detail(db, w, row.id, automated || hidden ? undefined : master);
 }
 // A moved folder can invalidate descendant choices. Clear them permanently
 // so moving back later cannot silently reactivate a previously selected API.

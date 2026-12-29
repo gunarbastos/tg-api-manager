@@ -1,7 +1,7 @@
 import { responseExample } from "./requestly";
 import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
-import { methods, field } from "../../../../common/api/rest";
+import { validMethod, field } from "../../../../common/api/rest";
 import { readOAuth } from "./oauth";
 import type { Unit, Example } from "../../../../common/api/interchange";
 import {
@@ -211,9 +211,9 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
         array(url.path, "/") +
         (url.hash ? "#" + str(url.hash) : "")
       : "");
-  const method = str(r.method, "GET").toUpperCase();
-  const m = methods.find((x) => x === method);
-  if (!m) {
+  const method = str(r.method, "GET");
+  const m = method;
+  if (!validMethod(m)) {
     b.issues.push(u.name + " · skipped unsupported method " + method);
     return false;
   }

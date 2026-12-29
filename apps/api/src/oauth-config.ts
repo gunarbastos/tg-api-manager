@@ -254,10 +254,18 @@ export async function resolveOAuth(
     return result;
   }
   const { auth: method, client } = native ? c.desktop : c.web;
+  const parameter = (v: string) => {
+    const key = credentialReference(v).slice(2, -2).trim();
+    if (key.startsWith("oauth_") && secure.has(key))
+      return (
+        personal.findLast((f) => f.key === key && f.enabled)?.value ?? sub(v)
+      );
+    return sub(v);
+  };
   const pairs = (rows: Field[]) =>
     rows
       .filter((r) => r.enabled)
-      .map((r): [string, string] => [r.key, sub(r.value)]);
+      .map((r): [string, string] => [r.key, parameter(r.value)]);
   const manual = c.grant === grants[3];
   function withQuery(raw: string, rows: Field[]) {
     const address = sub(raw);
@@ -305,7 +313,12 @@ export async function resolveOAuth(
     callback: "",
   };
   // Apply personal values only to credential references after scope resolution.
-  for (const key of credentialKeysFor(c.grant)) {
+  for (const key of [
+    ...credentialKeysFor(c.grant),
+    "accessToken",
+    "refreshToken",
+    "idToken",
+  ] as const) {
     const ref = c.credentialRefs[key];
     if (!ref) continue;
     const reference = ref.slice(2, -2).trim();

@@ -14,9 +14,18 @@ if (
 const port = (await readEnvironment(process.env.TGAM_TEST_ENV ?? ".env"))
   .TGAM_ECHO_PORT;
 const base = "http://127.0.0.1:" + port;
-const proc = spawn("apps/desktop/src-tauri/target/debug/tgam-mcp", [file], {
-  stdio: ["pipe", "pipe", "inherit"],
-});
+// Exercise an inherited registration and the legacy default against the same fixture.
+const descriptor =
+  process.env.TGAM_MCP_TEST === "observer"
+    ? file.replace(/mcp-session\.json$/, "mcp-codex.json")
+    : file;
+const proc = spawn(
+  "apps/desktop/src-tauri/target/debug/tgam-mcp",
+  [descriptor],
+  {
+    stdio: ["pipe", "pipe", "inherit"],
+  },
+);
 let seq = 0;
 const output = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
 async function rpc(method, params = {}) {

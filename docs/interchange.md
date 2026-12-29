@@ -117,8 +117,8 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
 - A relative reference uses only selected files. Supply the containing
   directory when file layout matters. JSON Pointer references and recursive
   models are supported. A missing file produces a diagnostic. Review each
-  requested HTTP(S) URL separately. Fetch once uses the web server or the
-  desktop machine as indicated, without installation credentials or redirects.
+  requested HTTP(S) URL separately. Fetch once uses the server, Desktop or the
+  paired Local Connector as indicated, without installation credentials or redirects.
   An approved URL can disclose its query string to the target. No automatic
   loading of files, remote examples or scripts takes place.
 - By default OpenAPI uses the first server for the collection variable and the first
@@ -144,7 +144,7 @@ To create a `baseUrl` environment per top-level OpenAPI server, enable **Create 
   checks syntax and known TGAM members. See the [translation matrix](script-conversion.md)
   for supported patterns and gaps. Vendor exports use the current saved script. Turn on **Translate scripts** under **Export → Options** for conversion.
 - **Review sensitive values** controls the separate scan for inline credentials. Keep, extract or clear individual occurrences or groups. Turning off review discards those choices. The **Variables** review remains available without this scan.
-- OAuth grants, private client secrets, installation credentials, sessions, TLS preferences, drafts and history stay outside the file. Check literals and captured examples separately.
+- Imported vendor OAuth credentials and supported cached tokens can become personal bindings. Including personal overrides in a later export can expose those values. TGAM-managed grants, installation credentials, sessions, TLS preferences, drafts and history stay outside the file. Check literals and captured examples separately.
 
 ## Repeat imports and collaboration
 
@@ -313,6 +313,6 @@ Open **Variables** during import, even with a collection alone. TGAM retains col
 
 ### Export choices
 
-Secure declarations and references travel without their values by default. **Include Secure values** is available to the workspace owner for shared definitions and the owner of a private environment for that environment. Files with values contain readable credentials. **Include my personal overrides** is independent. Native keeps those rows separate. Vendor environment exports apply them to the exported values.
+Secure declarations and references travel without their values by default. **Include Secure values** is available to the workspace owner and roles with the shared Secure export grant. Private environment values remain available only to their owner. Files with values contain readable credentials. **Include my personal overrides** is independent. Native keeps those rows separate. Vendor environment exports apply them to the exported values.
 
 Native includes Model by default. Vendor exports omit it by default. TGAM preserves ordinary references where the target format allows. Pinned references travel as portable names. Vendor Vault services and permissions do not transfer. Native destination list IDs refer to the source workspace. Select a local list when transferring across workspaces.

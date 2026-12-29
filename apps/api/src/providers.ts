@@ -1,3 +1,4 @@
+import { register, settings } from "./registration.js";
 import {
   callbackMessages,
   callbackLanguage,
@@ -28,7 +29,10 @@ export async function saveProvider(db: PoolClient, b: Body, master: Buffer) {
     await db.query("DELETE FROM providers WHERE key=$1", [key]);
     return { ok: true };
   }
-  const issuer = URL.parse(required(b.issuer, 2048));
+  const github = b.github === true;
+  const issuer = URL.parse(
+    github ? "https://github.com" : required(b.issuer, 2048),
+  );
   if (
     !issuer ||
     issuer.protocol !== "https:" ||
@@ -43,7 +47,10 @@ export async function saveProvider(db: PoolClient, b: Body, master: Buffer) {
   const {
     rows: [old],
   } = await db.query<Stored>("SELECT * FROM providers WHERE key=$1", [key]);
-  if (old && (old.issuer !== url || old.client !== client))
+  if (
+    old &&
+    (old.github !== github || old.issuer !== url || old.client !== client)
+  )
     throw new Problem("Create a new provider to change identity or client.");
   const secret = b.secret
     ? seal(master, "issuer:" + key, required(b.secret, 2048))
@@ -55,8 +62,8 @@ export async function saveProvider(db: PoolClient, b: Body, master: Buffer) {
   const color = (x: unknown) =>
     typeof x === "string" && /^#[a-f\d]{6}$/i.test(x) ? x : "";
   await db.query(
-    `INSERT INTO providers(key,label,issuer,client,secret,enabled,icon,background,foreground) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
- ON CONFLICT(key) DO UPDATE SET label=$2,secret=$5,enabled=$6,icon=$7,background=$8,foreground=$9,revision=gen_random_uuid()`,
+    `INSERT INTO providers(key,label,issuer,client,secret,enabled,icon,background,foreground,github,registration) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ ON CONFLICT(key) DO UPDATE SET label=$2,secret=$5,enabled=$6,icon=$7,background=$8,foreground=$9,registration=$11,revision=gen_random_uuid()`,
     [
       key,
       required(b.label, 100),
@@ -67,6 +74,8 @@ export async function saveProvider(db: PoolClient, b: Body, master: Buffer) {
       icon,
       color(b.background),
       color(b.foreground),
+      github,
+      b.registration === true,
     ],
   );
   return { ok: true };
@@ -147,7 +156,14 @@ type Attempt = {
   link: string;
   session: string;
   native: boolean;
-  config: oidc.Configuration;
+  config: oidc.Configuration | null;
+  profile?: {
+    username: string;
+    displayName: string;
+    email: string;
+    verified: boolean;
+  };
+  enroll?: string;
   expires: number;
   nonce: string;
   verifier: string;
@@ -156,6 +172,79 @@ type Attempt = {
   subject?: string;
   spent?: boolean;
 };
+function profile(claims: Record<string, unknown>) {
+  const email = typeof claims.email === "string" ? claims.email : "";
+  const username =
+    typeof claims.preferred_username === "string"
+      ? claims.preferred_username
+      : (email.split("@")[0] ?? "");
+  return {
+    email,
+    verified: claims.email_verified === true,
+    username,
+    displayName: typeof claims.name === "string" ? claims.name : username,
+  };
+}
+async function githubAccount(
+  a: Attempt,
+  master: Buffer,
+  redirect: string,
+  code: string,
+  requestProvider: oidc.CustomFetch,
+) {
+  const headers = { accept: "application/json", "user-agent": "TGAM" };
+  const response = await requestProvider(
+    "https://github.com/login/oauth/access_token",
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+      body: new URLSearchParams({
+        code,
+        code_verifier: a.verifier,
+        client_id: a.provider.client,
+        client_secret: unseal(
+          master,
+          "issuer:" + a.provider.key,
+          a.provider.secret,
+        ),
+        redirect_uri: redirect,
+      }),
+    },
+  );
+  if (!response.ok) deny();
+  const access = required(((await response.json()) as Body).access_token, 2048);
+  async function api(path: string) {
+    const res = await requestProvider("https://api.github.com/user" + path, {
+      method: "GET",
+      body: null,
+      headers: { ...headers, authorization: "Bearer " + access },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) deny();
+    return res.json() as Promise<unknown>;
+  }
+  const user = (await api("")) as Body;
+  if (typeof user.id !== "number" || !Number.isSafeInteger(user.id)) deny();
+  a.subject = String(user.id);
+  if (a.provider.registration && !a.link) {
+    const emails = (await api("/emails")) as Body[];
+    const primary = emails.find(
+      (e) => e.primary === true && e.verified === true,
+    );
+    a.profile = profile({
+      preferred_username: user.login,
+      name: user.name,
+      email: primary?.email,
+      email_verified: !!primary,
+    });
+  }
+}
 export function oidcRoutes(
   app: FastifyInstance,
   pool: Pool,
@@ -169,6 +258,7 @@ export function oidcRoutes(
     reply: FastifyReply,
     remember: boolean,
   ) => Promise<SignIn>,
+  requestProvider: oidc.CustomFetch = checked,
 ) {
   const attempts = new Map<string, Attempt>(),
     limit = loginLimiter();
@@ -192,29 +282,43 @@ export function oidcRoutes(
         [key],
       );
       if (!p) deny();
-      const config = await oidc.discovery(
-        new URL(p.issuer),
-        p.client,
-        unseal(master, "issuer:" + key, p.secret),
-        undefined,
-        {
-          [oidc.customFetch]: checked,
-          execute: [oidc.enableNonRepudiationChecks],
-          timeout: 12,
-        },
-      );
+      const config = p.github
+        ? null
+        : await oidc.discovery(
+            new URL(p.issuer),
+            p.client,
+            unseal(master, "issuer:" + key, p.secret),
+            undefined,
+            {
+              [oidc.customFetch]: requestProvider,
+              execute: [oidc.enableNonRepudiationChecks],
+              timeout: 12,
+            },
+          );
       const verifier = oidc.randomPKCECodeVerifier(),
         nonce = token(),
         state = token(),
         receipt = token();
-      const url = oidc.buildAuthorizationUrl(config, {
+      const signup = p.registration && !link;
+      const params = {
         redirect_uri: callback(key),
-        scope: "openid",
-        nonce,
         state,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
         code_challenge_method: "S256",
-      });
+      };
+      const url = config
+        ? oidc.buildAuthorizationUrl(config, {
+            ...params,
+            scope: signup ? "openid profile email" : "openid",
+            nonce,
+          })
+        : new URL("https://github.com/login/oauth/authorize");
+      if (!config)
+        url.search = new URLSearchParams({
+          ...params,
+          client_id: p.client,
+          scope: signup ? "user:email" : "",
+        }).toString();
       if (url.protocol !== "https:") deny();
       attempts.set(state, {
         language: callbackLanguage(req.body.language),
@@ -257,13 +361,35 @@ export function oidcRoutes(
         deny();
       a.spent = true;
       try {
-        const result = await oidc.authorizationCodeGrant(a.config, url, {
-          expectedNonce: a.nonce,
-          expectedState: state,
-          pkceCodeVerifier: a.verifier,
-          idTokenExpected: true,
-        });
-        a.subject = required(result.claims()?.sub);
+        if (!a.config)
+          await githubAccount(
+            a,
+            master,
+            callback(req.params.key),
+            required(url.searchParams.get("code"), 2048),
+            requestProvider,
+          );
+        else {
+          const result = await oidc.authorizationCodeGrant(a.config, url, {
+            expectedNonce: a.nonce,
+            expectedState: state,
+            pkceCodeVerifier: a.verifier,
+            idTokenExpected: true,
+          });
+          const claims = result.claims();
+          a.subject = required(claims?.sub);
+          if (claims && a.provider.registration && !a.link) {
+            const extra =
+              !claims.email && a.config.serverMetadata().userinfo_endpoint
+                ? await oidc.fetchUserInfo(
+                    a.config,
+                    result.access_token,
+                    a.subject,
+                  )
+                : {};
+            a.profile = profile({ ...claims, ...extra });
+          }
+        }
         a.finish = randomBytes(12).toString("base64url");
         return await reply
           .type("text/plain")
@@ -281,8 +407,10 @@ export function oidcRoutes(
   );
   app.post<{ Body: Body }>("/auth/finish", async (req, reply) => {
     const b = req.body,
-      receipt = required(b.receipt);
-    const match = [...attempts].find(([, a]) => a.receipt === receipt);
+      receipt = required(b.enroll ?? b.receipt);
+    const match = [...attempts].find(
+      ([, a]) => (a.enroll ?? a.receipt) === receipt,
+    );
     if (!match) deny();
     const [state, a] = match;
     if (
@@ -290,53 +418,111 @@ export function oidcRoutes(
       !a.subject ||
       !a.finish ||
       a.native !== desktop(req) ||
-      a.finish !== required(b.code).trim()
+      (a.enroll ? b.enroll !== a.enroll : a.finish !== required(b.code).trim())
     )
       deny();
+    const subject = a.subject;
+    const registering = !!a.enroll;
     attempts.delete(state);
-    return transaction(pool, async (db) => {
-      const key = a.provider.key;
-      if (
-        !(
-          await db.query(
-            "SELECT key FROM providers WHERE key=$1 AND enabled AND revision=$2 FOR SHARE",
-            [key, a.provider.revision],
-          )
-        ).rowCount
-      )
-        deny();
-      if (a.link) {
+    try {
+      return await transaction(pool, async (db) => {
+        const key = a.provider.key;
         if (
-          (await session.binding(req, db)) !== a.session ||
-          (await session.current(req, db))?.id !== a.link
+          !(
+            await db.query(
+              "SELECT key FROM providers WHERE key=$1 AND enabled AND revision=$2 FOR SHARE",
+              [key, a.provider.revision],
+            )
+          ).rowCount
         )
           deny();
-        await db.query("INSERT INTO identities VALUES($1,$2,$3)", [
-          key,
-          a.subject,
-          a.link,
-        ]);
-        return { linked: true };
-      }
-      const {
-        rows: [identity],
-      } = await db.query<{ user_id: string }>(
-        "SELECT user_id FROM identities WHERE provider=$1 AND subject=$2",
-        [key, a.subject],
-      );
-      if (!identity)
-        throw new Problem(
-          "Sign in locally and link this identity in Account security first.",
-          403,
+        if (a.link) {
+          if (
+            (await session.binding(req, db)) !== a.session ||
+            (await session.current(req, db))?.id !== a.link
+          )
+            deny();
+          await db.query("INSERT INTO identities VALUES($1,$2,$3)", [
+            key,
+            a.subject,
+            a.link,
+          ]);
+          return { linked: true };
+        }
+        const {
+          rows: [identity],
+        } = await db.query<{ user_id: string }>(
+          "SELECT user_id FROM identities WHERE provider=$1 AND subject=$2",
+          [key, a.subject],
         );
-      if (b.resumeUser && b.resumeUser !== identity.user_id) deny();
-      return signIn(
-        db,
-        await active(db, identity.user_id),
-        req,
-        reply,
-        b.remember === true,
-      );
-    });
+        if (identity && registering) deny();
+        if (
+          !identity &&
+          a.provider.registration &&
+          a.profile &&
+          !b.resumeUser
+        ) {
+          if (!a.enroll) {
+            const { registration: r } = await settings(db);
+            a.enroll = token();
+            attempts.set(state, a);
+            reply.code(202);
+            return {
+              enroll: a.enroll,
+              username: a.profile.username,
+              displayName: a.profile.displayName,
+              email: a.profile.email,
+              requireEmail: r.requireEmail || !!r.domains,
+            };
+          }
+          const enrollment = await register(db, b, master, base, {
+            key,
+            subject,
+            email: a.profile.email,
+            verified: a.profile.verified,
+          });
+          if (enrollment.pending !== "ready") {
+            reply.code(202);
+            return enrollment;
+          }
+          const {
+            rows: [created],
+          } = await db.query<{ user_id: string }>(
+            "SELECT user_id FROM identities WHERE provider=$1 AND subject=$2",
+            [key, subject],
+          );
+          return signIn(
+            db,
+            await active(db, created?.user_id ?? deny()),
+            req,
+            reply,
+            b.remember === true,
+          );
+        }
+        if (!identity)
+          throw new Problem(
+            "Sign in locally and link this identity in Account security first.",
+            403,
+          );
+        if (b.resumeUser && b.resumeUser !== identity.user_id) deny();
+        return signIn(
+          db,
+          await active(db, identity.user_id),
+          req,
+          reply,
+          b.remember === true,
+        );
+      });
+    } catch (error) {
+      // Let the user correct a taken username or invalid field without repeating consent.
+      if (
+        registering &&
+        a.expires > Date.now() &&
+        ((error instanceof Problem && error.status === 400) ||
+          (error instanceof Error && "code" in error && error.code === "23505"))
+      )
+        attempts.set(state, a);
+      throw error;
+    }
   });
 }

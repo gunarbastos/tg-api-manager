@@ -20,13 +20,19 @@ import type { Result } from "../../../common/api/rest.js";
 import { Problem } from "./library.js";
 
 // Public destinations can be disabled independently. Private grants are exact
-// hostname:port pairs. Link-local and metadata services cannot be granted.
+// hostname:port pairs. Special addresses need a separate exact IP and port.
 export interface Policy {
   public: boolean;
+  exceptions?: string[];
   privateTargets: string[];
 }
 export function policy(): Policy {
   return {
+    exceptions: (process.env.TGAM_TARGET_EXCEPTIONS ?? "")
+      .toLowerCase()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
     public: process.env.TGAM_ALLOW_PUBLIC !== "false",
     privateTargets: (
       (process.env.TGAM_ENV === "development" &&
@@ -65,23 +71,32 @@ internal.addSubnet("fc00::", 7, "ipv6");
 internal.addSubnet("fec0::", 10, "ipv6");
 export function allowed(ip: string, host: string, config: Policy) {
   const type = isIP(ip) === 6 ? "ipv6" : "ipv4";
-  if (!isIP(ip) || blocked.check(ip, type)) return false;
+  if (!isIP(ip)) return false;
+  if (blocked.check(ip, type)) {
+    const literal =
+      (type === "ipv6" ? "[" + ip + "]" : ip) +
+      host.slice(host.lastIndexOf(":"));
+    return literal === host && !!config.exceptions?.includes(literal);
+  }
   if (internal.check(ip, type)) return config.privateTargets.includes(host);
   return config.public;
 }
 const reserved =
   /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length)$/i;
 function outgoing(input: Prepared, url: URL, run?: Run) {
-  const headers: string[] = [
-    "Host",
-    url.host,
-    "Connection",
-    input.negotiate?.mode === "NTLM" ? "keep-alive" : "close",
-  ];
-  if (!input.headers.some(([key]) => key.toLowerCase() === "accept-encoding"))
-    headers.push("Accept-Encoding", "identity");
+  const headers: string[] = [];
+  const auto = (key: string) =>
+    !input.headers.some(([name]) => name.toLowerCase() === key) &&
+    !input.transport?.omit?.includes(key);
+  if (auto("host")) headers.push("Host", url.host);
+  if (auto("connection"))
+    headers.push(
+      "Connection",
+      input.negotiate?.mode === "NTLM" ? "keep-alive" : "close",
+    );
+  if (auto("accept-encoding")) headers.push("Accept-Encoding", "identity");
   for (const [key, value] of input.headers) {
-    if (reserved.test(key))
+    if (reserved.test(key) && !input.transport?.manual)
       throw new Problem("Remove transport-managed headers before sending.");
     try {
       http.validateHeaderName(key);
@@ -92,9 +107,11 @@ function outgoing(input: Prepared, url: URL, run?: Run) {
     headers.push(key, value);
   }
   if (
-    input.payload ||
-    input.body ||
-    ["POST", "PUT", "PATCH", "QUERY"].includes(input.method)
+    auto("content-length") &&
+    auto("transfer-encoding") &&
+    (input.payload ||
+      input.body ||
+      ["POST", "PUT", "PATCH", "QUERY"].includes(input.method))
   )
     headers.push(
       "Content-Length",
@@ -135,8 +152,20 @@ function sendOnce(
     options.servername = hostname;
   return new Promise<Result>((resolve, reject) => {
     const send = url.protocol === "https:" ? https.request : http.request;
+    const sent: Buffer[] = [],
+      received: Buffer[] = [];
+    let remaining = 4194304,
+      clipped = false;
+    function record(list: Buffer[], data: Buffer) {
+      if (data.length > remaining) clipped = true;
+      if (remaining > 0) {
+        list.push(Buffer.from(data.subarray(0, remaining)));
+        remaining = Math.max(0, remaining - data.length);
+      }
+    }
     const req = send(options, (res) => {
       void (async () => {
+        const preview = 1024 * (input.transport?.previewKiB ?? 2048);
         const chunks: Buffer[] = [];
         let bytes = 0;
         let incomplete = false;
@@ -150,7 +179,7 @@ function sendOnce(
         }
         for await (const part of res as AsyncIterable<Buffer>) {
           const chunk = part.subarray(0, Math.max(0, responseLimit - bytes));
-          if (bytes < 2097152) chunks.push(chunk.subarray(0, 2097152 - bytes));
+          if (bytes < preview) chunks.push(chunk.subarray(0, preview - bytes));
           bytes += chunk.length;
           if (run) {
             run.job.progress.bytes = bytes;
@@ -193,8 +222,21 @@ function sendOnce(
               headers[2 * i] ?? "",
               headers[2 * i + 1] ?? "",
             ]),
+            ...(input.transport?.wire
+              ? {
+                  wire: {
+                    source: "Node HTTP/1 socket",
+                    sent: Buffer.concat(sent).toString("base64"),
+                    received: Buffer.concat(received).toString("base64"),
+                    truncated: clipped || incomplete || !req.writableFinished,
+                  },
+                }
+              : {}),
             bytes: run.plan.size,
-            preview: run.plan.preview,
+            preview:
+              input.transport?.capture && !input.payload
+                ? input.body
+                : run.plan.preview,
             warnings: input.payload?.warnings ?? [],
           });
         resolve({
@@ -224,13 +266,50 @@ function sendOnce(
           ...(run
             ? {
                 raw: buf.toString("base64"),
-                truncated: bytes > 2097152 || incomplete,
+                truncated: bytes > preview || incomplete,
                 incomplete,
               }
             : {}),
         });
       })().catch(reject);
     });
+    if (input.transport?.wire)
+      req.once("socket", (socket: import("node:net").Socket) => {
+        const receive = (data: Buffer) => {
+          record(received, data);
+        };
+        socket.prependListener("data", receive);
+        // Keep the exact method for restoration. The proxy forwards the socket receiver.
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        const original = socket.write;
+        const write = new Proxy(original, {
+          apply(fn, stream: unknown, args: unknown[]) {
+            const [data, encoding] = args;
+            if (typeof data === "string")
+              record(
+                sent,
+                Buffer.from(
+                  data,
+                  typeof encoding === "string"
+                    ? (encoding as BufferEncoding)
+                    : "utf8",
+                ),
+              );
+            else if (data instanceof Uint8Array)
+              record(sent, Buffer.from(data));
+            return Reflect.apply(fn, stream, args) as boolean;
+          },
+        });
+        socket.write = write;
+        const restore = () => {
+          socket.off("data", receive);
+          if (socket.write === write) socket.write = original;
+        };
+        req.once("close", restore);
+        req.once("finish", () => {
+          if (socket.write === write) socket.write = original;
+        });
+      });
     req.on("error", reject);
     if (reuse)
       req.on("socket", () => {
@@ -294,6 +373,8 @@ export async function execute(
 ): Promise<Result> {
   const start = performance.now();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(timeout * 1000)]);
+  if (input.transport?.literal)
+    throw new Problem("Send as written requires Desktop or Local Connector.");
   const url = URL.parse(input.address);
   if (
     !url ||
@@ -315,7 +396,14 @@ export async function execute(
   try {
     const transfers: TransferSizes[] = [];
     const updates: CookieUpdate[] = [];
-    for (let redirects = 0; redirects <= 5; redirects++) {
+    const opts = input.transport;
+    const limit =
+      opts?.follow === false
+        ? 0
+        : Number.isInteger(opts?.hops)
+          ? Math.min(100, Math.max(0, opts?.hops ?? 5))
+          : 5;
+    for (let redirects = 0; redirects <= limit; redirects++) {
       signal.throwIfAborted();
       if (target.port === "0" || target.href.length > 32768)
         throw new Problem("Invalid port or URL too long.");
@@ -434,11 +522,16 @@ export async function execute(
         !location ||
         ![301, 302, 303, 307, 308].includes(response.status) ||
         !next ||
-        next.origin !== url.origin ||
+        !["http:", "https:"].includes(next.protocol) ||
+        (next.origin !== target.origin &&
+          (!opts?.crossOrigin ||
+            (opts.origins && !opts.origins.includes(next.origin)) ||
+            (input.payload && !opts.forwardFiles) ||
+            (!!input.body && !opts.forwardCredentials))) ||
         next.username ||
         next.password ||
         stop303 ||
-        redirects === 5
+        redirects === limit
       )
         return {
           ...response,
@@ -450,6 +543,18 @@ export async function execute(
           elapsed: Math.round(performance.now() - start),
           ...(run ? { trace: run.trace } : {}),
         };
+      if (next.origin !== target.origin && !opts?.forwardCredentials) {
+        input = {
+          ...input,
+          headers: input.headers.filter(([k]) =>
+            /^(accept|accept-encoding|content-type|content-length|user-agent)$/i.test(
+              k,
+            ),
+          ),
+        };
+        delete input.negotiate;
+        jar = undefined;
+      }
       target = next;
     }
     throw new Problem("Too many redirects.", 502);

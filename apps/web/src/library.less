@@ -966,6 +966,9 @@
         color-mix(in srgb, var(--ui-on-primary) 30%, transparent);
     }
     .send-once {
+      display: grid;
+      gap: 0.4rem;
+      padding: 0.5rem;
       position: absolute;
       top: calc(100% + 4px);
       right: 0;
@@ -1466,4 +1469,36 @@ input[data-reference="missing"] {
 }
 input[data-reference="secure"] {
   text-decoration: underline dotted currentColor;
+}
+
+.CUSTOM {
+  color: #9d86e0;
+}
+.address .custom-method {
+  flex: 0 1 9rem;
+  min-width: 4rem;
+}
+.transport-settings {
+  display: grid;
+  gap: 0.65rem;
+  min-width: min(28rem, 70vw);
+  textarea {
+    display: block;
+    width: 100%;
+    font-family: monospace;
+  }
+}
+.x-preview {
+  position: relative;
+  .preview-options {
+    position: absolute;
+    left: 0;
+    top: 3rem;
+    z-index: 5;
+    background: Canvas;
+    color: CanvasText;
+    padding: 1rem;
+    min-width: 15rem;
+    box-shadow: 0 3px 14px #0005;
+  }
 }

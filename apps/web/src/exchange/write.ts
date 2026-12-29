@@ -114,9 +114,9 @@ export function selectItems(
       const clean = portableReferences(
         u,
         false,
-        !!opts.secure && (!!s.owner || !!u.personal),
+        !!opts.secure && (!!(s.secureExport ?? s.owner) || !!u.personal),
       );
-      if (!opts.secure || !s.owner)
+      if (!opts.secure || !(s.secureExport ?? s.owner))
         for (const ex of clean.settings.book?.examples ?? [])
           if (ex.protectedOutput) {
             delete ex.output;

@@ -2,7 +2,9 @@
 import { Cookie, CookieJar, type SerializedCookie } from "tough-cookie";
 export type CookieUpdate = [url: string, line: string];
 export type CookiePolicy = {
-  access: "current" | "selected" | "all";
+  legacy?: boolean;
+  insecure?: boolean;
+  access: "none" | "current" | "selected" | "all";
   domains: string[];
 };
 export function targetURL(address: string) {
@@ -23,8 +25,18 @@ function address(cookie: Cookie) {
   return "https://" + (host.includes(":") ? "[" + host + "]" : host) + "/";
 }
 export class TargetJar {
-  private jar = new CookieJar(undefined, { allowSecureOnLocal: false });
-  constructor(rows: SerializedCookie[] = []) {
+  private jar: CookieJar;
+  private options: Pick<CookiePolicy, "legacy" | "insecure">;
+  constructor(
+    rows: SerializedCookie[] = [],
+    options: Pick<CookiePolicy, "legacy" | "insecure"> = {},
+  ) {
+    this.options = options;
+    this.jar = new CookieJar(undefined, {
+      allowSecureOnLocal: false,
+      looseMode: !!options.legacy,
+      prefixSecurity: options.legacy ? "unsafe-disabled" : "silent",
+    });
     for (const row of rows) {
       const cookie = Cookie.fromJSON(row);
       if (
@@ -51,7 +63,7 @@ export class TargetJar {
   }
   set(url: string, line: string, automatic = false) {
     const target = targetURL(url);
-    const parsed = Cookie.parse(line);
+    const parsed = Cookie.parse(line, { loose: !!this.options.legacy });
     if (!parsed) {
       if (automatic) return;
       throw Error("Invalid Set-Cookie value.");
@@ -80,7 +92,9 @@ export class TargetJar {
     }
   }
   header(url: string) {
-    return this.jar.getCookieStringSync(targetURL(url).href);
+    const target = targetURL(url);
+    if (this.options.insecure) target.protocol = "https:";
+    return this.jar.getCookieStringSync(target.href);
   }
   applicable(url: string) {
     return this.jar.getCookiesSync(targetURL(url).href);
@@ -88,7 +102,10 @@ export class TargetJar {
   replace(remove: (cookie: Cookie) => boolean) {
     const before = this.entries();
     const keep = before.filter((c) => !remove(c));
-    this.jar = new TargetJar(keep.map((row) => row.toJSON())).jar;
+    this.jar = new TargetJar(
+      keep.map((row) => row.toJSON()),
+      this.options,
+    ).jar;
     return before.length - keep.length;
   }
   // One in-memory libcurl cookie engine per Send. No cookie files on disk.
@@ -99,7 +116,7 @@ export class TargetJar {
         (c.hostOnly ? "" : ".") + String(c.domain),
         c.hostOnly ? "FALSE" : "TRUE",
         c.path ?? "/",
-        c.secure ? "TRUE" : "FALSE",
+        c.secure && !this.options.insecure ? "TRUE" : "FALSE",
         Number.isFinite(expires) ? String(Math.floor(expires / 1000)) : "0",
         c.key,
         c.value,
@@ -121,7 +138,7 @@ export class TargetJar {
       (policy.access === "selected"
         ? policy.domains.includes(host)
         : host === current);
-    if (!allowed(domain))
+    if (policy.access === "none" || !allowed(domain))
       throw Error("Cookie domain not allowed by your settings.");
     const matches = (cookie: Cookie) =>
       cookie.key === name && (path === undefined || cookie.path === path);
@@ -138,7 +155,7 @@ export class TargetJar {
       return found ? output(found) : null;
     }
     if (op === "set" && typeof line === "string") {
-      const attr = Cookie.parse(line)?.domain;
+      const attr = Cookie.parse(line, { loose: !!this.options.legacy })?.domain;
       if (attr && !allowed(attr))
         throw Error("Cookie domain not allowed by your settings.");
       const value = this.set(url, line);

@@ -74,7 +74,10 @@ export function cookieScope(c: Client, environment: string | null) {
     const state: Stored = previous
       ? (JSON.parse(previous) as Stored)
       : { persistent: false, rows: [] };
-    return { jar: new TargetJar(state.rows), persistent: state.persistent };
+    return {
+      jar: new TargetJar(state.rows, policy()),
+      persistent: state.persistent,
+    };
   }
   function save({ jar, persistent }: ReturnType<typeof read>) {
     const data = JSON.stringify({ persistent, rows: jar.serialize() });
@@ -111,7 +114,13 @@ export function cookieScope(c: Client, environment: string | null) {
       const { jar } = read();
       return localExecution()
         ? { localCookies: jar.netscape() }
-        : { cookieJar: jar.serialize() };
+        : {
+            cookieJar: jar.serialize(),
+            cookieRules: {
+              legacy: !!policy().legacy,
+              insecure: !!policy().insecure,
+            },
+          };
     },
     capture(updates: CookieUpdate[]) {
       if (!updates.length) return;

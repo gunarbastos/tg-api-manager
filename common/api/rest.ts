@@ -42,7 +42,13 @@ export const authModes = [
   "OAuth 2.0",
   ...signedModes,
 ] as const;
-export type Method = (typeof methods)[number];
+export type Method = string;
+export function validMethod(s: unknown): s is string {
+  return typeof s === "string" && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(s);
+}
+export function knownMethod(s: string) {
+  return methods.some((x) => x === s);
+}
 export type Kind =
   "collection" | "folder" | "request" | "environment" | "workspace";
 export interface DestinationPolicy {
@@ -150,7 +156,49 @@ export interface SoapSettings {
   version: "1.1" | "1.2";
   action: string;
 }
+export interface Transport {
+  follow?: boolean;
+  hops?: number;
+  crossOrigin?: boolean;
+  manual?: boolean;
+  literal?: boolean;
+  message?: string;
+  missing?: boolean;
+  verbatim?: boolean;
+  collision?: "generated" | "manual" | "both";
+  skipSecurity?: boolean;
+}
+export function validTransport(t: unknown) {
+  return (
+    t === undefined ||
+    (!!t &&
+      typeof t === "object" &&
+      !Array.isArray(t) &&
+      Object.entries(t).every(([k, v]: [string, unknown]) =>
+        k === "hops"
+          ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100
+          : k === "collision"
+            ? typeof v === "string" &&
+              ["manual", "generated", "both"].includes(v)
+            : k === "message"
+              ? typeof v === "string" &&
+                v.length <= 1048576 &&
+                !v.includes("\0") &&
+                v.isWellFormed()
+              : [
+                  "follow",
+                  "crossOrigin",
+                  "manual",
+                  "literal",
+                  "missing",
+                  "verbatim",
+                  "skipSecurity",
+                ].includes(k) && typeof v === "boolean",
+      ))
+  );
+}
 export interface Definition {
+  transport?: Transport;
   soap?: SoapSettings;
   stripComments?: boolean;
   method: Method;
@@ -185,6 +233,10 @@ export type Entry = Omit<Item, "request"> & {
   }[];
 };
 export interface Library {
+  access?: {
+    role: import("./workspaces.js").WorkspaceRole;
+    secure: import("./workspaces.js").Operation[];
+  };
   destinations?: DestinationList[];
   connections?: import("./connections.js").Profile[];
   personalStamp?: string;
@@ -227,6 +279,9 @@ export function tlsPolicy(
   return { verify: settings.verify, source: "User settings" };
 }
 export interface Execution {
+  previewKiB?: number;
+  controls?: Partial<typeof import("./preferences.js").controlDefaults>;
+  cookieRules?: { legacy: boolean; insecure: boolean };
   cookieJar?: import("tough-cookie").SerializedCookie[];
   localCookies?: string[];
   personalRevision?: number;
@@ -249,6 +304,7 @@ export interface Execution {
   script?: {
     personalChanges?: import("./script-personal.js").PersonalChange[];
     id: string;
+    seconds?: number;
     hooks: boolean;
     transmit?: boolean;
     nested?: "inline" | "saved";
@@ -267,6 +323,7 @@ export interface Execution {
   timeout: number;
 }
 export interface Trace {
+  wire?: { sent: string; received: string; truncated: boolean; source: string };
   method: string;
   url: string;
   headers: [string, string][];
@@ -299,8 +356,10 @@ export interface TransferSizes {
   incomplete: boolean;
 }
 export interface Result {
+  retained?: { request?: string; response?: string };
   soapRequest?: boolean;
   soapDiagnostics?: string[];
+  presentation?: Pick<Result, "body" | "headers">;
   inspection?: Pick<
     Result,
     "body" | "headers" | "statusText" | "trace" | "raw"

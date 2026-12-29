@@ -33,7 +33,11 @@ import { buildApp } from "../app.js";
 import { runMigrations } from "../database/migrate.js";
 import { provision } from "../provision.js";
 
-async function instance(t: TestContext, fixture = "empty") {
+async function instance(
+  t: TestContext,
+  fixture = "empty",
+  providerFetch?: import("openid-client").CustomFetch,
+) {
   assert.equal(process.env.TGAM_ENV, "development");
   const schema = "test_" + randomBytes(8).toString("hex");
   const db = new pg.Pool({
@@ -53,7 +57,7 @@ async function instance(t: TestContext, fixture = "empty") {
   await provision(db, dir, fixture, true);
   const setup = await provision(db, dir, fixture, true);
   const origin = "http://127.0.0.1:5173";
-  const app = buildApp(db, new URL(origin), setup);
+  const app = buildApp(db, new URL(origin), setup, false, providerFetch);
   t.after(async () => {
     await app.close();
   });
@@ -156,8 +160,11 @@ void test("one-time setup, origin, authentication, revocation and expiry", async
   assert.equal((await post("/auth/login", login)).statusCode, 429);
 });
 
-async function members(t: TestContext) {
-  const stack = await instance(t, "multi-user");
+async function members(
+  t: TestContext,
+  providerFetch?: import("openid-client").CustomFetch,
+) {
+  const stack = await instance(t, "multi-user", providerFetch);
   const { dir, get, post } = stack;
   const contents = await readFile(join(dir, "fixture-users"), "utf8");
   const accounts = new Map(
@@ -861,11 +868,15 @@ void test("encrypted personal overrides survive a restart, isolate users and res
   t.after(async () => {
     await restart.close();
   });
-  const send = async (cookie: string, env: string | null) => {
+  const send = async (
+    cookie: string,
+    env: string | null,
+    showSecrets = true,
+  ) => {
     const response = await restart.inject({
       method: "POST",
       url: path + "/execute",
-      payload: { ...draft, environment: env },
+      payload: { ...draft, environment: env, showSecrets },
       headers: { cookie, origin },
     });
     assert.equal(response.statusCode, 200, response.body);
@@ -885,6 +896,7 @@ void test("encrypted personal overrides survive a restart, isolate users and res
     assert.equal(echoed.headers.cookie, undefined);
     return echoed.headers.authorization;
   };
+  assert.equal(await send(alice, environment, false), "Bearer [redacted]");
   assert.equal(await send(alice, environment), "Bearer " + personal.value);
   const editOverrides = (changes: unknown[]) =>
     post(
@@ -2459,6 +2471,23 @@ void test("activation, least privilege, recovery, TOTP replay and session revoca
   assert.equal((await reset(activate.code)).statusCode, 403);
   const member = cookieOf(await post("/auth/login", login));
   assert.equal((await post("/admin", {}, member)).statusCode, 403);
+  const policy = (await manage({})).json<
+    import("../../../../common/api/accounts.js").Directory
+  >().policy;
+  assert.equal(policy.rememberHours, 720);
+  assert.equal(policy.hours, 24);
+  assert.equal(policy.logging, "errors");
+  const update = {
+    action: "policy",
+    policy: { ...policy, remember: false, hours: 2 },
+  };
+  assert.equal((await post("/admin", update, member)).statusCode, 403);
+  assert.equal((await manage(update)).statusCode, 200);
+  assert.deepEqual((await get("/session-policy")).json(), { remember: false });
+  const transient = await post("/auth/login", { ...login, remember: true });
+  assert.equal(transient.statusCode, 200);
+  assert.doesNotMatch(String(transient.headers["set-cookie"]), /Max-Age=/i);
+  assert.equal((await manage({ action: "policy", policy })).statusCode, 200);
   const account = (action: string, code?: string) =>
     post("/account", { action, password, code }, member);
   const recovery = (await account("recovery")).json<{ code: string }>();
@@ -3928,4 +3957,772 @@ void test("Exchange enforces ownership, separates overrides and encrypts undo", 
   const rolledBack = await post(undo, {}, bob);
   assert.equal(rolledBack.statusCode, 200, rolledBack.body);
   assert.equal((await get(path + "/items/" + id, bob)).statusCode, 404);
+});
+
+void test("workspace assignments, Secure permissions and scoped npm sources", async (t) => {
+  const { alice, bob, charlie, list, post, get } = await members(t);
+  const workspace = (await list(bob)).find((w) => w.role === "member")?.id;
+  assert.ok(workspace);
+  const change = (cookie: string, body: object) =>
+    post("/account", { action: "members", workspace, ...body }, cookie);
+  const roster = (await change(alice, {})).json<{
+    members: { id: string; username: string }[];
+  }>();
+  const id = roster.members.find((m) => m.username === "bob")?.id;
+  assert.ok(id);
+  assert.equal(
+    (await change(alice, { assign: id, role: "manager" })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await change(bob, { add: "charlie", role: "guest" })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await change(bob, { assign: id, role: "guest" })).statusCode >= 400,
+    true,
+  );
+  const path = "/workspaces/" + workspace + "/rest";
+  assert.equal(
+    (await get(path, charlie)).json<{ access: { role: string } }>().access.role,
+    "guest",
+  );
+  assert.equal((await post(path + "/items", {}, charlie)).statusCode, 403);
+  const permission = { permission: "export", role: "member", enabled: true };
+  assert.ok((await change(bob, permission)).statusCode >= 400);
+  assert.equal((await change(alice, permission)).statusCode, 200);
+  const source = {
+    scope: "@example",
+    url: "https://registry.example.test/",
+    token: "fixture-token",
+  };
+  const registry = { action: "registries", source };
+  assert.ok((await post(path + "/packages", registry, bob)).statusCode >= 400);
+  const accepted = await post(path + "/packages", registry, alice);
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  assert.ok(!accepted.body.includes(source.token));
+  assert.equal(
+    (await change(alice, { assign: id, role: "member" })).statusCode,
+    200,
+  );
+  assert.ok(
+    (await change(bob, { add: "charlie", role: "member" })).statusCode >= 400,
+  );
+  const secure = newItem("collection", null, "Restricted");
+  secure.settings.variables = [
+    { ...field("token", "original-private-value"), secure: true },
+  ];
+  const created = await post(path + "/items", secure, alice);
+  assert.equal(created.statusCode, 200, created.body);
+  const url = path + "/items/" + created.json<Item>().id;
+  assert.equal(
+    (
+      await change(alice, {
+        permission: "reveal",
+        role: "member",
+        enabled: false,
+      })
+    ).statusCode,
+    200,
+  );
+  const masked = await get(url, bob);
+  assert.ok(!masked.body.includes("original-private-value"));
+  const editable = masked.json<Item>();
+  const variable = editable.settings.variables[0];
+  assert.ok(variable?.hasValue);
+  delete variable.hasValue;
+  variable.value = "new-private-value";
+  const replaced = await post(path + "/items", editable, bob);
+  assert.equal(replaced.statusCode, 200, replaced.body);
+  assert.ok(!replaced.body.includes(variable.value));
+  assert.ok((await get(url, alice)).body.includes(variable.value));
+  assert.equal(
+    (
+      await change(alice, {
+        permission: "replace",
+        role: "member",
+        enabled: false,
+      })
+    ).statusCode,
+    200,
+  );
+  const blocked = replaced.json<Item>();
+  blocked.settings.variables = [];
+  assert.equal((await post(path + "/items", blocked, bob)).statusCode, 403);
+  assert.ok((await get(url, alice)).body.includes(variable.value));
+});
+
+import {
+  registrationDefaults,
+  type Directory,
+  type Members,
+  type ProviderSignup,
+} from "../../../../common/api/accounts.js";
+import { createServer as smtpServer } from "node:net";
+import { generateKeyPairSync, sign } from "node:crypto";
+
+void test("temporary passwords restrict web and desktop sign-in until one client replaces the password", async (t) => {
+  const { app, alice, bob, post, get, db } = await members(t);
+  const manage = (body: object) => post("/admin", body, alice);
+  const users = async () => (await manage({})).json<Directory>().users;
+  const id = (await users()).find((u) => u.username === "bob")?.id;
+  assert.ok(id);
+  const pair = (
+    await app.inject({
+      method: "POST",
+      url: "/connector/begin",
+      headers: { "x-tgam-desktop": "1" },
+    })
+  ).json<{ token: string; code: string }>();
+  assert.equal(
+    (await post("/connector/approve", { code: pair.code }, bob)).statusCode,
+    204,
+  );
+  const connector = () =>
+    app.inject({
+      method: "GET",
+      url: "/workspaces",
+      headers: { "x-tgam-desktop": "1", authorization: "Bearer " + pair.token },
+    });
+  assert.equal((await connector()).statusCode, 200);
+  const password = randomBytes(20).toString("hex");
+  const temporary = { action: "temporary", id, password };
+  assert.equal((await post("/admin", temporary, bob)).statusCode, 403);
+  assert.equal((await manage(temporary)).statusCode, 200);
+  assert.equal((await connector()).statusCode, 401);
+  assert.equal((await get("/auth/me", bob)).statusCode, 401);
+  const credentials = { username: "bob", password, remember: true };
+  const login = async () => {
+    const r = await post("/auth/login", credentials);
+    assert.equal(r.statusCode, 202, r.body);
+    assert.equal(r.headers["set-cookie"], undefined);
+    return r.json<{ change: string }>().change;
+  };
+  const change = await login(),
+    other = await login();
+  assert.ok(change && other);
+  for (const path of ["/auth/me", "/settings", "/workspaces"])
+    assert.equal(
+      (await get(path, "tgam_session_5173=" + change)).statusCode,
+      401,
+    );
+  assert.equal(
+    (await post("/auth/factor", { challenge: change })).statusCode,
+    403,
+  );
+  assert.equal(
+    (await post("/auth/change", { change, password })).statusCode,
+    400,
+  );
+  const fresh = randomBytes(20).toString("hex");
+  const desktopPost = (url: string, payload: object) =>
+    app.inject({
+      method: "POST",
+      url,
+      payload,
+      headers: { "x-tgam-desktop": "1" },
+    });
+  assert.equal(
+    (await desktopPost("/auth/change", { change, password: fresh })).statusCode,
+    403,
+  );
+  const cookie = cookieOf(
+    await post("/auth/change", { change, password: fresh }),
+  );
+  assert.equal((await get("/auth/me", cookie)).statusCode, 200);
+  for (const key of [change, other])
+    assert.equal(
+      (await post("/auth/change", { change: key, password: fresh })).statusCode,
+      403,
+    );
+  assert.equal((await post("/auth/login", credentials)).statusCode, 401);
+  assert.equal((await manage({ action: "logout", id })).statusCode, 200);
+  assert.equal((await get("/auth/me", cookie)).statusCode, 401);
+  assert.equal(
+    (
+      await manage({
+        action: "registration",
+        registration: { ...registrationDefaults, temporaryHours: 1 },
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal((await manage(temporary)).statusCode, 200);
+  const pending = await login();
+  await db.query(
+    "UPDATE users SET temporary_until=now()-interval '1 minute' WHERE id=$1",
+    [id],
+  );
+  assert.equal((await post("/auth/login", credentials)).statusCode, 403);
+  assert.equal(
+    (await post("/auth/change", { change: pending, password: fresh }))
+      .statusCode,
+    403,
+  );
+  await manage(temporary);
+  const r = await desktopPost("/auth/login", credentials);
+  assert.equal(r.statusCode, 202);
+  assert.equal(r.headers["x-tgam-session"], undefined);
+  const result = await desktopPost("/auth/change", {
+    ...r.json<{ change: string }>(),
+    password: fresh,
+  });
+  assert.equal(result.statusCode, 200);
+  assert.ok(result.headers["x-tgam-session"]);
+});
+
+void test("workspace administration preserves access and history after blocking, transfer and deletion", async (t) => {
+  const { alice, bob, charlie, get, post, list, db } = await members(t);
+  const admin = (body: object) => post("/admin", body, alice);
+  const { workspaces, users } = (await admin({})).json<Directory>();
+  const self = users.find((u) => u.username === "alice");
+  assert.ok(self);
+  assert.equal(
+    (await admin({ action: "disable", id: self.id.toUpperCase() })).statusCode,
+    400,
+  );
+  const owner = users.find((u) => u.username === "bob")?.id,
+    next = users.find((u) => u.username === "charlie")?.id;
+  const workspace = workspaces.find((w) => w.owner === owner)?.id;
+  assert.ok(owner && next && workspace);
+  const body = { action: "workspace", workspace, owner };
+  assert.equal(
+    (
+      await admin({
+        ...body,
+        operation: "transfer",
+        next: owner.toUpperCase(),
+        role: "member",
+      })
+    ).statusCode,
+    403,
+  );
+  const roster = async (cookie: string) =>
+    (
+      await post("/account", { action: "members", workspace }, cookie)
+    ).json<Members>();
+  assert.equal(
+    (await roster(bob)).candidates?.some((u) => u.id === next),
+    true,
+  );
+  assert.equal(
+    (
+      await post(
+        "/account",
+        { action: "members", workspace, add: "charlie" },
+        bob,
+      )
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (await roster(bob)).candidates?.some((u) => u.id === next),
+    false,
+  );
+  assert.equal(
+    (
+      await post(
+        "/admin",
+        { ...body, operation: "rename", name: "Other" },
+        charlie,
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal((await admin({ action: "disable", id: owner })).statusCode, 200);
+  assert.equal((await get("/workspaces", bob)).statusCode, 401);
+  assert.equal(
+    (await get("/workspaces/" + workspace, charlie)).statusCode,
+    200,
+  );
+  assert.equal((await get("/workspaces/" + workspace, alice)).statusCode, 404);
+  const remove = { action: "delete", id: owner, username: "bob" };
+  assert.equal((await admin(remove)).statusCode, 400);
+  assert.equal(
+    (await admin({ ...body, operation: "transfer", next, role: "member" }))
+      .statusCode,
+    200,
+  );
+  assert.equal(
+    (await roster(charlie)).members.find((u) => u.id === owner)?.role,
+    "member",
+  );
+  assert.equal((await list(charlie))[0]?.role, "owner");
+  assert.equal(
+    (await admin({})).json<Directory>().users.find((u) => u.id === owner)
+      ?.enabled,
+    false,
+  );
+  await db.query(
+    "INSERT INTO import_log(workspace_id,actor,label,version,snapshot) VALUES($1,$2,'test',1,'{}')",
+    [workspace, owner],
+  );
+  assert.equal((await admin(remove)).statusCode, 200);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM import_log WHERE actor=$1 AND snapshot IS NULL",
+        [owner],
+      )
+    ).rowCount,
+    1,
+  );
+  assert.equal(
+    (await db.query("SELECT 1 FROM users WHERE id=$1", [owner])).rowCount,
+    0,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM rest_items r JOIN attribution a ON r.creator=a.id WHERE a.former_username='bob' AND r.workspace_id=$1",
+        [workspace],
+      )
+    ).rows.length > 0,
+    true,
+  );
+  assert.equal(
+    (
+      await admin({
+        ...body,
+        owner: next,
+        operation: "rename",
+        name: "Transferred",
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await admin({
+        ...body,
+        owner: next,
+        operation: "delete",
+        name: "Transferred",
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal((await list(charlie)).length, 0);
+});
+
+void test("Save settings applies only the submitted administrator changes and rolls back the whole update on error", async (t) => {
+  const { alice, bob, get, post } = await members(t);
+  const directory = async () =>
+    (await post("/admin", {}, alice)).json<Directory>();
+  const initial = await directory();
+  const policy = { ...initial.policy, hours: 38 };
+  const provider = {
+    key: "combined",
+    issuer: "https://example.test",
+    client: "client",
+    label: "Company",
+    secret: randomBytes(16).toString("hex"),
+  };
+  const providers = [provider, { ...provider, key: "other-company" }];
+  const registration = { ...initial.registration, temporaryHours: 72 };
+  const save = (administration: object, cookie = alice) =>
+    post("/settings", { verify: false, administration }, cookie);
+  const original = (await get("/settings", alice)).json<unknown>();
+  assert.equal((await save({ policy }, bob)).statusCode, 403);
+  assert.equal(
+    (
+      await save({
+        policy,
+        providers,
+        registration: { ...registration, verify: true },
+      })
+    ).statusCode,
+    400,
+  );
+  assert.deepEqual(await directory(), initial);
+  assert.deepEqual((await get("/settings", alice)).json(), original);
+  assert.equal(
+    (await save({ providers: [provider, provider] })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await save({ policy, providers, registration })).statusCode,
+    204,
+  );
+  const updated = await directory();
+  assert.equal(updated.policy.hours, 38);
+  assert.equal(updated.registration.temporaryHours, 72);
+  assert.equal(updated.providers.length, initial.providers.length + 2);
+  assert.ok(!JSON.stringify(updated).includes(provider.secret));
+  assert.equal(
+    (await get("/settings", alice)).json<{ verify: boolean }>().verify,
+    false,
+  );
+  assert.equal(
+    (
+      await save({
+        providers: [
+          { ...provider, label: "Team", secret: "" },
+          { key: "other-company", remove: true },
+        ],
+      })
+    ).statusCode,
+    204,
+  );
+  const after = await directory();
+  assert.equal(after.providers.length, initial.providers.length + 1);
+  assert.equal(
+    after.providers.find((x) => x.key === provider.key)?.label,
+    "Team",
+  );
+  assert.deepEqual(after.registration, updated.registration);
+  assert.deepEqual(after.policy, updated.policy);
+});
+
+void test("registration, verification expiry, single approval notifications and SMTP recovery", async (t) => {
+  const { alice, post, get, db } = await members(t);
+  const messages: string[] = [];
+  const server = smtpServer((socket) => {
+    socket.setEncoding("utf8");
+    socket.write("220 mail.test ready\r\n");
+    let buffer = "",
+      data: string | null = null;
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      while (buffer.includes("\r\n")) {
+        const i = buffer.indexOf("\r\n"),
+          line = buffer.slice(0, i);
+        buffer = buffer.slice(i + 2);
+        if (data !== null) {
+          if (line !== ".") {
+            data += line + "\n";
+            continue;
+          }
+          messages.push(data);
+          data = null;
+        } else if (line === "DATA") {
+          data = "";
+          socket.write("354 continue\r\n");
+          continue;
+        } else if (line === "QUIT") {
+          socket.end("221 bye\r\n");
+          return;
+        }
+        socket.write("250 OK\r\n");
+      }
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const smtp = {
+    host: "127.0.0.1",
+    port: addr.port,
+    encryption: "None",
+    name: "TGAM",
+    sender: "tgam@example.test",
+    username: "",
+  };
+  const admin = (body: object) => post("/admin", body, alice);
+  const directory = async () => (await admin({})).json<Directory>();
+  const config = {
+    ...registrationDefaults,
+    signup: true,
+    verify: true,
+    approval: true,
+    verificationHours: 2,
+    notify: true,
+    domains: "example.test",
+  };
+  const credentials = {
+    username: "person",
+    displayName: "New user",
+    email: "person@example.test",
+    password: randomBytes(18).toString("hex"),
+  };
+  assert.equal((await post("/auth/register", credentials)).statusCode, 403);
+  assert.equal(
+    (await admin({ action: "registration", registration: config })).statusCode,
+    400,
+  );
+  await admin({
+    action: "registration",
+    registration: {
+      ...registrationDefaults,
+      signup: true,
+      domains: "example.test",
+    },
+  });
+  assert.equal(
+    (await get("/auth/registration")).json<{ signup: boolean }>().signup,
+    false,
+  );
+  const combined = (administration: object) =>
+    post("/settings", { preferences: {}, administration }, alice);
+  assert.equal(
+    (await combined({ smtp: { ...smtp, password: "" }, registration: config }))
+      .statusCode,
+    204,
+  );
+  assert.equal((await directory()).registration.verify, true);
+  assert.equal((await combined({ smtp: null })).statusCode, 400);
+  assert.equal(
+    (
+      await combined({
+        smtp: null,
+        registration: {
+          ...registrationDefaults,
+          signup: true,
+          domains: "example.test",
+        },
+      })
+    ).statusCode,
+    204,
+  );
+  assert.equal((await directory()).smtp, null);
+  assert.equal((await admin({ action: "smtp", smtp })).statusCode, 200);
+  assert.equal(
+    (await get("/auth/registration")).json<{ signup: boolean }>().signup,
+    true,
+  );
+  assert.equal(
+    (await admin({ action: "testEmail", smtp, to: "admin@example.test" }))
+      .statusCode,
+    200,
+  );
+  assert.equal(messages.length, 1);
+  messages.length = 0;
+  const root = (await directory()).users.find((u) => u.username === "alice");
+  assert.ok(root);
+  await admin({
+    action: "edit",
+    id: root.id,
+    username: root.username,
+    displayName: "Alice",
+    email: "admin@example.test",
+  });
+  assert.equal(
+    (await admin({ action: "registration", registration: config })).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await post("/auth/register", {
+        ...credentials,
+        email: "user@another.test",
+      })
+    ).statusCode,
+    400,
+  );
+  const join = await post("/auth/register", credentials);
+  assert.equal(join.statusCode, 200, join.body);
+  assert.deepEqual(join.json(), { pending: "email" });
+  const user = (await directory()).users.find((u) => u.username === "person");
+  assert.ok(user);
+  const approve = { action: "approve", id: user.id };
+  const code = (kind: string) => {
+    const match = messages
+      .at(-1)
+      ?.replaceAll("=\n", "")
+      .replaceAll("=3D", "=")
+      .match(new RegExp("#" + kind + "=([A-Za-z0-9_-]+)"));
+    assert.ok(match?.[1]);
+    return match[1];
+  };
+  const verify = (value: string) => post("/auth/verify-email", { code: value });
+  assert.equal(messages.length, 1);
+  assert.equal((await admin(approve)).statusCode, 403);
+  const first = code("verify");
+  await db.query(
+    "UPDATE email_confirmations SET expires_at=now()-interval '1 minute'",
+  );
+  assert.equal((await verify(first)).statusCode, 403);
+  await post("/auth/email", { username: "person", resend: true });
+  assert.equal((await verify(first)).statusCode, 403);
+  const second = code("verify");
+  assert.deepEqual((await verify(second)).json(), { pending: "approval" });
+  assert.equal(messages.length, 3);
+  assert.match(messages.at(-1) ?? "", /admin@example.test/);
+  assert.equal((await verify(second)).statusCode, 403);
+  assert.equal((await post("/auth/login", credentials)).statusCode, 403);
+  await admin(approve);
+  const cookie = cookieOf(await post("/auth/login", credentials));
+  assert.deepEqual((await get("/workspaces", cookie)).json(), {
+    workspaces: [],
+  });
+  assert.equal(messages.length, 3);
+  await post("/auth/email", { username: "person" });
+  assert.equal(
+    (
+      await post("/auth/recover", {
+        code: code("reset"),
+        password: randomBytes(16).toString("hex"),
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal((await get("/auth/me", cookie)).statusCode, 401);
+  await admin({
+    action: "registration",
+    registration: { ...registrationDefaults, signup: true, notify: true },
+  });
+  await admin({ action: "create", username: "manual", displayName: "Manual" });
+  assert.equal(messages.length, 4);
+  assert.deepEqual(
+    (
+      await post("/auth/register", {
+        ...credentials,
+        username: "local",
+        email: "",
+      })
+    ).json(),
+    { pending: "ready" },
+  );
+  assert.equal(messages.length, 5);
+});
+
+void test("GitHub and OpenID Connect register only when enabled and preserve provider identity across sign-ins", async (t) => {
+  const issuer = "https://id.example.test",
+    client = "test-app";
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  let nonce = "";
+  const { alice, post, get } = await members(t, (url, options) =>
+    Promise.resolve(providerResponse(url, options)),
+  );
+  function providerResponse(
+    url: string,
+    options: import("openid-client").CustomFetchOptions,
+  ) {
+    switch (url) {
+      case issuer + "/.well-known/openid-configuration":
+        return Response.json({
+          issuer,
+          authorization_endpoint: issuer + "/authorize",
+          token_endpoint: issuer + "/token",
+          jwks_uri: issuer + "/keys",
+          id_token_signing_alg_values_supported: ["RS256"],
+        });
+      case issuer + "/keys":
+        return Response.json({
+          keys: [
+            {
+              ...publicKey.export({ format: "jwk" }),
+              kid: "key",
+              alg: "RS256",
+              use: "sig",
+            },
+          ],
+        });
+      case issuer + "/token": {
+        const iat = Math.floor(Date.now() / 1000);
+        const body =
+          encode({ alg: "RS256", kid: "key" }) +
+          "." +
+          encode({
+            iss: issuer,
+            aud: client,
+            sub: "123",
+            iat,
+            exp: iat + 3600,
+            nonce,
+            preferred_username: "oidc-user",
+            email: "oidc@example.test",
+            email_verified: true,
+          });
+        return Response.json({
+          id_token:
+            body +
+            "." +
+            sign("sha256", Buffer.from(body), privateKey).toString("base64url"),
+          access_token: "demo",
+          token_type: "Bearer",
+        });
+      }
+      case "https://github.com/login/oauth/access_token":
+        assert.ok(
+          options.body instanceof URLSearchParams &&
+            options.body.get("code_verifier"),
+        );
+        return Response.json({ access_token: "demo", token_type: "bearer" });
+      case "https://api.github.com/user":
+        assert.equal(options.headers.authorization, "Bearer demo");
+        return Response.json({ id: 123, login: "git-user" });
+      case "https://api.github.com/user/emails":
+        return Response.json([
+          { primary: true, verified: true, email: "git@example.test" },
+        ]);
+      default:
+        throw new Error("Unexpected provider request");
+    }
+  }
+  for (const key of ["github", "oidc"]) {
+    const config = {
+      action: "provider",
+      key,
+      label: key,
+      github: key === "github",
+      issuer,
+      client,
+      secret: "fixture",
+      enabled: true,
+    };
+    const finish = async () => {
+      const start = await post("/auth/start", { key });
+      assert.equal(start.statusCode, 200, start.body);
+      const { url, receipt } = start.json<{ url: string; receipt: string }>();
+      const params = new URL(url).searchParams;
+      assert.ok(params.get("code_challenge"));
+      nonce = params.get("nonce") ?? "";
+      const callback = await get(
+        "/auth/oidc/" +
+          key +
+          "/callback?code=demo&state=" +
+          (params.get("state") ?? ""),
+      );
+      assert.equal(callback.statusCode, 200, callback.body);
+      return post("/auth/finish", {
+        receipt,
+        code: callback.body.split("\n").at(-1),
+      });
+    };
+    assert.equal((await post("/admin", config, alice)).statusCode, 200);
+    assert.equal((await finish()).statusCode, 403);
+    await post("/admin", { ...config, registration: true }, alice);
+    const proposal = await finish();
+    assert.equal(proposal.statusCode, 202, proposal.body);
+    const signup = proposal.json<ProviderSignup>();
+    assert.equal(
+      (await post("/auth/finish", { ...signup, username: "alice" })).statusCode,
+      409,
+    );
+    const created = await post("/auth/finish", signup);
+    assert.equal(created.statusCode, 200, created.body);
+    const cookie = cookieOf(created);
+    const user = (await post("/admin", {}, alice))
+      .json<Directory>()
+      .users.find((u) => u.username === signup.username);
+    assert.ok(user?.verified && user.providers.includes(key));
+    assert.equal((await post("/auth/finish", signup)).statusCode, 403);
+    assert.equal(
+      (await finish()).json<{ user: { id: string } }>().user.id,
+      user.id,
+    );
+    await post(
+      "/admin",
+      {
+        action: "temporary",
+        id: user.id,
+        password: randomBytes(20).toString("hex"),
+      },
+      alice,
+    );
+    assert.equal((await get("/auth/me", cookie)).statusCode, 401);
+    const restricted = await finish();
+    assert.equal(restricted.statusCode, 202);
+    assert.ok(restricted.json<{ change: string }>().change);
+    assert.equal(restricted.headers["set-cookie"], undefined);
+  }
 });

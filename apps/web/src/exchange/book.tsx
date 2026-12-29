@@ -1,3 +1,5 @@
+import { desktop, local } from "../platform";
+import { account } from "../account-preferences";
 import { problem } from "../feedback";
 import { publicOAuth } from "./oauth";
 import { tr, labelText } from "../i18n";
@@ -79,6 +81,15 @@ export function capture(
         : {}),
       body: binary(result) || result.truncated ? "" : result.body,
     };
+  if (
+    desktop &&
+    account.localExamples &&
+    result?.download &&
+    (binary(result) || result.truncated)
+  )
+    c.run(() =>
+      local("keep-example", { download: result.download }, c.workspace, e.id),
+    );
   update(props, { examples: [...examples, e] });
   c.patch(t, { pane: "Examples", selectedExample: e.id });
 }

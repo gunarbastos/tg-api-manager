@@ -1,3 +1,4 @@
+import type { RegistryList, Registry } from "../../../common/api/packages";
 import { useEffect, useState } from "react";
 import type { Workspace } from "../../../common/api/workspaces";
 import type {
@@ -49,6 +50,8 @@ function bytes(n: number) {
   return formatNumber(n) + " B";
 }
 function Manager({ workspace }: { workspace: string }) {
+  const [sources, setSources] = useState<RegistryList>(),
+    [global, setGlobal] = useState(false);
   const [current, show] = useState<PackageState>();
   const [preview, review] = useState<PackagePreview>();
   const [busy, wait] = useState(false);
@@ -108,6 +111,18 @@ function Manager({ workspace }: { workspace: string }) {
       );
     });
   }
+  function registries(all: boolean, source?: Registry, remove = false) {
+    run(async () => {
+      setSources(
+        await request<RegistryList>({
+          action: "registries",
+          global: all,
+          ...(source ? { source, remove } : {}),
+        }),
+      );
+      setGlobal(all);
+    });
+  }
   function lookup(name: string) {
     offer(undefined);
     search(name);
@@ -143,6 +158,79 @@ function Manager({ workspace }: { workspace: string }) {
   }
   return (
     <fieldset disabled={busy} className="package-manager">
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open) registries(false);
+        }}
+      >
+        <summary>{tr("npm registries")}</summary>
+        {sources && (
+          <>
+            {sources.global && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={global}
+                  onChange={(e) => {
+                    registries(e.target.checked);
+                  }}
+                />
+                {tr("All workspaces")}
+              </label>
+            )}
+            {sources.sources.map((r) => (
+              <div key={r.scope}>
+                {r.scope} · {r.url}{" "}
+                {(global ? sources.global : sources.workspace) && (
+                  <button
+                    onClick={() => {
+                      registries(global, r, true);
+                    }}
+                  >
+                    {tr("Remove")}
+                  </button>
+                )}
+              </div>
+            ))}
+            {(global ? sources.global : sources.workspace) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const d = new FormData(e.currentTarget);
+                  registries(global, {
+                    scope: d.get("scope") as string,
+                    url: d.get("url") as string,
+                    token: d.get("token") as string,
+                  });
+                  e.currentTarget.reset();
+                }}
+              >
+                <input
+                  name="scope"
+                  required
+                  placeholder={"@scope"}
+                  aria-label={tr("Package scope")}
+                />
+                <input
+                  name="url"
+                  required
+                  type="url"
+                  placeholder={"https://"}
+                  aria-label={tr("Registry URL")}
+                />
+                <input
+                  name="token"
+                  type="password"
+                  placeholder={"Bearer"}
+                  autoComplete="off"
+                  aria-label={tr("Token")}
+                />
+                <button>{tr("Save")}</button>
+              </form>
+            )}
+          </>
+        )}
+      </details>
       <p>{tr("Package changes apply to this workspace immediately.")}</p>
       <p>
         {tr(

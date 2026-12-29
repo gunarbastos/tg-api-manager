@@ -69,8 +69,16 @@ void test("production rejects insecure exposure, invalid secrets, fixtures and u
     TGAM_RESPONSE_MIB: "20",
   };
   assert.equal(validate(env).pathname, "/dev");
+  assert.equal(
+    validate({
+      ...env,
+      TGAM_MODE: "proxy",
+      TGAM_PUBLIC_URL: "http://internal.example.org",
+    }).protocol,
+    "http:",
+  );
   for (const value of [
-    { TGAM_MODE: "proxy" },
+    { TGAM_MODE: "proxy", TGAM_PUBLIC_URL: "ftp://example.org" },
     { TGAM_BIND_ADDRESS: "0.0.0.0" },
     { TGAM_DB_PASSWORD: "" },
     { TGAM_DB_PASSWORD: "wrong" },

@@ -128,6 +128,37 @@ function FileCell({
             >
               {override ? tr("Clear override") : tr("Forget file")}
             </button>
+            {b.token && !override && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!b.transient}
+                  disabled={!!t.running}
+                  onChange={(e) => {
+                    const next = { ...b, transient: !e.target.checked };
+                    t.files.set(id, next);
+                    c.run(() => remember(c, t, id, next));
+                    c.patch(t, { generation: (t.generation ?? 0) + 1 });
+                  }}
+                />
+                {tr("Remember file")}
+              </label>
+            )}
+            {b.origin && (
+              <button
+                className="mini"
+                disabled={!!t.running}
+                onClick={() => {
+                  const next = { ...b };
+                  delete next.origin;
+                  (override ? t.next : t.files).set(id, next);
+                  if (!override) c.run(() => remember(c, t, id, next));
+                  c.patch(t, { generation: (t.generation ?? 0) + 1 });
+                }}
+              >
+                {tr("Forget destination")}
+              </button>
+            )}
             {b.token && (
               <label>
                 <input

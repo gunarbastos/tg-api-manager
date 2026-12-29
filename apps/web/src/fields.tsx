@@ -1,3 +1,5 @@
+import { local, localExecution } from "./platform";
+import { knownMethod } from "../../../common/api/rest";
 import { Policy } from "./Destinations";
 import { Modal } from "./controls";
 import { Visualizations, visualizations } from "./visualizer";
@@ -48,6 +50,7 @@ export function Rows({
   destinations = [],
   savedVariables = [],
   personalEnvironment = false,
+  canReplaceSecure = true,
   personal,
 }: {
   reorder?: boolean;
@@ -58,6 +61,7 @@ export function Rows({
   destinations?: import("../../../common/api/rest").DestinationList[];
   savedVariables?: Field[];
   personalEnvironment?: boolean;
+  canReplaceSecure?: boolean;
   personal?: (key: string) => ReactNode;
 }) {
   const [policy, configure] = useState<number | null>(null);
@@ -71,9 +75,11 @@ export function Rows({
       ? changed
         ? tr("New value")
         : tr("Saved")
-      : saved?.value
-        ? tr("Clear on save")
-        : tr("Empty");
+      : row.hasValue
+        ? tr("Saved")
+        : saved?.value || saved?.hasValue
+          ? tr("Clear on save")
+          : tr("Empty");
     return {
       "aria-description": state,
       title: state,
@@ -82,7 +88,15 @@ export function Rows({
     };
   }
   const update = (i: number, patch: Partial<Field>) => {
-    change(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    change(
+      rows.map((r, j) => {
+        if (j !== i) return r;
+        const next = { ...r, ...patch };
+        // Untouched masked rows carry a presence flag, replacement values never do.
+        if (r.secure && "value" in patch) delete next.hasValue;
+        return next;
+      }),
+    );
   };
   return (
     <>
@@ -121,6 +135,7 @@ export function Rows({
                 {variables && (
                   <button
                     className="icon secure-toggle"
+                    disabled={!canReplaceSecure || !!r.hasValue}
                     aria-pressed={!!r.secure}
                     aria-label={tr("Secure") + " " + String(i + 1)}
                     title={tr("Secure")}
@@ -150,6 +165,7 @@ export function Rows({
                           secureId: r.secureId ?? crypto.randomUUID(),
                         };
                         if (r.secure) {
+                          delete changed.hasValue;
                           delete changed.vaultSource;
                           if (changed.valueType === "secret")
                             changed.valueType = "default";
@@ -211,6 +227,7 @@ export function Rows({
                       spellCheck={false}
                       maxLength={65536}
                       {...secureInput(r)}
+                      readOnly={!canReplaceSecure}
                       value={r.value}
                       onChange={(e) => {
                         update(i, { value: e.target.value });
@@ -218,6 +235,7 @@ export function Rows({
                     />
                     <button
                       className="icon"
+                      disabled={r.hasValue !== undefined}
                       title={
                         revealed === r.secureId ? tr("Hide") : tr("Reveal")
                       }
@@ -593,15 +611,23 @@ export function RequestAddress({
   change: (patch: Partial<Definition>) => void;
   example?: boolean;
 }) {
+  const [options, setOptions] = useState(false);
+  const t = d.transport ?? {};
+  const patch = (v: Partial<typeof t>) => {
+    change({ transport: { ...t, ...v } });
+  };
+  const [custom, setCustom] = useState(false);
+  const other = custom || !knownMethod(d.method);
   return (
     <div className="address">
       <select
         aria-label={example ? tr("Example method") : tr("HTTP method")}
-        className={d.method}
-        value={d.method}
+        className={other ? "CUSTOM" : d.method}
+        value={other ? "custom" : d.method}
         onChange={(e) => {
-          const method = e.target.value as Definition["method"];
-          change({ method });
+          const method = e.target.value;
+          setCustom(method === "custom");
+          if (method !== "custom") change({ method });
         }}
       >
         {methods.map((m) => (
@@ -609,7 +635,28 @@ export function RequestAddress({
             {m}
           </option>
         ))}
+        <option value="custom">{tr("Custom")}</option>
       </select>
+      {other && (
+        <input
+          className="custom-method"
+          aria-label={tr("Custom method")}
+          value={d.method}
+          onFocus={(e) => {
+            e.target.select();
+          }}
+          onChange={(e) => {
+            change({ method: e.target.value });
+          }}
+        />
+      )}
+      {other && !localExecution() && /[a-z]/.test(d.method) && (
+        <small>
+          {tr(
+            "Server execution uppercases methods. Use Desktop or Local Connector to preserve case.",
+          )}
+        </small>
+      )}
       <Template
         aria-label={example ? tr("Example URL") : tr("Request URL")}
         placeholder={tr("Enter URL")}
@@ -619,6 +666,110 @@ export function RequestAddress({
           change(editUrl(d, e.target.value));
         }}
       />
+      <button
+        type="button"
+        onClick={() => {
+          setOptions(true);
+        }}
+      >
+        {tr(t.literal ? "Send as written" : "Transport")}
+      </button>
+      {options && (
+        <Modal
+          close={() => {
+            setOptions(false);
+          }}
+        >
+          <h2>{tr("Transport")}</h2>
+          <div className="transport-settings">
+            {(
+              [
+                ["follow", "Follow redirects"],
+                ["crossOrigin", "Follow across origins"],
+                ["manual", "Override managed headers"],
+                ["missing", "Keep unresolved variables"],
+                ["verbatim", "Skip variable substitution"],
+                ["skipSecurity", "Skip SOAP message security"],
+                ["literal", "Send as written"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key}>
+                <input
+                  type="checkbox"
+                  checked={t[key] ?? key === "follow"}
+                  onChange={(e) => {
+                    patch({ [key]: e.target.checked });
+                  }}
+                />
+                {tr(label)}
+              </label>
+            ))}
+            <label>
+              {tr("Maximum redirects")}{" "}
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={t.hops ?? 5}
+                onChange={(e) => {
+                  patch({
+                    hops: Math.max(
+                      0,
+                      Math.min(100, Math.round(Number(e.target.value))),
+                    ),
+                  });
+                }}
+              />
+            </label>
+            <label>
+              {tr("Authentication conflicts")}{" "}
+              <select
+                value={t.collision ?? "generated"}
+                onChange={(e) => {
+                  patch({
+                    collision: e.target.value as NonNullable<
+                      typeof t.collision
+                    >,
+                  });
+                }}
+              >
+                {(["generated", "manual", "both"] as const).map((v, i) => (
+                  <option key={v} value={v}>
+                    {
+                      [tr("Use generated"), tr("Use manual"), tr("Keep both")][
+                        i
+                      ]
+                    }
+                  </option>
+                ))}
+              </select>
+            </label>
+            {t.literal && (
+              <label>
+                {tr("HTTP/1.1 · Desktop / Local Connector")}
+                <textarea
+                  rows={12}
+                  spellCheck={false}
+                  value={t.message ?? ""}
+                  onChange={(e) => {
+                    patch({ message: e.target.value.replaceAll("\n", "\r\n") });
+                  }}
+                />
+              </label>
+            )}
+          </div>
+          <footer>
+            <button
+              type="button"
+              onClick={() => {
+                setOptions(false);
+              }}
+            >
+              {tr("Close")}
+            </button>
+          </footer>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -740,8 +891,13 @@ export function ResponseView({
     !!masked.inspection &&
     (reveal?.id === masked ? reveal.on : account.showSecrets);
   const result = useMemo(
-    () => (show ? { ...masked, ...masked.inspection, unmasked: true } : masked),
-    [masked, show],
+    () =>
+      show
+        ? { ...masked, ...masked.inspection, unmasked: true }
+        : masked.presentation && reveal?.id !== masked
+          ? { ...masked, ...masked.presentation, unmasked: true }
+          : masked,
+    [masked, show, reveal],
   );
   const parts = useMemo(
     () =>
@@ -863,6 +1019,31 @@ export function ResponseView({
               {tr(show ? "Hide" : "Reveal")}
             </button>
           )}
+          {client &&
+            (["request", "response"] as const).map(
+              (k) =>
+                result.retained?.[k] && (
+                  <button
+                    key={k}
+                    onClick={() => {
+                      client.run(() =>
+                        local(
+                          "save-body",
+                          k,
+                          client.workspace,
+                          result.retained?.[k],
+                        ),
+                      );
+                    }}
+                  >
+                    {tr(
+                      k === "request"
+                        ? "Save original request body"
+                        : "Save original response body",
+                    )}
+                  </button>
+                ),
+            )}
           {client && result.download && (
             <button
               className="mini"
@@ -871,7 +1052,7 @@ export function ResponseView({
               }}
             >
               <Icon name="import" />
-              {" " + tr("Download")}
+              {" " + tr("Download original")}
             </button>
           )}
           {capture && (
@@ -970,14 +1151,40 @@ export function ResponseView({
             <Icon name="copy" />
             {result.truncated ? tr("Copy preview") : tr("Copy")}
           </button>
+          {tab === "Body" && (
+            <button
+              className="mini"
+              onClick={() => {
+                const a = document.createElement("a");
+                const url = URL.createObjectURL(
+                  new Blob([masked.body], { type: "text/plain;charset=utf-8" }),
+                );
+                a.href = url;
+                a.download = "masked-response.txt";
+                a.click();
+                setTimeout(() => {
+                  URL.revokeObjectURL(url);
+                }, 1000);
+              }}
+            >
+              {tr("Save masked preview")}
+            </button>
+          )}
+          {tab === "Body" && masked.inspection && (
+            <button className="mini" onClick={() => void copyText(masked.body)}>
+              {tr("Copy masked")}
+            </button>
+          )}
           {tab === "Body" && language !== "Hex" && (
             <button
               className="mini"
               title={tr("Copy the original response text")}
-              onClick={() => void copyText(result.body)}
+              onClick={() =>
+                void copyText(masked.inspection?.body ?? result.body)
+              }
             >
               <Icon name="copyRaw" />
-              {tr("Copy raw")}
+              {tr("Copy original")}
               {result.truncated ? " " + tr("preview") : ""}
             </button>
           )}

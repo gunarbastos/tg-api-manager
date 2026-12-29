@@ -1,3 +1,27 @@
+import { desktop, local } from "../platform";
+import { useEffect as useObserveFile } from "react";
+function LocalFile({ c, id }: { c: Client; id: string }) {
+  const [found, set] = useState(false);
+  useObserveFile(() => {
+    if (desktop)
+      void local<boolean>("has-example", {}, c.workspace, id)
+        .then(set)
+        .catch(() => {
+          set(false);
+        });
+  }, [id, c]);
+  return found ? (
+    <button
+      onClick={() => {
+        c.run(() => local("save-body", "response", c.workspace, id));
+      }}
+    >
+      {tr("Save original response body")}
+    </button>
+  ) : (
+    <small>{tr("Local attachment unavailable.")}</small>
+  );
+}
 import { tr, labelText, quantity } from "../i18n";
 import { useState } from "react";
 import type { Example } from "../../../../common/api/interchange";
@@ -454,6 +478,12 @@ function ExampleEditor({
             change={editRequest}
           />
         )}
+        {output?.bytes !== undefined &&
+          !output.hex &&
+          !shared &&
+          current === "Response" && (
+            <LocalFile key={e.id} c={c} id={"example-" + e.id} />
+          )}
         {output && current === "Response" && (
           <ExampleResponse
             id={id}

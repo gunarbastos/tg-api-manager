@@ -8,6 +8,9 @@ import {
   tools,
   controls,
   type Access,
+  type Overrides,
+  effectiveAccess,
+  changedAccess,
   type Activity,
 } from "../../../../common/api/mcp";
 import type { Workspace } from "../../../../common/api/workspaces";
@@ -19,6 +22,7 @@ import "./panel.less";
 
 type Tab = "Agents" | "Access" | "Activity";
 interface Store {
+  overrides?: Record<string, Overrides>;
   access: Access;
   activity: Activity[];
   skip?: string;
@@ -129,7 +133,7 @@ function AccessForm({
         !(await decide({
           title: tr("Allow unmasked responses?"),
           message: tr(
-            "All local agents can read original responses, including files and credentials returned by targets.",
+            "This profile can read original responses, including files and credentials returned by targets.",
           ),
           groups: [
             {
@@ -200,7 +204,7 @@ function AccessForm({
       </div>
       <div className="mcp-grid">
         <label>
-          {tr("Workspaces for all local agents")}
+          {tr("Workspaces for this profile")}
           <select
             value={a.scope}
             onChange={(e) => {
@@ -380,6 +384,8 @@ export function Mcp({
   session?: Session;
   workspaces?: Workspace[];
 }) {
+  const [selectedAgent, setRegistration] = useState(""),
+    [revision, refresh] = useState(0);
   const [current, show] = useState<Tab | null>(null);
   const tab = current ?? (target ? "Access" : null);
   const [list, setList] = useState<Agent[]>([]);
@@ -397,7 +403,17 @@ export function Mcp({
     controller.runtime?.stop();
     set(false);
     controller.configure(access);
-    if (!session || !access.enabled) return;
+    const profiles = Object.fromEntries(
+      ["codex", "claude", "antigravity"].map((k) => [
+        k,
+        effectiveAccess(access, store.overrides?.[k]),
+      ]),
+    );
+    if (
+      !session ||
+      !(access.enabled || Object.values(profiles).some((a) => a.enabled))
+    )
+      return;
     const runtime = new Runtime(
       session,
       access,
@@ -421,21 +437,35 @@ export function Mcp({
             return { message, remember, finish };
           });
         }),
-      (origin) => {
-        if (!store.access.origins.includes(origin))
+      (origin, name) => {
+        if (name) {
+          const overrides = (store.overrides ??= {});
+          const target = (overrides[name] ??= {});
+          target.origins = [
+            ...new Set([...(target.origins ?? store.access.origins), origin]),
+          ];
+          profiles[name]?.origins.push(origin);
+        } else if (!store.access.origins.includes(origin))
           store.access.origins.push(origin);
         persist();
       },
       (entry) => {
         store.activity.unshift(entry);
-        store.activity.splice(store.access.retention);
+        let count = 0;
+        const limit = entry.registration
+          ? (profiles[entry.registration]?.retention ?? access.retention)
+          : access.retention;
+        store.activity = store.activity.filter(
+          (item) =>
+            item.registration !== entry.registration || ++count <= limit,
+        );
         persist();
         setList((items) => items.slice());
       },
     );
     controller.attach(runtime);
     void runtime
-      .start()
+      .start(profiles)
       .then(() => {
         if (controller.runtime === runtime) set(true);
       })
@@ -466,7 +496,7 @@ export function Mcp({
         show("Agents");
         onOpen?.();
       }
-      if (session && !locked && store.access.enabled) activate(store.access);
+      if (session && !locked) activate(store.access);
     };
     void load().catch((e: unknown) => {
       problem(String(e), tr("MCP action failed"));
@@ -553,9 +583,55 @@ export function Mcp({
       </div>
       {session && (
         <div hidden={tab !== "Access"}>
+          <select
+            aria-label={tr("Agent")}
+            value={selectedAgent}
+            onChange={(e) => {
+              setRegistration(e.target.value);
+            }}
+          >
+            <option value="">{tr("All agents")}</option>
+            {list.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+          {selectedAgent && (
+            <div className="actions">
+              {[
+                "*",
+                ...Object.keys(store.overrides?.[selectedAgent] ?? {}).filter(
+                  (k) => k !== "tools",
+                ),
+                ...Object.keys(
+                  store.overrides?.[selectedAgent]?.tools ?? {},
+                ).map((k) => "tools." + k),
+              ].map((k) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    const v = store.overrides?.[selectedAgent];
+                    if (!v) return;
+                    if (k === "*") delete store.overrides?.[selectedAgent];
+                    else if (k.startsWith("tools."))
+                      delete v.tools?.[k.slice(6)];
+                    else Reflect.deleteProperty(v, k);
+                    activate(store.access);
+                    persist();
+                    refresh((n) => n + 1);
+                  }}
+                >
+                  {tr("Inherit")} · {k === "*" ? tr("All") : k}
+                </button>
+              ))}
+            </div>
+          )}
           <AccessForm
             draft={draft}
-            key={String(store.access.enabled)}
+            key={
+              selectedAgent + String(store.access.enabled) + String(revision)
+            }
             reveal={() => {
               show("Access");
               const details = document.querySelector<HTMLDetailsElement>(
@@ -563,10 +639,26 @@ export function Mcp({
               );
               if (details) details.open = true;
             }}
-            initial={store.access}
+            initial={
+              selectedAgent
+                ? effectiveAccess(
+                    store.access,
+                    store.overrides?.[selectedAgent],
+                  )
+                : store.access
+            }
             workspaces={workspaces}
             save={(access) => {
-              activate(access);
+              if (selectedAgent) {
+                const overrides = (store.overrides ??= {});
+                overrides[selectedAgent] = changedAccess(
+                  store.access,
+                  access,
+                  overrides[selectedAgent],
+                );
+                activate(store.access);
+              } else activate(access);
+              refresh((n) => n + 1);
               persist();
             }}
           />

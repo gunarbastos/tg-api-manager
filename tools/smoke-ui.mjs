@@ -13,6 +13,7 @@ export async function smoke({
   resume,
   oauth,
   consentPort,
+  firstLogin,
 }) {
   const wait = async (find, description) => {
     for (let i = 0; i < 140; i++) {
@@ -107,7 +108,10 @@ export async function smoke({
   if (window.location.origin !== url && !desktop)
     throw Error("Unexpected location");
   await wait(
-    () => el(".auth,.list,.studio") || button("Connect"),
+    () =>
+      el(".auth,.list,.studio") ||
+      (firstLogin && el("button.account")) ||
+      button("Connect"),
     "initial screen",
   );
   if (resume) {
@@ -139,6 +143,42 @@ export async function smoke({
       "language " + language,
     );
   };
+  if (firstLogin) {
+    const resuming = !!el("button.account");
+    if (resuming) {
+      if (!firstLogin.reassign) return "pass";
+      // A fixture administrator reassigns the password after the first successful login.
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await click("button.account");
+      (await wait(() => button("Settings"), "account menu")).click();
+      await wait(
+        () => el(".locked .auth"),
+        "locked after password reassignment",
+      );
+    }
+    input('[name="username"]', firstLogin.username);
+    input(
+      '.auth [name="password"]',
+      resuming ? firstLogin.reassign : firstLogin.temporary,
+    );
+    el(".auth form").requestSubmit();
+    await wait(
+      () => button("Set password") && el(".auth [name=confirmPassword]"),
+      "mandatory password change",
+    );
+    key(el(".auth form"), "Escape");
+    document.body.click();
+    if ((!resuming && el("button.account")) || !button("Set password"))
+      throw Error("Password change bypassed");
+    input('.auth [name="password"]', firstLogin.fresh);
+    input('[name="confirmPassword"]', firstLogin.fresh);
+    el(".auth form").requestSubmit();
+    await wait(
+      () => el("button.account") && !el(".locked"),
+      "authenticated after password change",
+    );
+    return "pass";
+  }
   if (el(".auth")) {
     if (!mcp && !recovery) {
       await switchLanguage("pt-BR");
@@ -312,6 +352,14 @@ export async function smoke({
     row.click();
     if (!desktop) return "navigation";
   }
+  (await wait(() => button("Workspace overview"), "overview shortcut")).click();
+  await wait(
+    () =>
+      el('.settings [data-category="Workspace overview"] .workspace-summary'),
+    "workspace settings",
+  );
+  await click(".settings > footer button:first-child");
+  await wait(() => !el(".settings"), "closed workspace settings");
   await click('[aria-label="Account menu"]');
   (await wait(() => button("Settings"), "account settings")).click();
   await wait(() => el(".settings-pane:enabled"), "account defaults");
@@ -342,6 +390,67 @@ export async function smoke({
     () => document.documentElement.dataset.skin !== initialSkin,
     "settings skin preview",
   );
+  await navigateSettings("Accounts");
+  await wait(() => el(".administration details"), "accounts");
+  await navigateSettings("Workspaces");
+  await wait(() => el(".administration select[name=next]"), "owner transfer");
+  await navigateSettings("Registration");
+  await wait(
+    () => el(".registration-settings input[name=signup]"),
+    "registration",
+  );
+  const validity = ".registration-settings [name=temporaryHours]";
+  const previousValidity = el(validity).value;
+  const nextValidity = previousValidity === "12" ? "13" : "12";
+  input(validity, nextValidity);
+  await navigateSettings("Email");
+  await wait(() => button("Send test email"), "email");
+  const mailHost = ".admin-form [name=host]";
+  const previousHost = el(mailHost).value;
+  input(mailHost, "mail.example.test");
+  await navigateSettings("Authentication providers");
+  await wait(() => button("New provider"), "providers");
+  button("Google preset").click();
+  await wait(
+    () => el(".provider-fields [name=key]")?.value === "google",
+    "provider preset",
+  );
+  input(".provider-fields [name=client]", "draft-app");
+  await navigateSettings("Sessions and service logs");
+  await wait(() => el(".service-policy"), "service settings");
+  const sessionHours = ".service-policy [name=hours]";
+  const previousHours = el(sessionHours).value;
+  const nextHours = previousHours === "36" ? "37" : "36";
+  input(sessionHours, nextHours);
+  input(searchSettings, "smtp");
+  await wait(() => el('[data-category="Email"] .smtp-test'), "SMTP search");
+  if (el(mailHost).value !== "mail.example.test")
+    throw Error("Lost email draft");
+  await navigateSettings("Members");
+  await wait(() => el(".settings .secure-permissions"), "owner permissions");
+  await wait(() => el(".settings .member select"), "role assignments");
+  const memberInput = ".settings .member-picker input";
+  await wait(() => el(memberInput), "member picker");
+  input(memberInput, "charl");
+  await wait(
+    () => el(".member-picker [role=option]")?.textContent.includes("@charlie"),
+    "account search",
+  );
+  await navigateSettings("Packages");
+  const picker = await wait(
+    () => el('.settings .package-manager input[type="file"]'),
+    "manifest file picker",
+  );
+  const fileBox = picker.getBoundingClientRect();
+  const exportBox = picker
+    .closest(".line")
+    .querySelector("button")
+    .getBoundingClientRect();
+  if (
+    exportBox.left >= fileBox.right &&
+    Math.abs(fileBox.bottom - exportBox.bottom) > 1
+  )
+    throw Error("Manifest export action is misaligned");
   await navigateSettings("Destinations");
   const listName = "Orders " + expected;
   const workspaceLists =
@@ -383,6 +492,9 @@ export async function smoke({
     () => el(".settings .bindings")?.innerText.includes("Send"),
     "keybind search",
   );
+  await navigateSettings("Authentication providers");
+  if (el(".provider-fields [name=client]").value !== "draft-app")
+    throw Error("Lost provider draft");
   await navigateSettings("Warnings");
   if (prompt.checked === originalPrompt) throw Error("Lost settings draft");
   await click(".settings > footer button");
@@ -391,6 +503,39 @@ export async function smoke({
       !el(".settings") && document.documentElement.dataset.skin === initialSkin,
     "cancel settings",
   );
+  const reopenAdmin = async () => {
+    await click('[aria-label="Account menu"]');
+    (await wait(() => button("Settings"), "account settings")).click();
+    await wait(() => el(".settings-pane:enabled"), "account defaults");
+    await navigateSettings("Registration");
+    await wait(() => el(validity), "registration defaults");
+  };
+  await reopenAdmin();
+  if (el(validity).value !== previousValidity)
+    throw Error("Cancel saved registration settings");
+  input(validity, nextValidity);
+  await navigateSettings("Email");
+  if (el(mailHost).value !== previousHost) throw Error("Cancel saved SMTP");
+  await navigateSettings("Authentication providers");
+  if (el(".provider-fields [name=client]").value)
+    throw Error("Cancel kept a provider draft");
+  await navigateSettings("Sessions and service logs");
+  if (el(sessionHours).value !== previousHours)
+    throw Error("Cancel saved session changes");
+  input(sessionHours, nextHours);
+  await navigateSettings("General");
+  await click(".settings > footer .primary");
+  await wait(() => !el(".settings"), "combined settings save");
+  await reopenAdmin();
+  if (el(validity).value !== nextValidity)
+    throw Error("Missing registration changes");
+  input(validity, previousValidity);
+  await navigateSettings("Sessions and service logs");
+  if (el(sessionHours).value !== nextHours)
+    throw Error("Missing session changes");
+  input(sessionHours, previousHours);
+  await click(".settings > footer .primary");
+  await wait(() => !el(".settings"), "restore admin settings");
   const originalSkin = document.documentElement.dataset.skin;
   await click('[aria-label="Choose app skin"]');
   const skins = document.querySelectorAll("#skins .skin-grid button");
@@ -1085,6 +1230,26 @@ export async function smoke({
   );
   const pre = await wait(() => response(), "response");
   const data = JSON.parse(pre.textContent);
+  const maskedBearer = () =>
+    /^(?:Bearer )?(?:\[redacted\]|\*)$/.test(
+      JSON.parse(response()?.textContent || "{}").headers?.authorization,
+    );
+  if (!maskedBearer()) throw Error("Expected masked bearer in response");
+  const revealResponse = async (token) => {
+    (
+      await wait(
+        () => el('.response .pane-actions button[aria-pressed="false"]'),
+        "response reveal",
+      )
+    ).click();
+    await wait(
+      () => response()?.textContent.includes("Bearer " + token),
+      "original bearer",
+    );
+    el('.response .pane-actions button[aria-pressed="true"]').click();
+    await wait(maskedBearer, "masked again");
+  };
+  await revealResponse("demo-only");
   if (
     data.executionHost !== expected ||
     (port && data.headers.host !== "127.0.0.1:" + port) ||
@@ -1092,7 +1257,6 @@ export async function smoke({
     !data.body.includes("books") ||
     data.headers["content-type"] !== "application/json" ||
     data.headers["x-region"] !== "south" ||
-    data.headers.authorization !== "Bearer demo-only" ||
     data.headers.cookie ||
     data.headers.origin
   )
@@ -1530,7 +1694,7 @@ export async function smoke({
     button("Send").click();
     await wait(
       () =>
-        button("Download") &&
+        button("Download original") &&
         el(".response b")?.textContent.includes("422") &&
         response()?.textContent.includes("50 4B 03 04"),
       "binary HTTP error",
@@ -2017,8 +2181,31 @@ export async function smoke({
         !activeEnv().disabled && activeEnv().title.startsWith("Personal · "),
       "private selector",
     );
-    if ((await runLab("Probe North")).headers["x-region"] !== "North")
-      throw Error("Private environment did not reach the request");
+    const checkPrivateRegion = async (region) => {
+      const masked = await runLab("Probe North");
+      if (!["*", "[redacted]"].includes(masked.headers["x-region"]))
+        throw Error("Unmasked private region");
+      (
+        await wait(
+          () => el('.response .pane-actions button[aria-pressed="false"]'),
+          "private region reveal",
+        )
+      ).click();
+      await wait(
+        () =>
+          JSON.parse(response()?.textContent || "{}").headers?.["x-region"] ===
+          region,
+        "exact private region",
+      );
+      el('.response .pane-actions button[aria-pressed="true"]').click();
+      await wait(
+        () =>
+          JSON.parse(response()?.textContent || "{}").headers?.["x-region"] ===
+          masked.headers["x-region"],
+        "private region hidden",
+      );
+    };
+    await checkPrivateRegion("North");
     privateRow.querySelector(".tree-link").click();
     const overrideCell = '.configuration [aria-label="My override for region"]';
     await wait(() => el(overrideCell), "private environment row");
@@ -2049,8 +2236,7 @@ export async function smoke({
       () => !el(overrideCell).value && !el(".crumb .save:enabled"),
       "save folder override",
     );
-    if ((await runLab("Probe North")).headers["x-region"] !== "from-folder")
-      throw Error("Folder override did not reach the request");
+    await checkPrivateRegion("from-folder");
     await openLab("Probe North");
     privateRow.querySelector(".dots").click();
     (
@@ -2340,7 +2526,7 @@ export async function smoke({
           )
         ).click();
         const http = await wait(
-          () => el("dialog .oauth .check:last-of-type input"),
+          () => el('dialog .oauth [name="allowHttp"]'),
           "allow fixture",
         );
         if (!http.checked) http.click();
@@ -2876,7 +3062,7 @@ export async function smoke({
     )
       throw Error("Unexpected script failure presentation");
     await click('[aria-label="Send options"]');
-    await click(".send-once");
+    await click(".send-once button");
     await wait(
       () => response()?.textContent.includes(expected),
       "script bypass",
@@ -2953,7 +3139,7 @@ export async function smoke({
         await wait(() => button("Personal credentials"), "credential controls")
       ).click();
       const http = await wait(
-        () => el("dialog .oauth .check:last-of-type input"),
+        () => el('dialog .oauth [name="allowHttp"]'),
         "development HTTP",
       );
       if (!http.checked) http.click();
@@ -3015,17 +3201,21 @@ export async function smoke({
       );
       if (name === "User consent") {
         button("Details").click();
-        (await wait(() => button("Reveal"), "token details")).click();
+        const tokenButton = (label) =>
+          [...document.querySelectorAll("dialog[open] button")].find(
+            (b) => b.textContent.trim() === label,
+          );
+        (await wait(() => tokenButton("Reveal"), "token details")).click();
         await wait(
           () => /^[a-zA-Z0-9_-]{32}$/.test(el("dialog textarea")?.value),
           "deliberate reveal",
         );
-        button("Hide").click();
+        tokenButton("Hide").click();
         await wait(
           () => el("dialog textarea")?.value.startsWith("•"),
           "mask token",
         );
-        button("Close").click();
+        tokenButton("Close").click();
         await wait(() => !el("dialog"), "close details");
       }
       button("Revoke").click();
@@ -3042,10 +3232,8 @@ export async function smoke({
     const select = el('[aria-label="Active environment"]');
     await setEnv(select.options[1].value);
     (await wait(() => button("Send"), "send with environment")).click();
-    await wait(
-      () => response()?.textContent.includes("Bearer example-token"),
-      "environment token",
-    );
+    await wait(maskedBearer, "environment token");
+    await revealResponse("example-token");
     await setEnv("");
     await click('.tree-link[title="Slow"]');
     await wait(

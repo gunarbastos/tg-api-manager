@@ -61,6 +61,11 @@ export function rows(v: unknown): Field[] {
 export const reserved =
   /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length)$/i;
 export interface Options {
+  analysisSeconds: number;
+  fileMiB: number;
+  totalMiB: number;
+  fileCount: number;
+  definitionCount: number;
   implicit: boolean;
   media: boolean;
   serverEnvironments: boolean;
@@ -70,6 +75,11 @@ export interface Options {
   mergeSpec: boolean;
 }
 export const defaults: Options = {
+  analysisSeconds: 30,
+  fileMiB: 32,
+  totalMiB: 128,
+  fileCount: 1000,
+  definitionCount: 10000,
   implicit: true,
   media: true,
   serverEnvironments: false,

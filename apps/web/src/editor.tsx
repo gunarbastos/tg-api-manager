@@ -17,7 +17,7 @@ import { Preview } from "./exchange/preview";
 import { Scripts, ReportView, SendControls } from "./scripts";
 import { OAuthPanel, Familiar } from "./oauth";
 import { Modal } from "./controls";
-import { desktop } from "./platform";
+import { desktop, localExecution } from "./platform";
 import { tlsPolicy } from "../../../common/api/rest";
 import { Split, type Preferences } from "./split";
 import type { Mode } from "./layout";
@@ -883,6 +883,12 @@ export function Editor({
                     destinations={c.library.destinations ?? []}
                     rows={s.variables}
                     savedVariables={t.saved?.settings.variables ?? []}
+                    canReplaceSecure={
+                      !!item.personal ||
+                      !c.library.access ||
+                      (c.library.access.role !== "guest" &&
+                        c.library.access.secure.includes("replace"))
+                    }
                     personalEnvironment={!!item.personal}
                     variables
                     change={(variables) => {
@@ -930,7 +936,12 @@ export function Editor({
         {request && (
           <div className="execution">
             <small>
-              <Icon name="server" /> {desktop ? tr("Desktop") : tr("Server")}
+              <Icon name="server" />{" "}
+              {desktop
+                ? tr("Desktop")
+                : localExecution()
+                  ? tr("Local Connector")
+                  : tr("Server")}
             </small>
             <label>
               {tr("Timeout (s)")}

@@ -1,3 +1,5 @@
+import { account } from "./account-preferences";
+import { api } from "./api";
 import { ResultView } from "./script-results";
 import { ScriptLibraries } from "./script-libraries";
 import { tr, labelText, formatNumber, notice } from "./i18n";
@@ -430,6 +432,15 @@ export function ReportView({ report }: { report: Report }) {
 }
 
 export function SendControls({ c, t }: { c: Client; t: Tab }) {
+  const collection = lineage(c.library.entries, t.item.parent).find(
+    (e) => e.kind === "collection",
+  );
+  const targets = [
+    [c.workspace, tr("Skip workspace scripts")],
+    ...(collection
+      ? [[collection.id, tr("Skip collection scripts")] as const]
+      : []),
+  ] as const;
   const [open, show] = useState(false);
   return (
     <div
@@ -460,18 +471,39 @@ export function SendControls({ c, t }: { c: Client; t: Tab }) {
         ▾
       </button>
       {open && (
-        <button
-          className="send-once"
-          onMouseDown={(e) => {
-            e.preventDefault();
-          }}
-          onClick={() => {
-            show(false);
-            void c.send(t, true);
-          }}
-        >
-          {tr("Send without scripts")}
-        </button>
+        <div className="send-once">
+          <button
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={() => {
+              show(false);
+              void c.send(t, true);
+            }}
+          >
+            {tr("Send without scripts")}
+          </button>
+          {targets.map(([key, label]) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                checked={!!account.skipScopes[key]}
+                onChange={(e) => {
+                  const skipScopes = {
+                    ...account.skipScopes,
+                    [key]: e.target.checked,
+                  };
+                  c.run(async () => {
+                    await api("/settings", { preferences: { skipScopes } });
+                    account.skipScopes = skipScopes;
+                    show(false);
+                  });
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
       )}
     </div>
   );
