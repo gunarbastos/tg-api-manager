@@ -14,7 +14,7 @@ Response status: `200 OK`
   "status": "ok",
   "service": "tgam-api",
   "database": "ok",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "timestamp": "2026-12-18T12:00:00.000Z"
 }
 ```
@@ -151,7 +151,7 @@ disable caching. Exclude credentials, prepared requests and response bodies
 from proxy logs.
 
 - `GET /desktop` checks database readiness and returns
-  `{ "service": "tgam-api", "protocol": 2, "version": "1.0.0" }`. A different protocol is incompatible.
+  `{ "service": "tgam-api", "protocol": 2, "version": "2.0.0" }`. A different protocol is incompatible.
 - Setup and login accept optional `remember`. False or absent means a
   24-hour absolute limit and a nonpersistent client session. True means
   30 days from creation. A reauthentication login may supply `resumeUser`
