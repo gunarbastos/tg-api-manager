@@ -1,9 +1,8 @@
+import { obj, type Obj } from "../../../../common/api/publication";
+export { obj, type Obj };
 import { validPayload } from "../../../../common/api/payload";
 import { field, newItem, type Field } from "../../../../common/api/rest";
 import type { Unit } from "../../../../common/api/interchange";
-export type Obj = Record<string, unknown>;
-export const obj = (v: unknown): Obj =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {};
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown, alt = ""): string =>
   typeof v === "string" ? v : alt;
@@ -60,24 +59,34 @@ export function rows(v: unknown): Field[] {
     }));
 }
 export const reserved =
-  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length|accept-encoding)$/i;
+  /^(?:connection|keep-alive|proxy-.*|upgrade|expect|te|trailer|transfer-encoding|host|content-length)$/i;
 export interface Options {
+  analysisSeconds: number;
+  fileMiB: number;
+  totalMiB: number;
+  fileCount: number;
+  definitionCount: number;
   implicit: boolean;
   media: boolean;
+  serverEnvironments: boolean;
   group: "Tags" | "Paths" | "Flat";
-  privateWrites: boolean;
   registration: string;
   url: "Ask" | "Raw" | "Structured";
-  apiKey: string;
+  mergeSpec: boolean;
 }
 export const defaults: Options = {
+  analysisSeconds: 30,
+  fileMiB: 32,
+  totalMiB: 128,
+  fileCount: 1000,
+  definitionCount: 10000,
   implicit: true,
   media: true,
+  serverEnvironments: false,
   group: "Tags",
-  privateWrites: true,
   registration: "Both",
   url: "Ask",
-  apiKey: "",
+  mergeSpec: false,
 };
 export interface Mismatch {
   id: string;
@@ -86,9 +95,20 @@ export interface Mismatch {
   rawRows: Field[];
   rows: Field[];
 }
+export interface ScriptIssue {
+  id: string;
+  phase: "pre" | "post";
+  expression: string;
+  message: string;
+}
 export interface Batch {
+  specItems?: string[];
+  noMerge?: string[];
+  mergeSpec?: boolean;
+  overrides?: import("../../../../common/api/interchange").PortableOverride[];
   items: Unit[];
   issues: string[];
+  scriptIssues: ScriptIssue[];
   mismatches: Mismatch[];
   source: string;
   complete: boolean;

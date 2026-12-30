@@ -6,7 +6,7 @@ import { readEnvironment } from "./lib/config.mjs";
 const file = process.argv[2];
 if (
   !file?.endsWith(".smoke/mcp-session.json") ||
-  !["test", "observer", "limits", "original"].includes(
+  !["test", "assisted", "observer", "limits", "original"].includes(
     process.env.TGAM_MCP_TEST,
   )
 )
@@ -14,9 +14,21 @@ if (
 const port = (await readEnvironment(process.env.TGAM_TEST_ENV ?? ".env"))
   .TGAM_ECHO_PORT;
 const base = "http://127.0.0.1:" + port;
-const proc = spawn("apps/desktop/src-tauri/target/debug/tgam-mcp", [file], {
-  stdio: ["pipe", "pipe", "inherit"],
-});
+// Exercise an inherited registration and the legacy default against the same fixture.
+const descriptor =
+  process.env.TGAM_MCP_TEST === "observer"
+    ? file.replace(/mcp-session\.json$/, "mcp-codex.json")
+    : file;
+const proc = spawn(
+  process.platform === "win32"
+    ? "./tgam-mcp.exe"
+    : "apps/desktop/src-tauri/target/debug/tgam-mcp",
+  [descriptor],
+  {
+    stdio: ["pipe", "pipe", "inherit"],
+    windowsHide: true,
+  },
+);
 let seq = 0;
 const output = createInterface({ input: proc.stdout })[Symbol.asyncIterator]();
 async function rpc(method, params = {}) {
@@ -60,8 +72,50 @@ try {
   assert.equal(init.protocolVersion, "2025-06-18");
   proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const { tools } = await rpc("tools/list");
+  assert.ok(tools.some((t) => t.name === "get_language_preferences"));
+  assert.equal(
+    tools.some((t) => t.name === "set_language_preferences"),
+    process.env.TGAM_MCP_TEST !== "observer",
+  );
+  for (const method of [
+    "create_secure_variable",
+    "secure_variable",
+    "set_secure_variable",
+    "undo_secure_variable",
+  ])
+    assert.equal(
+      tools.some((t) => t.name === method),
+      process.env.TGAM_MCP_TEST !== "observer",
+    );
+  if (process.env.TGAM_MCP_TEST === "test") {
+    const before = await call("get_language_preferences");
+    assert.deepEqual(before.supported, ["en-US", "pt-BR", "ja-JP"]);
+    await call(
+      "set_language_preferences",
+      { applicationLanguage: "invalid" },
+      true,
+    );
+    await call("set_language_preferences", { timeout: 1 }, true);
+    try {
+      const changed = await call("set_language_preferences", {
+        applicationLanguage: "ja-JP",
+        scriptingLanguage: "en-US",
+      });
+      assert.equal(changed.preferredContentLanguage, "ja-JP");
+      assert.equal(changed.effective.scriptingLanguage, "en-US");
+      await call("set_language_preferences", { applicationLanguage: "pt-BR" });
+      const saved = await call("get_language_preferences");
+      assert.deepEqual(saved.configured, {
+        applicationLanguage: "pt-BR",
+        scriptingLanguage: "en-US",
+      });
+    } finally {
+      await call("set_language_preferences", before.configured);
+    }
+  }
   if (process.env.TGAM_MCP_TEST === "original") {
-    workspace = (await call("list_workspaces"))[0].id;
+    const available = await call("list_workspaces");
+    workspace = available[0].id;
     const start = await call("send_request", {
       patch: { request: { base: base + "/payload/large" } },
       background: true,
@@ -87,9 +141,76 @@ try {
     assert.equal(bytes?.source, "original bytes");
     assert.equal(bytes.total, 8388608);
     assert.equal(bytes.data, "ab".repeat(8));
-    console.log("TGAM MCP original range across the preview limit passed.");
+    workspace = available.find((w) => w.name === "Shared Workspace").id;
+    const scope = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const key = "proof-" + Date.now();
+    const value = "vault-echo-" + crypto.randomUUID();
+    await call("create_secure_variable", {
+      id: scope.id,
+      revision: scope.revision,
+      key,
+      value,
+    });
+    const send = {
+      environment: scope.id,
+      patch: {
+        request: { base: base + "/echo" },
+        settings: {
+          headers: [
+            {
+              key: "X-Proof",
+              value: "{{vault:" + key + "}}",
+              enabled: true,
+              description: "",
+            },
+          ],
+        },
+      },
+    };
+    assert.ok(
+      !JSON.stringify(await call("preview_request", send)).includes(value),
+    );
+    const echo = await call("send_request", send);
+    assert.equal(echo.response?.status, 200, echo.failure);
+    assert.equal(JSON.parse(echo.response.body).headers["x-proof"], value);
+    const preview = await call("read_response", { run: echo.run });
+    assert.equal(preview.source, "original bytes");
+    assert.equal(JSON.parse(preview.data).headers["x-proof"], value);
+    console.log("TGAM MCP original range and explicitly enabled echo passed.");
+  } else if (process.env.TGAM_MCP_TEST === "assisted") {
+    workspace = (await call("list_workspaces")).find(
+      (w) => w.name === "Shared Workspace",
+    ).id;
+    const { id, revision } = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const converted = await call("secure_variable", {
+      id,
+      revision,
+      key: "token",
+    });
+    await call("undo_secure_variable", { ...converted, key: "token" }, true);
+    const changed = await call("undo_secure_variable", {
+      ...converted,
+      key: "token",
+    });
+    assert.equal(changed.revision, revision + 2);
+    console.log(
+      "TGAM MCP Assisted conversion and populated undo rejection and approval passed.",
+    );
   } else if (process.env.TGAM_MCP_TEST === "observer") {
     assert.ok(!tools.some((t) => t.name === "send_request"));
+    assert.ok(!tools.some((t) => t.name === "stage_swagger_setup"));
+    assert.ok(!tools.some((t) => t.name === "dismiss_swagger_finding"));
+    for (const name of [
+      "get_swagger_configuration",
+      "validate_swagger",
+      "open_swagger_preview",
+      "preview_swagger_setup",
+    ])
+      assert.ok(tools.some((t) => t.name === name));
     assert.deepEqual(await call("list_workspaces"), []);
     assert.match(
       (await call("send_request", { workspace: "x" }, true)).error,
@@ -117,6 +238,62 @@ try {
       true,
     );
     await call("read_file", { path: "/etc/hosts" }, true);
+    const env = (
+      await call("list_items", { search: "Development", kind: "environment" })
+    ).items[0];
+    const regular = { id: env.id, key: "token", revision: env.revision };
+    const secured = await call("secure_variable", regular);
+    assert.deepEqual(Object.keys(secured).sort(), ["id", "revision"]);
+    const undone = await call("undo_secure_variable", {
+      ...secured,
+      key: "token",
+    });
+    const scoped = { ...undone, key: "qa-" + Date.now() };
+    const added = await call("create_secure_variable", scoped);
+    const args = { ...added, key: scoped.key };
+    await call("undo_secure_variable", args, true);
+    const direct = await call("set_secure_variable", {
+      ...args,
+      value: "qa-stored-value",
+    });
+    const get = async () =>
+      JSON.stringify(await call("get_item", { id: env.id }));
+    assert.ok(!(await get()).includes("qa-stored-value"));
+    const entered = await call("set_secure_variable", {
+      ...direct,
+      key: args.key,
+    });
+    assert.ok(!(await get()).includes("only-entered-in-tgam"));
+    const reviewed = await call("set_secure_variable", {
+      ...entered,
+      key: args.key,
+      value: "reviewed-test",
+    });
+    await call(
+      "set_secure_variable",
+      { ...entered, key: args.key, value: "stale" },
+      true,
+    );
+    await call(
+      "preview_changes",
+      {
+        version: (await call("list_items")).version,
+        changes: [
+          { op: "update", ...reviewed, patch: { settings: { variables: [] } } },
+        ],
+      },
+      true,
+    );
+    const protectedDraft = await call("create_draft", { id: env.id });
+    assert.ok(
+      !JSON.stringify(
+        await call("get_draft", { draft: protectedDraft.draft }),
+      ).includes("reviewed-test"),
+    );
+    await call("discard_draft", {
+      draft: protectedDraft.draft,
+      revision: protectedDraft.revision,
+    });
     const list = await call("list_items", { search: "Search inventory" });
     const { id, revision, parent } = list.items[0];
     const saved = await call("get_item", { id });
@@ -312,16 +489,175 @@ try {
       assert.match(blocked.error, /Review images in the TGAM export dialog/);
     }
     const native = await call("export_definitions", { ids });
-    assert.equal(JSON.parse(native.content).version, "1.2");
+    const packet = JSON.parse(native.content);
+    assert.equal(packet.format, "TGAM");
+    assert.equal(packet.version, "1.3");
+    const {
+      items: [create],
+    } = await call("list_items", { search: "1 · Create a product" });
+    const vendor = await call("export_definitions", {
+      ids: [create.id, create.parent],
+      format: "Postman Collection 2.1",
+      options: { translate: true },
+    });
+    assert.match(vendor.content, /pm\.request\.body\.update/);
+    assert.ok(
+      vendor.scripts.some(
+        (x) =>
+          x.id === create.id && x.phase === "pre" && x.action === "Translate",
+      ),
+    );
+    const retired = await call(
+      "export_definitions",
+      { ids, format: "TGAM Native JSON 1.2" },
+      true,
+    );
+    assert.match(retired.error, /Unsupported export format/);
     assert.match(native.content, /neverResolve/);
     const exported = await call("export_definitions", { ids: [id, parent] });
     assert.match(exported.content, /QUERY/);
-    const parsed = await call("preview_import", {
-      sources: [{ name: "check.json", content: exported.content }],
-    });
-    assert.ok(parsed.details || parsed.page);
+    for (const version of ["1.0", "1.1", "1.2", "1.3"]) {
+      const content = JSON.stringify({
+        ...JSON.parse(exported.content),
+        version,
+      });
+      const parsed = await call("preview_import", {
+        sources: [{ name: "check.json", content }],
+      });
+      assert.ok(parsed.details?.length || parsed.page);
+    }
     assert.ok(
       (await call("list_history")).items.some((h) => h.mcp === run.run),
+    );
+    const config = await call("get_swagger_configuration", { id: parent });
+    assert.equal(config.coverage.included, 0);
+    const manual = await call("preview_changes", {
+      version: config.version,
+      changes: [
+        {
+          op: "update",
+          id,
+          revision: config.items.find((i) => i.id === id).revision,
+          patch: { swagger: { summary: "Find products" } },
+        },
+      ],
+    });
+    assert.equal(manual.changes[0].swagger.summary, "Find products");
+    const savedSetup = await call("preview_swagger_setup", {
+      id: parent,
+      source: "saved",
+    });
+    assert.equal(savedSetup.blocked, false);
+    await call("stage_swagger_setup", { proposal: savedSetup.proposal }, true);
+    const committed = await call("apply_changes", {
+      proposal: savedSetup.proposal,
+    });
+    assert.equal((await call("validate_swagger", { id })).operations, 4);
+    assert.equal(
+      (await call("validate_swagger", { id, format: "OpenAPI 3.1.0" })).valid,
+      false,
+    );
+    assert.equal(
+      (await call("preview_swagger_setup", { id: parent, source: "saved" }))
+        .selected,
+      0,
+    );
+    const findings = await call("validate_swagger", {
+      id,
+      severity: "suggestion",
+    });
+    const mark = {
+      id,
+      version: findings.version,
+      key: findings.diagnostics[0].key,
+      dismiss: true,
+    };
+    await call("dismiss_swagger_finding", mark, true);
+    await call("dismiss_swagger_finding", { ...mark, requestedByUser: true });
+    assert.ok(
+      !(await call("validate_swagger", { id })).diagnostics.some(
+        (d) => d.key === mark.key,
+      ),
+    );
+    assert.ok(
+      (
+        await call("validate_swagger", { id, includeDismissed: true })
+      ).diagnostics.some((d) => d.key === mark.key && d.dismissed),
+    );
+    await call("dismiss_swagger_finding", {
+      ...mark,
+      dismiss: false,
+      requestedByUser: true,
+    });
+    await call("undo_changes", { version: committed.version });
+    const firstSetup = await call("preview_swagger_setup", { id });
+    const path = firstSetup.suggestions.find((s) => s.area === "paths");
+    const next = await call("preview_swagger_setup", {
+      proposal: firstSetup.proposal,
+      choices: { [path.key]: { value: "/items/{id}" } },
+    });
+    await call("stage_swagger_setup", { proposal: firstSetup.proposal }, true);
+    await call("apply_changes", { proposal: next.proposal }, true);
+    const staged = await call("stage_swagger_setup", {
+      proposal: next.proposal,
+    });
+    const local = staged.staged.find((t) => t.id === id);
+    assert.equal(staged.staged.length, 2);
+    assert.equal((await call("validate_swagger", { id })).valid, false);
+    assert.equal(
+      (await call("validate_swagger", { id, source: "draft" })).valid,
+      true,
+    );
+    const current = await call("get_swagger_configuration", {
+      draft: local.draft,
+      revision: local.revision,
+    });
+    assert.equal(current.item.publicPath, "/items/{id}");
+    const unchanged = await call("preview_swagger_setup", {
+      draft: local.draft,
+    });
+    const stale = await call("preview_swagger_setup", {
+      proposal: unchanged.proposal,
+      choices: {
+        [unchanged.suggestions.find((s) => s.area === "paths").key]: true,
+      },
+    });
+    assert.ok(stale.selected > 0);
+    const adjusted = await call("update_draft", {
+      draft: local.draft,
+      revision: local.revision,
+      patch: { swagger: { summary: "Find products" } },
+    });
+    assert.equal(
+      (await call("get_swagger_configuration", { draft: local.draft })).item
+        .effective.summary,
+      "Find products",
+    );
+    assert.match(
+      (await call("stage_swagger_setup", { proposal: stale.proposal }, true))
+        .error,
+      /changed/,
+    );
+    const beforeHistory = (await call("list_history")).total;
+    for (const reused of [false, true]) {
+      const preview = await call("open_swagger_preview", {
+        draft: local.draft,
+        revision: adjusted.revision,
+      });
+      assert.equal(preview.focused, true);
+      assert.equal(preview.reused, reused);
+    }
+    assert.equal((await call("list_history")).total, beforeHistory);
+    for (const t of staged.staged)
+      await call("discard_draft", {
+        draft: t.draft,
+        revision: t.id === id ? adjusted.revision : t.revision,
+      });
+    const images = await call("open_swagger_preview", { id: commented.id });
+    assert.equal(images.imageReview, true);
+    assert.equal(images.opened, false);
+    console.log(
+      "TGAM MCP Swagger saved and draft setup, validation, focused preview and image review passed.",
     );
     console.log(
       "TGAM MCP tools, isolation, revisions, atomic undo, drafts, scripts, file bytes, masking, history and interchange passed.",

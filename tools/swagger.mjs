@@ -45,7 +45,9 @@ const js =
   ) +
   "\n;" +
   code;
-const css = await readFile(target + "/swagger-ui.css", "utf8");
+const css =
+  (await readFile(target + "/swagger-ui.css", "utf8")) +
+  (await readFile("apps/web/src/exchange/preview.css", "utf8"));
 if (/<\/script/i.test(js) || /<\/style/i.test(css))
   throw Error("Unsafe Swagger UI archive");
 const integrity = createHash("sha256").update(js).digest("base64");

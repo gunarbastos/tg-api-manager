@@ -1,3 +1,10 @@
+import { createServer } from "node:net";
+import { Job } from "../transfers.js";
+import {
+  changedAccess,
+  effectiveAccess,
+  defaults,
+} from "../../../../common/api/mcp.js";
 import { spawn } from "node:child_process";
 import { formatJson } from "../../../../common/api/json.js";
 import assert from "node:assert/strict";
@@ -324,4 +331,86 @@ void test("Ordered multipart bytes preserve empty fields, duplicates and deliber
   );
   assert.throws(() => compactHex("ff f"));
   assert.throws(() => compactHex("{{name}}"));
+});
+
+void test("registration overrides inherit later changes to unrelated settings and tools", () => {
+  const base = defaults();
+  const o = changedAccess(base, {
+    ...base,
+    enabled: true,
+    methods: base.methods.slice(1),
+  });
+  const updated = { ...base, calls: 20, methods: [...base.methods, "future"] };
+  const result = effectiveAccess(updated, o);
+  assert.equal(result.calls, 20);
+  assert.equal(result.enabled, true);
+  assert.equal(result.methods.includes(base.methods[0] ?? ""), false);
+  assert.equal(result.methods.includes("future"), true);
+  assert.deepEqual(effectiveAccess(updated, {}), updated);
+});
+void test("URL credentials, manual values, missing placeholders and custom verbs", () => {
+  const item = newItem("request");
+  item.request.method = "PROPFIND";
+  item.request.base = "https://a:b%2Bc@example.test/{{absent}}";
+  item.request.transport = { missing: true };
+  const result = prepare(item, [], [], []);
+  assert.equal(result.address, "https://example.test/{{absent}}");
+  assert.equal(result.method, "PROPFIND");
+  assert.deepEqual(result.headers, [
+    ["Authorization", "Basic " + Buffer.from("a:b+c").toString("base64")],
+  ]);
+  assert.ok(item.request.base.includes("a:b%2Bc@"));
+  item.settings.headers = [field("Authorization", "manual")];
+  assert.deepEqual(prepare(item, [], [], []).headers, [
+    ["Authorization", "manual"],
+  ]);
+});
+void test("HTTP capture includes exact custom method and raw duplicate headers on the checked socket", async (t) => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const host = "127.0.0.1:" + String(addr.port);
+  let received = "";
+  const reply =
+    "HTTP/1.1 302 Found\r\nLocation: /stop\r\nX-V:  a\r\nX-V:b\r\nContent-Length: 2\r\n\r\nok";
+  server.on("connection", (socket) => {
+    socket.on("data", (chunk: Buffer) => {
+      received += chunk.toString();
+      if (received.includes("\r\n\r\n")) socket.end(reply);
+    });
+  });
+  const job = new Job();
+  t.after(() => {
+    server.close();
+    job.close();
+  });
+  const result = await execute(
+    {
+      method: "PROPFIND",
+      address: "http://" + host + "/path",
+      transport: { wire: true, manual: true, follow: false },
+      headers: [
+        ["Host", "virtual.test"],
+        ["User-Agent", "test"],
+      ],
+      body: "",
+    },
+    3,
+    new AbortController().signal,
+    { public: false, privateTargets: [host] },
+    true,
+    true,
+    job,
+    { id: "sample", files: {} },
+  );
+  const wire = result.trace?.[0]?.wire;
+  assert.ok(wire);
+  assert.equal(result.status, 302);
+  assert.match(received, /^PROPFIND \/path HTTP\/1.1/);
+  assert.ok(received.includes("Host: virtual.test"));
+  assert.equal(Buffer.from(wire.sent, "base64").toString(), received);
+  assert.equal(Buffer.from(wire.received, "base64").toString(), reply);
+  assert.equal(wire.truncated, false);
 });

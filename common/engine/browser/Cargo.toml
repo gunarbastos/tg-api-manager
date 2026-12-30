@@ -1,0 +1,13 @@
+[package]
+name="tgam-xsd"
+version="0.1.0"
+edition="2024"
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+xsd-schema = { version = "=0.4.1", features = ["xsd11"] }
+[profile.release]
+opt-level="s"
+lto=true
+strip=true
+panic="abort"

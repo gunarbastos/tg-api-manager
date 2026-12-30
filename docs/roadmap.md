@@ -22,15 +22,15 @@ have settled designs.
    [scripting decisions](scripting-decisions.md).
 4. **Interchange and Documentation** — Complete. One functional handoff for
    both clients. This absorbs the original Milestone 7 documentation scope.
-   - Import and export TGAM Native JSON 1.0, Postman collections
-     2.1, Requestly collections 1.0.0 and both clients' environments.
+   - Import and export [TGAM Native JSON](interchange.md#format-choices), Postman collections
+     2.1, Requestly collections 1.0.0 and 1.1.0, environments and globals. See [script translation](script-conversion.md).
      Generate and import OpenAPI 3.1 and 3.2 JSON/YAML (default output
      3.2.0). Also read Postman 2.0, OpenAPI 3.0 and Swagger 2.0.
    - Local file handling, reviewed external references, sensitive data review,
-     explicit loss reporting and assisted script conversion. Preserve QUERY,
-     unsupported source and private execution boundaries.
-   - Native identity and three-way merge, conflict review, atomic apply and
-     undo. Use only reliable external identities or manual associations.
+     explicit loss reporting and assisted script conversion. Preserve QUERY and
+     private execution boundaries.
+   - Destination-scoped two-way review, atomic apply and undo. Match requests
+     using namespaced IDs. WSDL creates new requests.
    - Dedicated path parameters, editable examples, reusable schemas, separate
      internal and external Markdown, inherited publication controls, embedded
      Swagger UI review and portable static documentation ZIP with optional
@@ -71,7 +71,7 @@ Detailed designs and approval to implement later tasks remain separate.
 ## Planned work outside the mandatory 1.0 scope
 
 - **Post-1.0 legacy migration.** Review the manual administrator selection and host-assisted migration of installations that predate packaged backups. Improve the guided transition without assigning privileges automatically.
-- **5 — SOAP.** Envelopes, WSDL-assisted workflows, authentication and tests.
+- **5 — SOAP.** [SOAP requests and QA](soap-qa.md) covers envelopes, WSDL-assisted workflows, authentication and tests (#29).
 - **6 — Automation.** Chained and conditional plans, then isolated stress
   execution. Consider example-based regression testing and iteration data.
 - **8 — Visual modeling.** Research and validate the API-diagram concept

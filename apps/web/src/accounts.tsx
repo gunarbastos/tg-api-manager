@@ -1,10 +1,25 @@
-import { useState, useEffect, type SubmitEvent } from "react";
+import { blankProvider, type AdminEditor } from "./admin-draft";
+import { Administration, type AdminCategory } from "./Administration";
+import {
+  canAssign,
+  assignedRoles,
+  operations,
+} from "../../../common/api/workspaces";
+import {
+  notice,
+  tr,
+  labelText,
+  locale,
+  scriptLocale,
+  formatMessage,
+} from "./i18n";
+import { invalid, problem, toast } from "./feedback";
+import { useState, useEffect, useId } from "react";
 import qr from "qrcode-generator";
 import type {
   Directory,
   Security,
   Provider,
-  ProviderConfig,
   Members,
   CodeResult,
   OidcStart,
@@ -15,7 +30,11 @@ import { Modal } from "./controls";
 import { build } from "../../../common/api/version";
 
 export async function startProvider(key: string, link = false) {
-  const attempt = await api<OidcStart>("/auth/start", { key, link });
+  const attempt = await api<OidcStart>("/auth/start", {
+    key,
+    link,
+    language: locale(),
+  });
   if (!desktop) window.open(attempt.url, "_blank", "noopener,noreferrer");
   return attempt;
 }
@@ -37,79 +56,101 @@ export function ProviderButton({
     </button>
   );
 }
-const blank = {
-  key: "",
-  label: "",
-  issuer: "",
-  client: "",
-  background: "#ffffff",
-  foreground: "#1f1f1f",
-  icon: "",
-  enabled: false,
-  callback: "",
-};
-function Providers({
-  directory,
-  send,
-}: {
-  directory: Directory;
-  send: (input: object) => void;
-}) {
-  const [p, set] = useState<ProviderConfig>(blank);
-  const [error, warn] = useState("");
+function Providers({ draft }: { draft: AdminEditor }) {
+  const { directory, providers, selected, update, editProvider: set } = draft;
+  const p = providers[selected] ?? blankProvider;
+  function preset(key: "github" | "google") {
+    const index = providers.findIndex((x) => x.key === key);
+    if (index >= 0) {
+      update({ selected: index });
+      return;
+    }
+    const github = key === "github";
+    update({
+      providers: [
+        ...providers,
+        {
+          ...blankProvider,
+          key,
+          github,
+          label: github ? "GitHub" : "Google",
+          issuer: github ? "https://github.com" : "https://accounts.google.com",
+        },
+      ],
+      selected: providers.length,
+    });
+  }
   return (
-    <section>
-      <h2>Authentication providers</h2>
+    <>
       <div className="actions">
         <button
+          type="button"
           onClick={() => {
-            set(blank);
+            update({ selected: -1 });
           }}
         >
-          New provider
+          {tr("New provider")}
         </button>
         <button
+          type="button"
           onClick={() => {
-            set({
-              ...blank,
-              key: "google",
-              label: "Google",
-              issuer: "https://accounts.google.com",
-            });
+            preset("google");
           }}
         >
-          Google preset
+          {tr("Google preset")}
         </button>
-        {directory.providers.map((x) => (
+        <button
+          type="button"
+          onClick={() => {
+            preset("github");
+          }}
+        >
+          {tr("GitHub preset")}
+        </button>
+        {providers.map((x, i) => (
           <button
-            key={x.key}
+            type="button"
+            key={i}
+            aria-pressed={selected === i}
             onClick={() => {
-              set(x);
+              update({ selected: i });
             }}
           >
-            {x.label} · {x.enabled ? "On" : "Off"}
+            {x.label || x.key || tr("New provider")} ·{" "}
+            {x.enabled ? tr("On") : tr("Off")}
           </button>
         ))}
       </div>
-      <form
-        key={p.callback}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const secret = new FormData(e.currentTarget).get("secret");
-          e.currentTarget.reset();
-          send({ ...p, action: "provider", secret });
-        }}
-      >
+      <div className="provider-fields">
+        <label className="setting-row">
+          {tr("Provider type")}
+          <select
+            disabled={!!p.callback}
+            value={p.github ? "github" : "oidc"}
+            onChange={(e) => {
+              const github = e.target.value === "github";
+              set({ ...p, github, issuer: github ? "https://github.com" : "" });
+            }}
+          >
+            <option value="oidc">{"OpenID Connect"}</option>
+            <option value="github">{"GitHub OAuth"}</option>
+          </select>
+        </label>
         {(["key", "label", "issuer", "client"] as const).map((k, i) => (
           <label key={k}>
             {
-              ["Provider key", "Display name", "HTTPS issuer URL", "Client ID"][
-                i
-              ]
+              [
+                tr("Provider key"),
+                tr("Display name"),
+                tr("HTTPS issuer URL"),
+                tr("Client ID"),
+              ][i]
             }
             <input
-              required
-              readOnly={!!p.callback && k !== "label"}
+              name={k}
+              readOnly={
+                (!!p.callback && k !== "label") || (p.github && k === "issuer")
+              }
               value={p[k]}
               onChange={(e) => {
                 set({ ...p, [k]: e.target.value });
@@ -118,20 +159,24 @@ function Providers({
           </label>
         ))}
         <label>
-          Client secret {p.callback && "· leave empty to keep"}
+          {tr("Client secret") + " "}
+          {p.callback && tr("· leave empty to keep")}
           <input
             name="secret"
-            required={!p.callback}
+            value={p.secret}
+            onChange={(e) => {
+              set({ ...p, secret: e.target.value });
+            }}
             type="password"
             autoComplete="new-password"
           />
         </label>
-        <p>Register this callback URL</p>
+        <p>{tr("Register this callback URL")}</p>
         <code>
           {directory.base}/api/auth/oidc/{p.key || "KEY"}/callback
         </code>
         <label>
-          Icon · PNG up to 48 KiB
+          {tr("Icon · PNG up to 48 KiB")}
           <input
             type="file"
             accept="image/png"
@@ -139,22 +184,29 @@ function Providers({
               const file = e.currentTarget.files?.[0];
               if (!file) return;
               if (file.type !== "image/png" || file.size > 49152) {
-                warn("Select a PNG up to 48 KiB.");
+                invalid(tr("Select a PNG up to 48 KiB."), 'input[type="file"]');
                 return;
               }
+              e.currentTarget.value = "";
+              update({ readingIcon: true });
               const reader = new FileReader();
+              reader.onloadend = () => {
+                update({ readingIcon: false });
+              };
+              reader.onerror = () => {
+                problem(tr("Select a PNG up to 48 KiB."));
+              };
               reader.onload = () => {
                 if (typeof reader.result === "string") {
                   const icon = reader.result;
-                  set((old) => ({ ...old, icon }));
-                  warn("");
+                  set({ ...p, icon });
                 }
               };
               reader.readAsDataURL(file);
             }}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+
         <div className="actions">
           {p.icon && (
             <button
@@ -163,12 +215,12 @@ function Providers({
                 set({ ...p, icon: "" });
               }}
             >
-              Remove icon
+              {tr("Remove icon")}
             </button>
           )}
           {(["foreground", "background"] as const).map((k) => (
             <label key={k}>
-              {k}
+              {labelText(k)}
               <input
                 type="color"
                 value={p[k]}
@@ -188,75 +240,110 @@ function Providers({
               set({ ...p, enabled: e.target.checked });
             }}
           />
-          Enabled
+          {tr("Enabled")}
         </label>
         <div className="actions">
-          <button className="primary">Save provider</button>
-          {p.callback && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.registration}
+              onChange={(e) => {
+                set({ ...p, registration: e.target.checked });
+              }}
+            />
+            {tr("Allow registration through this provider")}
+          </label>
+          {selected >= 0 && (
             <button
               type="button"
               onClick={() => {
-                if (confirm("Remove provider and all identity links?")) {
-                  send({ key: p.key, action: "provider", remove: true });
-                  set(blank);
+                if (
+                  !p.callback ||
+                  confirm(
+                    formatMessage("Remove {name} and all linked identities?", {
+                      name: p.label,
+                    }),
+                  )
+                ) {
+                  update({
+                    providers: providers.filter((_, i) => i !== selected),
+                    selected: -1,
+                  });
                 }
               }}
             >
-              Remove
+              {tr("Remove")}
             </button>
           )}
         </div>
-      </form>
-    </section>
+      </div>
+    </>
   );
 }
+export type AccessTab =
+  "Account security" | "Backup" | "Members" | "About TGAM";
 export function Access({
-  mode,
+  tab,
+  refreshWorkspaces,
   workspace,
-  close,
+  info,
+  show,
 }: {
-  mode: string;
+  tab: AccessTab | { pages: AdminCategory[]; draft: AdminEditor };
+  refreshWorkspaces: () => Promise<void>;
   workspace: string;
-  close: () => void;
+  info: Security | undefined;
+  show: (value: Security) => void;
 }) {
-  const [info, show] = useState<Security>(),
-    [directory, list] = useState<Directory>(),
-    [members, people] = useState<Members>();
-  const [error, warn] = useState(""),
-    [note, report] = useState(""),
+  const [members, people] = useState<Members>();
+  const [note, report] = useState(""),
     [busy, wait] = useState(false);
   const [attempt, started] = useState<OidcStart>();
   const [pair, scan] = useState<{ secret: string; uri: string }>();
   const [password, pass] = useState(""),
     [code, enter] = useState("");
-  const [tab, select] = useState(mode);
+
+  useEffect(() => {
+    if (tab === "Members")
+      void api<Members>("/account", { action: "members", workspace })
+        .then(people)
+        .catch((e: unknown) => {
+          problem(errorMessage(e));
+        });
+  }, [tab, workspace]);
   function run(work: () => Promise<void>) {
     wait(true);
-    warn("");
+
     report("");
     void work()
       .catch((e: unknown) => {
-        warn(errorMessage(e));
+        problem(errorMessage(e));
       })
       .finally(() => {
         wait(false);
       });
   }
-  useEffect(() => {
-    void api<Security>("/account", {})
-      .then(show)
-      .catch((e: unknown) => {
-        warn(errorMessage(e));
-      });
-  }, []);
-  function send(body: object) {
+  const draft = typeof tab === "object" ? tab.draft : undefined;
+  function send(body: object, done?: () => void) {
     run(async () => {
       const r = await api<Partial<CodeResult>>("/admin", body);
-      list(await api<Directory>("/admin", {}));
+      if (!("action" in body && body.action === "testEmail")) {
+        const { users, workspaces } = await api<Directory>("/admin", {});
+        if (draft)
+          draft.update({
+            directory: { ...draft.directory, users, workspaces },
+          });
+      }
+      done?.();
+      if (
+        "action" in body &&
+        (body.action === "workspace" || body.action === "edit")
+      )
+        await refreshWorkspaces();
+      if ("action" in body && body.action === "testEmail")
+        toast(tr("Test email sent."));
       report(
-        r.url
-          ? "Private one-time link · valid for 30 minutes\n" + r.url
-          : "Updated.",
+        r.url ? "Private one-time link · valid for 30 minutes\n" + r.url : "",
       );
     });
   }
@@ -269,6 +356,7 @@ export function Access({
           ...body,
         }),
       );
+      if ("add" in body) pickMember("");
     });
   }
   function security(action: string, extra?: object) {
@@ -287,382 +375,540 @@ export function Access({
       enter("");
       show(await api<Security>("/account", {}));
       if (r.codes || r.code)
-        report(
-          "Save securely now. Shown once only.\n" +
-            (r.codes?.join("\n") ?? r.code ?? ""),
-        );
-      else if (!r.uri) report("Updated.");
+        report("One-time codes\n" + (r.codes?.join("\n") ?? r.code ?? ""));
     });
   }
+  const [memberName, pickMember] = useState("");
+  const candidate = members?.candidates?.find(
+    (u) => u.username.toLowerCase() === memberName.trim().toLowerCase(),
+  );
+  const [categories, selectCategories] = useState({
+    history: true,
+    oauth: true,
+    settings: true,
+    files: true,
+    drafts: true,
+    other: true,
+  });
   function backup(restore: boolean) {
     if (
       restore &&
       !confirm(
-        "Restore a trusted backup? Matching local records will be replaced. Close other windows and save open drafts first.",
+        tr(
+          "Replace matching local records with this backup and reload TGAM? Unsaved edits may be lost.",
+        ),
       )
     )
       return;
     run(async () => {
       if (
-        await local<boolean>(restore ? "import-backup" : "backup", password)
+        await local<boolean>(restore ? "import-backup" : "backup", {
+          password,
+          categories,
+        })
       ) {
         if (restore) window.location.reload();
-        else report("Backup saved.");
+        else toast(tr("Backup saved."));
       }
       pass("");
     });
   }
-  function add(e: SubmitEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(e.currentTarget));
-    send({ action: "create", ...data });
-  }
   return (
-    <Modal close={close}>
-      <div className="access">
-        <div className="line">
-          <h1>{tab}</h1>
-          <button onClick={close}>Close</button>
-        </div>
-        <div className="actions">
-          {[
-            "Account security",
-            ...(info?.administrator ? ["Administration"] : []),
-            ...(desktop ? ["Backup"] : []),
-            "About TGAM",
-          ].map((x) => (
+    <div className="access">
+      {note && (
+        <Modal
+          close={() => {
+            report("");
+          }}
+        >
+          <h2>{tr("Shown once")}</h2>
+          <pre>{notice(note)}</pre>
+          <footer>
             <button
-              key={x}
-              disabled={busy}
-              aria-pressed={tab === x}
+              type="button"
+              className="primary"
               onClick={() => {
-                select(x);
                 report("");
-                warn("");
-                pass("");
-                enter("");
-                scan(undefined);
-                started(undefined);
-                if (x === "Administration")
-                  run(async () => {
-                    list(await api<Directory>("/admin", {}));
-                  });
               }}
             >
-              {x}
+              {tr("Done")}
             </button>
-          ))}
-        </div>
-        {error && <p role="alert">{error}</p>}
-        {note && <pre role="status">{note}</pre>}
-        <fieldset disabled={busy}>
-          {tab === "About TGAM" && (
-            <>
-              <h2>TG API Manager · {build.version}</h2>
+          </footer>
+        </Modal>
+      )}
+      <fieldset disabled={busy || draft?.readingIcon}>
+        {tab === "About TGAM" && (
+          <>
+            <h2>
+              {tr("TG API Manager ·") + " "}
+              {build.version}
+            </h2>
+            <p>
+              {build.variant} · {build.revision}
+            </p>
+            <p>
+              {tr("Server") + " "}
+              {platform.version}{" "}
+              {desktop &&
+                " " +
+                  tr("· MCP companion") +
+                  " " +
+                  build.version +
+                  " " +
+                  tr("(packaged)")}
+            </p>
+            <div className="actions">
+              {["Release notes", "Licenses", "Scripting reference"].map(
+                (label, i) => (
+                  <button
+                    key={label}
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent("tgam-help", {
+                          detail: ["release", "licenses", ""][i] ?? "",
+                        }),
+                      )
+                    }
+                  >
+                    {labelText(label)}
+                  </button>
+                ),
+              )}
+            </div>
+          </>
+        )}
+        {tab === "Backup" && (
+          <>
+            <details>
+              <summary>{tr("Backup contents")}</summary>
               <p>
-                {build.variant} · {build.revision}
-              </p>
-              <p>
-                Server {platform.version}{" "}
-                {desktop && " · MCP companion " + build.version + " (packaged)"}
-              </p>
-              <div className="actions">
-                {["Release notes", "Licenses", "Scripting reference"].map(
-                  (label, i) => (
-                    <button
-                      key={label}
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new CustomEvent("tgam-help", {
-                            detail: ["release", "licenses", ""][i] ?? "",
-                          }),
-                        )
-                      }
-                    >
-                      {label}
-                    </button>
-                  ),
+                {tr(
+                  "Encrypted backup for this installation URL and account. Includes local authorizations, history, saved file bindings and recovery data. Original files, sessions and MCP registration are excluded.",
                 )}
-              </div>
-            </>
-          )}
-          {tab === "Backup" && (
-            <>
-              <p>
-                Encrypted backup for this installation URL and account. Includes
-                local authorizations, history, saved file bindings and recovery
-                data. Original files, sessions and MCP registration are
-                excluded.
               </p>
-              <label>
-                Backup password · at least 15 characters
+            </details>
+            {(
+              [
+                ["history", "History"],
+                ["oauth", "Authorizations"],
+                ["settings", "Settings"],
+                ["files", "File bindings"],
+                ["drafts", "Drafts"],
+                ["other", "Other records"],
+              ] as const
+            ).map(([k, label]) => (
+              <label className="check" key={k}>
                 <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={password}
+                  type="checkbox"
+                  checked={categories[k]}
                   onChange={(e) => {
-                    pass(e.target.value);
+                    selectCategories({
+                      ...categories,
+                      [k]: e.target.checked,
+                    });
                   }}
                 />
+                {tr(label)}
               </label>
-              <div className="actions">
-                <button
-                  onClick={() => {
-                    backup(false);
-                  }}
-                >
-                  Create encrypted backup
-                </button>
-                <button
-                  onClick={() => {
-                    backup(true);
-                  }}
-                >
-                  Restore from file
-                </button>
-              </div>
-            </>
-          )}
-          {tab === "Members" && (
-            <>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  manage({
-                    add: new FormData(e.currentTarget).get("username"),
-                  });
+            ))}
+            <label>
+              {tr("Backup password · at least 15 characters")}
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => {
+                  pass(e.target.value);
+                }}
+              />
+            </label>
+            <div className="actions">
+              <button
+                onClick={() => {
+                  backup(false);
                 }}
               >
-                <label>
-                  Existing username
-                  <input name="username" required />
-                </label>
-                <button>Add member</button>
-              </form>
-              {!members && (
-                <button
-                  onClick={() => {
-                    manage({});
-                  }}
-                >
-                  List members
-                </button>
-              )}
-              {members?.members.map((u) => (
-                <div className="line" key={u.id}>
-                  {u.displayName} · @{u.username}
-                  {u.id !== platform.user && (
-                    <button
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "Remove access and delete this member’s private workspace overrides, TLS settings and web grants?",
-                          )
-                        )
-                          manage({ remove: u.id });
-                      }}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-          {tab === "Administration" && directory && (
-            <>
-              <form onSubmit={add}>
-                <div className="actions">
-                  <label>
-                    Username
-                    <input name="username" maxLength={64} required />
-                  </label>
-                  <label>
-                    Display name
-                    <input name="displayName" maxLength={100} required />
-                  </label>
-                  <button className="primary">Create account</button>
-                </div>
-              </form>
-              {directory.users.map((user) => (
-                <section key={user.id}>
-                  <strong>
-                    {user.displayName} · @{user.username}
-                  </strong>{" "}
-                  · {user.administrator ? "Administrator" : "User"} ·{" "}
-                  {!user.enabled
-                    ? "Disabled"
-                    : user.activated
-                      ? "Active"
-                      : "Invited"}
-                  {user.id !== platform.user && (
-                    <div className="actions">
-                      {[
-                        user.enabled ? "disable" : "enable",
-                        ...(user.enabled ? ["reset"] : []),
-                        ...(user.enabled && user.activated
-                          ? [user.administrator ? "demote" : "promote"]
-                          : []),
-                        ...(user.factor ? ["clearFactor"] : []),
-                      ].map((action) => {
-                        const label =
-                          action === "reset"
-                            ? user.activated
-                              ? "Password reset link"
-                              : "New activation link"
-                            : action === "clearFactor"
-                              ? "Clear 2FA"
-                              : action;
-                        return (
-                          <button
-                            key={action}
-                            onClick={() => {
-                              if (confirm(label + " · @" + user.username + "?"))
-                                send({ id: user.id, action });
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              ))}
-              <Providers directory={directory} send={send} />
-            </>
-          )}
-          {tab === "Account security" && info && (
-            <>
-              <h2>
-                {info.factor
-                  ? "Two-factor authentication enabled"
-                  : "Protect your account"}
-              </h2>
-              <label>
-                Current password
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => {
-                    pass(e.target.value);
-                  }}
+                {tr("Create encrypted backup")}
+              </button>
+              <button
+                onClick={() => {
+                  backup(true);
+                }}
+              >
+                {tr("Restore from file")}
+              </button>
+            </div>
+          </>
+        )}
+        {tab === "Members" && (
+          <>
+            <p>{tr("Membership and permission changes apply immediately.")}</p>
+            <form
+              className="member-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                manage({
+                  add: memberName,
+                  candidate: candidate?.id,
+                  role: new FormData(e.currentTarget).get("role"),
+                });
+              }}
+            >
+              {members?.candidates ? (
+                <MemberPicker
+                  choices={members.candidates}
+                  name={memberName}
+                  pick={pickMember}
                 />
-              </label>
-              {pair && (
-                <>
-                  <p>
-                    Scan with your authenticator, or enter this key manually.
-                  </p>
-                  <img alt="Authenticator setup" src={image(pair.uri)} />
-                  <code>{pair.secret}</code>
-                </>
-              )}
-              {(pair || info.factor) && (
+              ) : (
                 <label>
-                  Authenticator code {info.factor && "or backup code"}
+                  {tr("Existing username")}
                   <input
-                    autoComplete="one-time-code"
-                    value={code}
+                    required
+                    name="username"
+                    value={memberName}
                     onChange={(e) => {
-                      enter(e.target.value);
+                      pickMember(e.target.value);
                     }}
                   />
                 </label>
               )}
-              <div className="actions">
-                {info.factor ? (
-                  <>
-                    <button
-                      onClick={() => {
-                        security("regenerate");
-                      }}
-                    >
-                      Replace backup codes ({info.remaining} left)
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (confirm("Turn off two-factor authentication?"))
-                          security("disable");
-                      }}
-                    >
-                      Disable 2FA
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    onClick={() => {
-                      security(pair ? "enable" : "begin");
+              <label>
+                {tr("Role")}
+                <select
+                  name="role"
+                  aria-label={tr("Role")}
+                  defaultValue="member"
+                >
+                  {assignedRoles
+                    .filter((r) => canAssign(members?.role ?? "manager", r))
+                    .map((r) => (
+                      <option value={r} key={r}>
+                        {labelText(r)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button
+                disabled={
+                  !members ||
+                  !memberName.trim() ||
+                  (!!members.candidates && !candidate?.active)
+                }
+              >
+                {tr("Add member")}
+              </button>
+            </form>
+            {!members && (
+              <button
+                onClick={() => {
+                  manage({});
+                }}
+              >
+                {tr("List members")}
+              </button>
+            )}
+            {members?.role === "owner" && (
+              <details>
+                <summary>{tr("Shared Secure variables")}</summary>
+                <table className="secure-permissions">
+                  <thead>
+                    <tr>
+                      <th>{tr("Role")}</th>
+                      {operations.map((x) => (
+                        <th key={x}>{labelText(x)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {assignedRoles.map((role) => (
+                      <tr key={role}>
+                        <th>{labelText(role)}</th>
+                        {operations.map((permission) => (
+                          <td key={permission}>
+                            <input
+                              type="checkbox"
+                              aria-label={
+                                labelText(role) + " · " + labelText(permission)
+                              }
+                              checked={members.permissions[role].includes(
+                                permission,
+                              )}
+                              onChange={(e) => {
+                                manage({
+                                  role,
+                                  permission,
+                                  enabled: e.target.checked,
+                                });
+                              }}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
+            )}
+            {members?.members.map((u) => (
+              <div className="line member" key={u.id}>
+                <span>
+                  {u.displayName} · @{u.username}
+                </span>
+                {canAssign(members.role, u.role) ? (
+                  <select
+                    aria-label={tr("Role") + " · " + u.username}
+                    value={u.role}
+                    onChange={(e) => {
+                      manage({ assign: u.id, role: e.target.value });
                     }}
                   >
-                    {pair ? "Verify and enable" : "Enable 2FA"}
+                    {assignedRoles
+                      .filter((r) => canAssign(members.role, r))
+                      .map((r) => (
+                        <option key={r} value={r}>
+                          {labelText(r)}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  labelText(u.role)
+                )}
+                {canAssign(members.role, u.role) && (
+                  <button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          formatMessage(
+                            "Remove @{name} and delete their private workspace overrides, TLS settings and web grants?",
+                            { name: u.username },
+                          ),
+                        )
+                      )
+                        manage({ remove: u.id });
+                    }}
+                  >
+                    {tr("Remove")}
                   </button>
                 )}
+              </div>
+            ))}
+          </>
+        )}
+        {typeof tab === "object" && draft && (
+          <Administration
+            pages={tab.pages}
+            draft={draft}
+            directory={draft.directory}
+            send={send}
+            providers={<Providers draft={draft} />}
+            service={
+              <div className="service-policy">
+                {(
+                  [
+                    ["hours", "Session (h)"],
+                    ["rememberHours", "Remembered session (h)"],
+                    ["rotate", "Rotate at (MiB)"],
+                    ["days", "Retention (days)"],
+                    ["total", "Total (MiB)"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <label key={k}>
+                    {tr(label)}
+                    <input
+                      name={k}
+                      type="number"
+                      min="1"
+                      max="87600"
+                      value={draft.policy[k]}
+                      onChange={(e) => {
+                        draft.update({
+                          policy: { ...draft.policy, [k]: +e.target.value },
+                        });
+                      }}
+                    />
+                  </label>
+                ))}
+                {(
+                  [
+                    ["remember", "Remember me"],
+                    ["managed", "Managed log files"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <label className="check" key={k}>
+                    <input
+                      type="checkbox"
+                      checked={draft.policy[k]}
+                      onChange={(e) => {
+                        draft.update({
+                          policy: {
+                            ...draft.policy,
+                            [k]: e.target.checked,
+                          },
+                        });
+                      }}
+                    />
+                    {tr(label)}
+                  </label>
+                ))}
+                <label>
+                  {tr("Logging")}
+                  <select
+                    value={draft.policy.logging}
+                    onChange={(e) => {
+                      draft.update({
+                        policy: {
+                          ...draft.policy,
+                          logging: e.target.value,
+                        },
+                      });
+                    }}
+                  >
+                    {(
+                      ["Off", "Errors", "Metadata", "Diagnostics"] as const
+                    ).map((v) => (
+                      <option key={v} value={v.toLowerCase()}>
+                        {tr(v)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            }
+          />
+        )}
+        {tab === "Account security" && info && (
+          <>
+            <h2>
+              {info.factor
+                ? tr("Two-factor authentication enabled")
+                : tr("Protect your account")}
+            </h2>
+            <label>
+              {tr("Current password")}
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  pass(e.target.value);
+                }}
+              />
+            </label>
+            {pair && (
+              <>
+                <img alt={tr("Authenticator setup")} src={image(pair.uri)} />
+                <code>{pair.secret}</code>
+              </>
+            )}
+            {(pair || info.factor) && (
+              <label>
+                {tr("Authenticator code") + " "}
+                {info.factor && tr("or backup code")}
+                <input
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => {
+                    enter(e.target.value);
+                  }}
+                />
+              </label>
+            )}
+            <div className="actions">
+              {info.factor ? (
+                <>
+                  <button
+                    onClick={() => {
+                      security("regenerate");
+                    }}
+                  >
+                    {formatMessage("Replace backup codes ({count} left)", {
+                      count: info.remaining,
+                    })}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm(tr("Turn off two-factor authentication?")))
+                        security("disable");
+                    }}
+                  >
+                    {tr("Disable 2FA")}
+                  </button>
+                </>
+              ) : (
                 <button
                   onClick={() => {
-                    security("recovery");
+                    security(pair ? "enable" : "begin");
                   }}
                 >
-                  New password recovery code
+                  {pair ? tr("Verify and enable") : tr("Enable 2FA")}
                 </button>
-              </div>
-              {info.providers.length > 0 && <h2>Connected identities</h2>}
-              {info.providers.map((p) =>
-                info.linked.includes(p.key) ? (
-                  <button
-                    key={p.key}
-                    onClick={() => {
-                      security("unlink", { key: p.key });
-                    }}
-                  >
-                    Unlink {p.label}
-                  </button>
-                ) : (
-                  <button
-                    key={p.key}
-                    onClick={() => {
-                      run(async () => {
-                        started(await startProvider(p.key, true));
-                      });
-                    }}
-                  >
-                    Link {p.label}
-                  </button>
-                ),
               )}
-              {attempt && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const value = new FormData(e.currentTarget).get("finish");
+              <button
+                onClick={() => {
+                  security("recovery");
+                }}
+              >
+                {tr("New password recovery code")}
+              </button>
+            </div>
+            {info.providers.length > 0 && <h2>{tr("Connected identities")}</h2>}
+            {info.providers.map((p) =>
+              info.linked.includes(p.key) ? (
+                <button
+                  key={p.key}
+                  onClick={() => {
+                    security("unlink", { key: p.key });
+                  }}
+                >
+                  {tr("Unlink") + " "}
+                  {p.label}
+                </button>
+              ) : (
+                <button
+                  key={p.key}
+                  onClick={() => {
                     run(async () => {
-                      await api("/auth/finish", {
-                        receipt: attempt.receipt,
-                        code: value,
-                      });
-                      started(undefined);
-                      show(await api<Security>("/account", {}));
+                      started(await startProvider(p.key, true));
                     });
                   }}
                 >
-                  {!desktop && (
-                    <a href={attempt.url} target="_blank" rel="noreferrer">
-                      Open provider
-                    </a>
-                  )}
-                  <label>
-                    Enter the code from your browser
-                    <input name="finish" required />
-                  </label>
-                  <button>Confirm link</button>
-                </form>
-              )}
-            </>
-          )}
-        </fieldset>
-      </div>
-    </Modal>
+                  {tr("Link") + " "}
+                  {p.label}
+                </button>
+              ),
+            )}
+            {attempt && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const value = new FormData(e.currentTarget).get("finish");
+                  run(async () => {
+                    await api("/auth/finish", {
+                      receipt: attempt.receipt,
+                      code: value,
+                    });
+                    started(undefined);
+                    show(await api<Security>("/account", {}));
+                  });
+                }}
+              >
+                {!desktop && (
+                  <a href={attempt.url} target="_blank" rel="noreferrer">
+                    {tr("Open provider")}
+                  </a>
+                )}
+                <label>
+                  {tr("Enter the code from your browser")}
+                  <input name="finish" required />
+                </label>
+                <button>{tr("Confirm link")}</button>
+              </form>
+            )}
+          </>
+        )}
+      </fieldset>
+    </div>
   );
 }
 function image(uri: string) {
@@ -676,10 +922,9 @@ export function Help() {
   useEffect(() => {
     function help(e: Event) {
       const path = (e as CustomEvent<string>).detail || "";
-      const lang =
-        localStorage.getItem("tgam-help-language") === "pt-BR"
-          ? "pt-BR"
-          : "en-US";
+      const lang = ["release", "licenses"].includes(path)
+        ? locale()
+        : scriptLocale();
       const section = path.includes("headers")
         ? "headers"
         : path.includes("response")
@@ -694,9 +939,11 @@ export function Help() {
       open(
         prefix +
           "/docs/" +
+          lang +
+          "/" +
           (["release", "licenses"].includes(path)
             ? path + ".html"
-            : lang + "/scripting.html#" + section),
+            : "scripting.html#" + section),
       );
     }
     window.addEventListener("tgam-help", help);
@@ -715,9 +962,126 @@ export function Help() {
           open("");
         }}
       >
-        Close help
+        {tr("Close help")}
       </button>
-      <iframe className="reference" title="TGAM documentation" src={link} />
+      <iframe
+        className="reference"
+        title={tr("TGAM documentation")}
+        src={link}
+      />
     </Modal>
   ) : null;
+}
+
+function MemberPicker({
+  choices,
+  name,
+  pick,
+}: {
+  choices: NonNullable<Members["candidates"]>;
+  name: string;
+  pick: (value: string) => void;
+}) {
+  const [open, toggle] = useState(false),
+    [index, highlight] = useState(0);
+  const list = useId();
+  const matches = choices
+    .filter((u) =>
+      [u.username, u.displayName, u.email]
+        .join(" ")
+        .toLowerCase()
+        .includes(name.trim().toLowerCase()),
+    )
+    .slice(0, 50);
+  function select(user: string) {
+    pick(user);
+    toggle(false);
+  }
+  return (
+    <div className="member-picker">
+      <label>
+        {tr("Account")}
+        <input
+          role="combobox"
+          aria-controls={list}
+          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            open && matches[index] ? list + "-" + String(index) : undefined
+          }
+          value={name}
+          name="username"
+          placeholder={tr("Username, display name or email")}
+          autoComplete="off"
+          required
+          onFocus={() => {
+            toggle(true);
+            highlight(0);
+          }}
+          onChange={(e) => {
+            pick(e.target.value);
+            toggle(true);
+            highlight(0);
+          }}
+          onBlur={() => {
+            toggle(false);
+          }}
+          onKeyDown={(e) => {
+            if (open && e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              toggle(false);
+            }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              toggle(true);
+              const next = Math.max(
+                0,
+                Math.min(
+                  index + (e.key === "ArrowDown" ? 1 : -1),
+                  matches.length - 1,
+                ),
+              );
+              highlight(next);
+              document
+                .getElementById(list + "-" + String(next))
+                ?.scrollIntoView({ block: "nearest" });
+            }
+            if (open && e.key === "Enter" && matches[index]?.active) {
+              e.preventDefault();
+              select(matches[index].username);
+            }
+          }}
+        />
+      </label>
+      {open && (
+        <div role="listbox" id={list}>
+          {!matches.length && <small>{tr("No matching accounts")}</small>}
+          {matches.map((u, i) => (
+            <button
+              key={u.id}
+              type="button"
+              id={list + "-" + String(i)}
+              role="option"
+              disabled={!u.active}
+              aria-selected={index === i}
+              tabIndex={-1}
+              onMouseDown={(e) => {
+                e.preventDefault();
+              }}
+              onClick={() => {
+                select(u.username);
+              }}
+            >
+              {u.displayName} · @{u.username}
+              {u.email && <small>{u.email}</small>}
+              {!u.active && (
+                <small>{tr("Pending activation or approval")}</small>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

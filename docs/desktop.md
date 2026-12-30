@@ -32,4 +32,8 @@ Close other windows and save drafts. In Account security & administration → Ba
 
 ## MCP and updates
 
-MCP is optional. Enable it under MCP → Access, review permissions and register each host under Agents. Close TGAM and replace the extracted directory as a unit. Review managed companion updates before restarting the host session. Never mix companions from different versions. Remove each host registration and disable MCP before uninstalling. Removing the binary directory leaves local data. Use Remove server to deliberately remove a profile and associated local records before deleting app data. Keep backups independently.
+MCP is optional. Open **Settings → MCP → Access**, review permissions, check **Enable MCP** and choose **Save settings**. Register each host under **Agents**. Close TGAM and replace the extracted directory as a unit. Review managed companion updates before restarting the host session. Never mix companions from different versions. Remove each host registration and disable MCP before uninstalling. Removing the binary directory leaves local data. Use Remove server to deliberately remove a profile and associated local records before deleting app data. Keep backups independently.
+
+## Languages
+
+Before sign-in, TGAM follows your system or browser language. Use the language button at the top right to switch. After sign-in, changes apply to your account across web and desktop. In **Settings → General → Language**, choose a separate language for the scripting reference, signature help and completion descriptions, or let them follow the application.

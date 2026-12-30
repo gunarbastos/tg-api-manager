@@ -15,6 +15,7 @@ import {
   hash,
   source,
   version,
+  requiredForVersion,
   type Result,
 } from "./policy.ts";
 import { macExecutables } from "./macos.ts";
@@ -36,6 +37,7 @@ const option = (flag: string) =>
 const v =
   option("--version") ??
   version((JSON.parse(read("package.json")) as { version: string }).version);
+const checks = requiredForVersion(v);
 const previous = option("--previous");
 const dir = resolve("release/" + v),
   report = dir + "/VERIFICATION-REPORT.json";
@@ -105,7 +107,21 @@ function artifacts() {
         : execFileSync("tar", ["-xOzf", file, root + p], {
             maxBuffer: 64000000,
           });
-    for (const lang of ["en-US", "pt-BR"]) {
+    for (const lang of ["en-US", "pt-BR", "ja-JP"]) {
+      for (const name of [
+        "index",
+        "installation",
+        "maintenance",
+        "desktop",
+        "mcp",
+        "release",
+        "licenses",
+      ])
+        assert.ok(
+          get("docs/" + lang + "/" + name + ".html")
+            .toString()
+            .includes('lang="' + lang + '"'),
+        );
       const html = get("docs/" + lang + "/scripting.html").toString();
       assert.ok(
         html.includes('lang="' + lang + '"') &&
@@ -203,7 +219,7 @@ if (action === "qa") {
   assert.equal(result.inventory, artifacts());
   assert.ok(result.previous);
   assert.equal(inventory(result.previous), result.baseline);
-  assert.equal(decision(result.results), "manual-review");
+  assert.equal(decision(result.results, checks), "manual-review");
   console.log("Evidence matches this local build. Owner review required.");
 } else {
   const results: Record<string, Result> = {};
@@ -222,7 +238,7 @@ if (action === "qa") {
           baseline,
           inventory: digest,
           results,
-          decision: decision(results),
+          decision: decision(results, checks),
           publication: false,
         },
         null,
@@ -285,6 +301,13 @@ if (action === "qa") {
       /MCP metadata/,
       /MCP original/,
     ]);
+    if (checks.includes("windows")) {
+      current = "windows";
+      const { verifyWindows } = await import("./windows.ts");
+      await verifyWindows(v);
+      results.windows = "success";
+      save();
+    }
     current = "installation";
     await install(v);
     results.installation = results.oidc = results.recovery = "success";

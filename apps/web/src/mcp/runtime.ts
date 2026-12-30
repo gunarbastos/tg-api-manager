@@ -1,3 +1,7 @@
+import { inheritProtocol } from "../../../../common/api/soap";
+import { privateEntry } from "../feedback";
+import { applyLanguages, languageState, tr, locale } from "../i18n";
+import { account, accountValues } from "../account-preferences";
 import { safe } from "../../../../common/api/mcp-mask";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -23,6 +27,8 @@ import {
   tlsPolicy,
   type Item,
   type Kind,
+  type SecureChange,
+  type SecureResult,
 } from "../../../../common/api/rest";
 import { slots } from "../../../../common/api/payload";
 import { type WorkspaceList } from "../../../../common/api/workspaces";
@@ -40,6 +46,7 @@ import {
   need,
   fields,
   validateArgs,
+  checkPlan,
   type Access,
   type Activity,
   type Args,
@@ -47,7 +54,26 @@ import {
   type WorkspaceAudit,
 } from "../../../../common/api/mcp";
 import { report, range, view, base64 } from "./results";
-import { prepareChanges, output, type Proposal } from "./exchange";
+import { preparePreview, presentPreview } from "../exchange/openPreview";
+import {
+  contextInfo,
+  configuration,
+  swaggerContext,
+  validateSwagger,
+} from "./swagger";
+import {
+  assertFresh,
+  draftStamp,
+  reviewSetup,
+  checkDraftPlan,
+} from "./swagger-setup";
+import {
+  storeProposal,
+  currentProposal,
+  prepareChanges,
+  output,
+  type Proposal,
+} from "./exchange";
 
 type Ask = (
   message: string,
@@ -86,6 +112,7 @@ function chunk(content: string, offset: number) {
   };
 }
 function describe(t: Tab, client: Client) {
+  const environment = client.environmentFor(t.item);
   return {
     draft: t.key,
     id: t.item.id,
@@ -94,7 +121,11 @@ function describe(t: Tab, client: Client) {
     revision: revision(t),
     savedRevision: t.item.revision,
     active: client.active === t && client.visible,
-    environment: client.environment,
+    environment: client.library.entries.some(
+      (e) => e.id === environment && e.personal,
+    )
+      ? null
+      : environment,
     modified: t.modified,
     conflict: t.conflict,
   };
@@ -166,23 +197,56 @@ export class Runtime {
   private runs = new Map<string, Run>();
   private proposals = new Map<string, Proposal>();
   private pages = new Map<string, { w: string; content: string }>();
+  private conversions = new Map<string, string>();
   private undo = new WeakMap<Tab, { revision: number; item: Item }>();
   private off: (() => void)[] = [];
   constructor(
     private session: Session,
     private access: Access,
     private ask: Ask,
-    private trust: (origin: string) => void,
+    private trust: (origin: string, registration?: string) => void,
     private record: (event: Activity) => void,
   ) {}
-  async start() {
+  private agents = new Map<string, Runtime>();
+  async start(profiles: Record<string, Access> = {}) {
+    for (const [name, access] of Object.entries(profiles)) {
+      this.agents.set(
+        name,
+        new Runtime(
+          this.session,
+          access,
+          this.ask,
+          (origin) => {
+            this.trust(origin, name);
+          },
+          (entry) => {
+            this.record({ ...entry, registration: name });
+          },
+        ),
+      );
+    }
+    const catalog = (access: Access) =>
+      tools
+        .filter((t) => permitted(access, t.name))
+        .map(({ name, description, annotations, inputSchema }) => ({
+          name,
+          description,
+          annotations,
+          inputSchema,
+        }));
     const listeners = await Promise.all([
       listen<Command>("tgam-mcp", (e) => {
-        if (e.payload.epoch === this.epoch) void this.handle(e.payload);
+        if (e.payload.epoch !== this.epoch) return;
+        const target = e.payload.registration
+          ? this.agents.get(e.payload.registration)
+          : this;
+        if (target) void target.handle(e.payload);
       }),
-      listen<string>("tgam-mcp-cancel", (e) =>
-        this.pending.get(e.payload)?.controller.abort(),
-      ),
+      listen<string>("tgam-mcp-cancel", (e) => {
+        [this, ...this.agents.values()].forEach((r) =>
+          r.pending.get(e.payload)?.controller.abort(),
+        );
+      }),
     ]);
     if (!this.active) {
       listeners.forEach((f) => {
@@ -193,17 +257,14 @@ export class Runtime {
     this.off = listeners;
     await local("bridge-on", {
       epoch: this.epoch,
-      tools: tools
-        .filter((t) => permitted(this.access, t.name))
-        .map(({ name, description, annotations, inputSchema }) => ({
-          name,
-          description,
-          annotations,
-          inputSchema,
-        })),
+      tools: catalog(this.access),
+      registrations: Object.fromEntries(
+        Object.entries(profiles).map(([k, v]) => [k, catalog(v)]),
+      ),
     });
     const timer = setInterval(() => {
       void this.check();
+      for (const runtime of this.agents.values()) void runtime.check();
     }, 2000);
     if (!this.isActive()) clearInterval(timer);
     else
@@ -241,13 +302,15 @@ export class Runtime {
     release(run.c, run.t.result?.download);
     this.runs.delete(id);
   }
-  stop() {
+  stop(child = false) {
     if (!this.active) return;
     this.active = false;
     for (const p of this.pending.values()) p.controller.abort();
     for (const [id, r] of this.runs) this.release(id, r);
     for (const f of this.off) f();
-    void local("bridge-stop", { epoch: this.epoch }).catch(() => undefined);
+    for (const r of this.agents.values()) r.stop(true);
+    if (!child)
+      void local("bridge-stop", { epoch: this.epoch }).catch(() => undefined);
   }
   private async handle(cmd: Command) {
     const { id, name, args, agent } = cmd;
@@ -302,77 +365,116 @@ export class Runtime {
       } else {
         if (a.calls) this.calls.push(time);
         validateArgs(a, name, args);
-        const { workspaces } = await call<WorkspaceList>(
-          "/workspaces",
-          undefined,
-          "GET",
-          signal,
-          this.session.user,
-        );
-        if (name === "list_workspaces")
-          result = safe(workspaces.filter((x) => allowed(a, x.id)));
-        else {
-          const ws = workspaces.find((x) => x.id === w && allowed(a, w));
-          if (!ws) throw Error("Workspace unavailable.");
-          const approve = async (detail: unknown, mandatory = false) => {
-            if (mandatory || a.mode === "Assisted")
+        if (
+          name === "get_language_preferences" ||
+          name === "set_language_preferences"
+        ) {
+          if (name === "set_language_preferences") {
+            if (a.mode === "Assisted")
               await review(
                 [
                   agent || "MCP",
-                  name,
-                  ws.name,
-                  w,
-                  JSON.stringify(safe(detail), null, 2),
+                  tr("Change account language preferences?"),
+                  JSON.stringify(args, null, 2),
                 ].join("\n"),
               );
             signal.throwIfAborted();
-          };
-          const c = new Client(w, this.session.user);
-          c.automation = {
-            run: crypto.randomUUID(),
-            signal,
-            review,
-            http: a.http,
-            version: 0,
-            trust: this.trust,
-            variables: a.methods.includes("variables"),
-            scripts: a.methods.includes("run_scripts"),
-            oauth: a.methods.includes("use_oauth"),
-            overrides: a.methods.includes("use_overrides"),
-            restricted: a.restricted,
-            origins: [...a.origins],
-          };
-          await c.refresh();
-          c.automation.version = c.library.version;
-          signal.throwIfAborted();
-          const data = await this.dispatch(
-            name,
-            args,
-            c,
-            controller,
-            approve,
-            event,
-          );
-          signal.throwIfAborted();
-          await call(
-            "/workspaces/" + w,
+            await call(
+              "/settings",
+              { preferences: args },
+              "POST",
+              signal,
+              this.session.user,
+            );
+          }
+          const settings = await call<{ preferences: unknown }>(
+            "/settings",
             undefined,
             "GET",
             signal,
             this.session.user,
           );
-          const projected = [
-            "list_items",
-            "list_drafts",
-            "list_history",
-            "list_changes",
-            "list_overrides",
-            "apply_changes",
-            "preview_request",
-          ].includes(name)
-            ? safe(data)
-            : data;
-          result = this.bounded(projected, w);
+          signal.throwIfAborted();
+          const { applicationLanguage, scriptingLanguage } = accountValues(
+            settings.preferences,
+          );
+          Object.assign(account, { applicationLanguage, scriptingLanguage });
+          applyLanguages(account);
+          result = languageState();
+        } else {
+          const { workspaces } = await call<WorkspaceList>(
+            "/workspaces",
+            undefined,
+            "GET",
+            signal,
+            this.session.user,
+          );
+          if (name === "list_workspaces")
+            result = safe(workspaces.filter((x) => allowed(a, x.id)));
+          else {
+            const ws = workspaces.find((x) => x.id === w && allowed(a, w));
+            if (!ws) throw Error("Workspace unavailable.");
+            const approve = async (detail: unknown, mandatory = false) => {
+              if (mandatory || a.mode === "Assisted")
+                await review(
+                  [
+                    agent || "MCP",
+                    name,
+                    ws.name,
+                    w,
+                    JSON.stringify(safe(detail), null, 2),
+                  ].join("\n"),
+                );
+              signal.throwIfAborted();
+            };
+            const c = new Client(w, this.session.user);
+            c.automation = {
+              original: a.visibility === "Original content",
+              run: crypto.randomUUID(),
+              signal,
+              review,
+              http: a.http,
+              version: 0,
+              trust: this.trust,
+              variables: a.methods.includes("variables"),
+              scripts: a.methods.includes("run_scripts"),
+              oauth: a.methods.includes("use_oauth"),
+              overrides: a.methods.includes("use_overrides"),
+              restricted: a.restricted,
+              origins: [...a.origins],
+            };
+            await c.refresh();
+            c.automation.version = c.library.version;
+            signal.throwIfAborted();
+            const data = await this.dispatch(
+              name,
+              args,
+              c,
+              controller,
+              approve,
+              event,
+            );
+            signal.throwIfAborted();
+            await call(
+              "/workspaces/" + w,
+              undefined,
+              "GET",
+              signal,
+              this.session.user,
+            );
+            const projected = [
+              "list_items",
+              "list_drafts",
+              "list_history",
+              "list_changes",
+              "list_overrides",
+              "apply_changes",
+              "preview_request",
+            ].includes(name)
+              ? safe(data)
+              : data;
+            result = this.bounded(projected, w);
+          }
         }
       }
     } catch (e) {
@@ -418,7 +520,7 @@ export class Runtime {
     const clients = session.clients.filter((x) => x.workspace === w);
     const tabs = clients.flatMap((client) =>
       client.tabs
-        .filter((t) => !t.historical && !t.preview)
+        .filter((t) => !t.historical && !t.preview && !t.item.personal)
         .map((t) => ({ t, client })),
     );
     const live = tabs.find(({ t }) => t.key === args.draft);
@@ -463,14 +565,19 @@ export class Runtime {
                       ).toLowerCase(),
                     ),
               )
-              .map(({ kind, id, name, parent, revision, method }) => ({
-                kind,
-                id,
-                name,
-                parent,
-                revision,
-                method,
-              })),
+              .map(
+                ({ kind, id, name, parent, revision, method, settings }) => ({
+                  kind,
+                  ...(["collection", "folder", "request"].includes(kind)
+                    ? { protocol: settings.protocol ?? "REST" }
+                    : {}),
+                  id,
+                  name,
+                  parent,
+                  revision,
+                  method,
+                }),
+              ),
             args,
           ),
           oauth: lib.oauth?.map(({ id, name, revision }) => ({
@@ -497,6 +604,87 @@ export class Runtime {
         clearFiles(c, t);
         return result;
       }
+      case "create_secure_variable":
+      case "secure_variable":
+      case "set_secure_variable":
+      case "undo_secure_variable": {
+        need(a, "variables");
+        need(a, "update");
+        const scope = await saved();
+        const { id, revision: version } = scope;
+        if (version !== args.revision) throw Error("Stale saved revision.");
+        const key = String(args.key);
+        const row = scope.settings.variables.find((v) => v.key === key);
+        const target = JSON.stringify([w, id, key]);
+        const change: SecureChange = {
+          action: name,
+          id,
+          revision: version,
+          key,
+        };
+        const undo = name === "undo_secure_variable";
+        const replace = name === "set_secure_variable";
+        if (undo) {
+          const receipt = this.conversions.get(target);
+          if (!receipt || !row?.secure)
+            throw Error("No current MCP conversion to undo.");
+          change.receipt = receipt;
+        }
+        if (replace && !row?.secure) throw Error("Choose a secure variable.");
+        const checkDrafts = () => {
+          if (
+            clients.some((client) =>
+              client.tabs.some(
+                (t) => t.item.id === id && (t.modified || t.saving),
+              ),
+            )
+          )
+            throw Error("Resolve unsaved changes first.");
+        };
+        checkDrafts();
+        if (replace && args.value === undefined) {
+          event.approval = "Reviewed";
+          change.value = await privateEntry(
+            [
+              event.agent || "MCP",
+              lib.workspaceName,
+              scope.name,
+              key,
+              row?.hasValue ? tr("Replace saved value") : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            controller.signal,
+          );
+        } else {
+          if (typeof args.value === "string") change.value = args.value;
+          if (!undo || row?.hasValue)
+            await approve(
+              {
+                scope: scope.name,
+                key,
+                ...(undo
+                  ? {
+                      warning: tr(
+                        "The value will be stored in plaintext and readable by MCP.",
+                      ),
+                    }
+                  : {}),
+                ...(replace && row?.hasValue
+                  ? { warning: tr("Replace saved value") }
+                  : {}),
+              },
+              !!(replace && row?.hasValue),
+            );
+        }
+        checkDrafts();
+        controller.signal.throwIfAborted();
+        const result = await c.call<SecureResult>("/secure-variable", change);
+        if (result.receipt) this.conversions.set(target, result.receipt);
+        else this.conversions.delete(target);
+        await Promise.all(clients.map((client) => client.refresh()));
+        return { id, revision: result.revision };
+      }
       case "list_overrides":
         return lib.personal;
       case "delete_override": {
@@ -519,30 +707,230 @@ export class Runtime {
           name === "preview_import",
           this.proposals,
         );
+      case "preview_swagger_setup": {
+        const key = String(args.proposal);
+        const previous =
+          args.proposal === undefined
+            ? undefined
+            : currentProposal(this.proposals, key, w, lib.version);
+        if (
+          previous &&
+          (!previous.setup ||
+            Object.keys(args).some(
+              (k) => !["workspace", "proposal", "choices"].includes(k),
+            ))
+        )
+          throw Error("Revise a Swagger setup with proposal and choices only.");
+        if (!previous && args.choices !== undefined)
+          throw Error("Preview before choosing suggestions.");
+        const prior = previous?.setup;
+        const input = prior
+          ? {
+              ...prior.args,
+              choices: {
+                ...object(prior.args.choices ?? {}),
+                ...object(args.choices ?? {}),
+              },
+            }
+          : args;
+        const ctx = await swaggerContext(c, clients, a, input, "draft");
+        if (
+          previous &&
+          (previous.plan.version !== ctx.saved.version ||
+            this.proposals.get(key) !== previous)
+        )
+          throw Error("Workspace changed. Preview again.");
+        const { plan, review, result } = reviewSetup(ctx, input, prior);
+        if (previous) this.proposals.delete(key);
+        const proposal = storeProposal(this.proposals, {
+          w,
+          plan,
+          review: false,
+          label: plan.label,
+          setup: review,
+        });
+        return safe({ ...result, proposal, expiresInSeconds: 300 });
+      }
+      case "open_swagger_preview": {
+        const ctx = await swaggerContext(c, clients, a, args);
+        const api = ctx.snapshot.items.find((i) => i.id === ctx.root);
+        if (!api) throw Error("API unavailable.");
+        const focus = ctx.snapshot.items.some(
+          (i) => i.id === ctx.scope && i.kind === "request",
+        )
+          ? ctx.scope
+          : "";
+        const saved = ctx.source === "saved" || ctx.drafts.length === 0;
+        let info;
+        try {
+          info = preparePreview(ctx.snapshot, ctx.root, api.name, focus, saved);
+        } catch {
+          return safe({ opened: false, ...validateSwagger(ctx) });
+        }
+        controller.signal.throwIfAborted();
+        if (session.locked || session.recovery || platform.locked)
+          throw Error("Unlock Desktop first.");
+        let target = ctx.client;
+        if (!target) {
+          session.open(w);
+          target = session.active;
+        }
+        if (
+          !target ||
+          target.workspace !== w ||
+          !session.clients.includes(target)
+        )
+          throw Error("Workspace unavailable.");
+        if (target.pendingPreview)
+          throw Error("Complete the pending image review first.");
+        const reused = target.tabs.some((t) => t.preview?.root === ctx.root);
+        session.focus(target);
+        const imageReview = presentPreview(target, info);
+        const included = info.operations.some((o) => o.id === focus);
+        return safe({
+          ...contextInfo(ctx),
+          opened: !imageReview,
+          imageReview,
+          reused: !imageReview && reused,
+          displayed: saved ? "saved" : "draft",
+          ...(focus
+            ? { focused: !imageReview && included, excluded: !included }
+            : {}),
+        });
+      }
+      case "dismiss_swagger_finding": {
+        need(a, "validate_swagger");
+        const ctx = await swaggerContext(c, clients, a, args);
+        const report = validateSwagger(ctx, args.format, {
+          includeDismissed: true,
+        });
+        const finding = report.diagnostics.find(
+          (d) => d.key && d.key === args.key && d.severity !== "error",
+        );
+        if (!finding || args.version !== report.version)
+          throw Error("Finding changed. Validate again.");
+        await approve({ finding, dismiss: args.dismiss });
+        await c.call("/swagger-dismissals", {
+          root: ctx.root,
+          key: finding.key,
+          version: report.version,
+          dismiss: args.dismiss,
+        });
+        window.dispatchEvent(new Event("swagger-dismissals"));
+        return { key: finding.key, dismissed: args.dismiss };
+      }
+      case "validate_swagger":
+        return safe(
+          validateSwagger(
+            await swaggerContext(c, clients, a, args),
+            args.format,
+            args,
+          ),
+        );
+      case "get_swagger_configuration":
+        return safe(
+          configuration(
+            await swaggerContext(c, clients, a, args),
+            args,
+            a.visibility,
+          ),
+        );
       case "export_definitions":
         return output(await c.call<Snapshot>("/exchange"), args);
+      case "stage_swagger_setup":
       case "apply_changes": {
         const key = String(args.proposal),
-          p = this.proposals.get(key);
-        if (
-          !p ||
-          p.w !== w ||
-          p.plan.version !== lib.version ||
-          p.expires < Date.now()
-        )
-          throw Error("Preview expired or workspace changed. Preview again.");
+          p = currentProposal(this.proposals, key, w, lib.version);
+        const setup = p.setup,
+          stage = name === "stage_swagger_setup";
+        if (stage !== (setup?.source === "draft"))
+          throw Error(
+            "Use stage_swagger_setup for draft proposals and apply_changes for saved changes.",
+          );
+        if (setup?.blocked || (!p.plan.changes.length && setup))
+          throw Error("Resolve conflicts and select changes before applying.");
+        const freshClients = () =>
+          session.clients.filter((x) => x.workspace === w);
+        const dirty = () =>
+          freshClients().some((x) =>
+            x.tabs.some(
+              (t) =>
+                (t.modified || t.saving || t.conflict) &&
+                p.plan.changes.some((u) => u.id === t.item.id),
+            ),
+          );
+        if (setup && stage) {
+          const ctx = await swaggerContext(c, clients, a, setup.args, "draft");
+          if (
+            p.plan.version !== ctx.saved.version ||
+            this.proposals.get(key) !== p
+          )
+            throw Error("Stale proposal. Preview again.");
+          assertFresh(ctx, setup);
+          const { items, books } = checkDraftPlan(ctx, p.plan, a);
+          this.proposals.delete(key);
+          await approve({
+            label: tr("Stage Swagger UI drafts"),
+            review: setup.summary,
+          });
+          let client = ctx.client;
+          if (!client) {
+            if (freshClients().length)
+              throw Error("Workspace opened. Preview again.");
+            session.open(w);
+            client = session.active;
+            if (!client || client.workspace !== w)
+              throw Error("Open the workspace first.");
+          }
+          await client.refresh();
+          const target = client;
+          const pending = await target.stagePublication(
+            items,
+            p.plan.version,
+            books,
+            () =>
+              !controller.signal.aborted &&
+              !session.locked &&
+              !session.recovery &&
+              p.expires >= Date.now() &&
+              session.clients.includes(target) &&
+              draftStamp({ ...ctx, client: target }) === setup.stamp,
+          );
+          return safe({
+            staged: pending.map(({ tab, before }) => {
+              this.undo.set(tab, { item: before, revision: revision(tab) });
+              return describe(tab, target);
+            }),
+          });
+        }
+        if (setup) {
+          const snapshot = await c.call<Snapshot>("/exchange");
+          if (
+            snapshot.version !== p.plan.version ||
+            this.proposals.get(key) !== p
+          )
+            throw Error("Workspace changed. Preview again.");
+          checkPlan(a, snapshot, p.plan);
+          if (dirty())
+            throw Error(
+              "Unsaved changes overlap this setup. Use a draft proposal or resolve them first.",
+            );
+        }
         this.proposals.delete(key);
         await approve(
-          {
-            label: p.label,
-            changes: p.plan.changes,
-            delete: p.plan.remove.map(
-              (id) => lib.entries.find((i) => i.id === id)?.name ?? id,
-            ),
-          },
+          setup
+            ? { label: tr("Save Swagger UI setup"), review: setup.summary }
+            : {
+                label: p.label,
+                changes: p.plan.changes,
+                delete: p.plan.remove.map(
+                  (id) => lib.entries.find((i) => i.id === id)?.name ?? id,
+                ),
+              },
           p.review,
         );
         if (p.expires < Date.now()) throw Error("Proposal expired.");
+        if (setup && dirty()) throw Error("Draft changed. Preview again.");
         const applied = await c.call<{ version: number }>("/exchange", p.plan);
         return {
           ...applied,
@@ -587,8 +975,6 @@ export class Runtime {
           ...describe(t, client),
           item: t.item,
           files: a.methods.includes("use_files") ? bindings(t) : undefined,
-          override: t.alternative,
-          authChoice: t.authChoice,
           timeout: t.timeout,
           verify: t.verify,
         });
@@ -603,6 +989,8 @@ export class Runtime {
               kind as Kind,
               typeof args.parent === "string" ? args.parent : null,
             );
+        if (!args.id)
+          inheritProtocol(original, lineage(lib.entries, original.parent));
         const item = patch(original, args.patch);
         fields(a, original, item);
         await c.call("/validate", item);
@@ -611,6 +999,19 @@ export class Runtime {
         const client =
           clients.find((x) => x.visible) ?? clients[0] ?? session.active;
         if (client?.workspace !== w) throw Error("Open a workspace tab.");
+        if (original.settings.variables.some((v) => v.secure)) {
+          const current = await client.call<Item>("/items/" + original.id);
+          if (current.revision !== original.revision)
+            throw Error("Stale saved revision.");
+          for (const def of [original, item])
+            def.settings.variables = def.settings.variables.map((v) =>
+              v.secure
+                ? (current.settings.variables.find(
+                    (x) => x.secureId === v.secureId,
+                  ) ?? v)
+                : v,
+            );
+        }
         const t = makeTab(item, true);
         t.saved = args.id ? original : null;
         t.modified = !args.id || !!args.patch;
@@ -657,7 +1058,18 @@ export class Runtime {
           assertCurrent();
           client.patch(t, { saving: true });
           try {
-            const item = await c.call<Item>("/items", t.item);
+            const payload = structuredClone(t.item);
+            payload.settings.variables = payload.settings.variables.map((v) =>
+              v.secure ? { ...v, value: "", hasValue: !!v.value } : v,
+            );
+            const item = await c.call<Item>("/items", payload);
+            item.settings.variables = item.settings.variables.map((v) =>
+              v.secure
+                ? (t.item.settings.variables.find(
+                    (x) => x.secureId === v.secureId,
+                  ) ?? v)
+                : v,
+            );
             if (revision(t) !== args.revision)
               throw Error(
                 "Saved the prior draft. Preserve the newer edits and refresh.",
@@ -744,63 +1156,31 @@ export class Runtime {
     )
       throw Error("Stale saved revision.");
     const item = patch(original, args.patch);
-    if (
-      live?.t.alternative &&
-      args.patch &&
-      ["body", "mode", "payload", "form"].some((k) =>
-        Object.hasOwn((args.patch as Args).request ?? {}, k),
-      )
-    )
-      throw Error("Clear the draft’s temporary body before patching its body.");
-    if (
-      live?.t.authChoice &&
-      (args.patch as { settings?: { auth?: unknown } } | undefined)?.settings
-        ?.auth
-    )
-      throw Error(
-        "Clear the draft’s temporary authorization before patching authentication.",
-      );
     fields(a, original, item);
     if (item.kind !== "request") throw Error("Choose a request.");
     const t = makeTab(item, false);
-    c.environment =
+    c.automationEnvironment =
       args.environment === undefined
-        ? (live?.client.environment ?? null)
+        ? live
+          ? live.client.environmentFor(live.t.item)
+          : c.environmentFor(item)
         : args.environment === null
           ? null
           : (args.environment as string);
     if (live) {
-      t.authChoice = live.t.authChoice;
-      t.alternative = live.t.alternative;
       t.verify = live.t.verify;
       t.timeout = live.t.timeout;
       c.sessions = live.client.sessions;
     }
     if (typeof args.timeout === "number") t.timeout = args.timeout;
-    if (t.authChoice)
-      t.item = {
-        ...t.item,
-        settings: { ...t.item.settings, auth: t.authChoice },
-      };
-    if (t.alternative) {
-      const { body, mode, form, payload } = t.alternative;
-      t.item = {
-        ...t.item,
-        request: {
-          ...t.item.request,
-          body,
-          mode,
-          form,
-          ...(payload ? { payload } : {}),
-        },
-      };
-    }
-    const env = c.environment;
+    const env = c.environmentFor(item);
     if (name === "oauth_status" || name === "oauth_grant") {
       const auth = (op: string, stamp?: string, attempt?: string) =>
         c.call<OAuthStatus>("/oauth", {
+          language: locale(),
           item: t.item,
           environment: env,
+          withoutPersonal: !a.methods.includes("use_overrides"),
           op,
           stamp,
           attempt,
@@ -890,13 +1270,13 @@ export class Runtime {
     if (a.methods.includes("use_files")) {
       if (live) {
         t.files = new Map(live.t.files);
-        for (const slot of slots(t.alternative ?? item.request)) {
+        for (const slot of slots(item.request)) {
           const once = live.t.next.get(slot);
           if (once && !t.next.has(slot)) t.next.set(slot, once);
         }
       } else await restoreBindings(c, t);
     }
-    const missing = slots(t.alternative ?? item.request).filter(
+    const missing = slots(item.request).filter(
       (slot) => !t.next.has(slot) && !t.files.has(slot),
     );
     if (missing.length) {

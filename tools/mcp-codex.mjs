@@ -74,6 +74,13 @@ try {
     workspace,
     search: "Search inventory",
   });
+  const configuration = await call("get_swagger_configuration", {
+    workspace,
+    id: items[0].id,
+  });
+  assert.equal(configuration.item.method, "QUERY");
+  const check = await call("validate_swagger", { workspace, id: items[0].id });
+  assert.equal(check.valid, false);
   const run = await call("send_request", {
     workspace,
     id: items[0].id,

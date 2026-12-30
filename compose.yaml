@@ -37,6 +37,7 @@ services:
       TGAM_FIXTURE: ${TGAM_FIXTURE:-empty}
       TGAM_PRIVATE_DIR: /var/lib/tgam
       TGAM_ALLOW_PUBLIC: ${TGAM_ALLOW_PUBLIC:-true}
+      TGAM_TARGET_EXCEPTIONS: ${TGAM_TARGET_EXCEPTIONS:-}
       TGAM_PRIVATE_TARGETS: ${TGAM_PRIVATE_TARGETS:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"

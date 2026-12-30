@@ -1,3 +1,4 @@
+import { signed } from "./rest.js";
 import { masked, type Args } from "./mcp.js";
 const sensitive =
   /(?:password|passwd|secret|api[-_ ]?key|authorization|cookie|bearer|token|private[-_ ]?key|credential)/i;
@@ -38,10 +39,22 @@ export function safe(x: unknown, depth = 0): unknown {
   const secret =
     (typeof row.key === "string" && sensitive.test(row.key)) ||
     (typeof row.mode === "string" &&
-      ["Basic", "Bearer token", "API key"].includes(row.mode));
+      (signed(row.mode) ||
+        ["Basic", "Bearer token", "API key"].includes(row.mode)));
   return Object.fromEntries(
     Object.entries(row).map(([k, v]) => {
+      if (
+        (row.secure || row.secureId) &&
+        ["value", "raw", "sealed", "syncValue", "initialValue"].includes(k)
+      )
+        return [k, masked];
       const hide =
+        (row.mode === "Enabled" &&
+          ["sign", "encrypt", "decrypt", "verify"].includes(k)) ||
+        (k === "data" &&
+          typeof row.id === "string" &&
+          typeof row.type === "string" &&
+          pathIsAttachment(row)) ||
         (secret && ["value", "raw", "syncValue", "initialValue"].includes(k)) ||
         (sensitive.test(k) &&
           !/(?:url|endpoint|type|mode|headers|params)$/i.test(k));
@@ -54,7 +67,15 @@ export function safe(x: unknown, depth = 0): unknown {
     }),
   );
 }
+function pathIsAttachment(row: Args) {
+  return Object.keys(row).every((k) => ["data", "id", "type"].includes(k));
+}
 export function cleanBody(s: string, depth = 0): string {
+  if (/^\s*</.test(s))
+    s = s.replace(
+      /(<(?:[\w.-]+:)?(?:Password|BinarySecurityToken|Assertion|EncryptedKey)\b[^>]*>)[\s\S]*?(?=<\/(?:[\w.-]+:)?(?:Password|BinarySecurityToken|Assertion|EncryptedKey)\s*>|$)/gi,
+      "$1" + masked,
+    );
   if (/^\s*[\[{]/.test(s)) {
     try {
       const parsed: unknown = JSON.parse(s);

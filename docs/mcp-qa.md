@@ -4,8 +4,8 @@ Use the running development installation and launchers in the task handoff. No p
 
 ## Start
 
-1. In the interactive task Desktop, connect to the supplied **web URL** and sign in as Alice. Finish any recovery review. Open **MCP → Agents**. Confirm that the development profile is isolated. Install, remove and reinstall each available registration. Check again. Unrelated entries must survive. A different companion build should offer review on launch. Skip or defer, then update explicitly.
-2. Open **Access**. Select Assisted and enable MCP. Start the supplied interactive Codex launcher from your application checkout. Use a fresh session after changing discovery settings. The automated Codex app-server check runs separately on the private display with a disposable profile. Interactive approval prompts require the visible Desktop.
+1. In the interactive task Desktop, connect to the supplied **web URL** and sign in as Alice. Finish any recovery review. Use the toolbar status button to open **Settings → MCP**, then select **Agents**. Confirm that the development profile is isolated. Install, remove and reinstall each available registration. Check again. Unrelated entries must survive. A different companion build should offer review on launch. Skip or defer, then update explicitly.
+2. Open **Access**. Select Assisted, check **Enable MCP** and choose **Save settings**. Start the supplied interactive Codex launcher from your application checkout. Use a fresh session after changing discovery settings. The automated Codex app-server check runs separately on the private display with a disposable profile. Interactive approval prompts require the visible Desktop.
 3. Ask for each exercise in a new message. Check **Activity** and the workspace history after sends. The web client should show saved edits after refresh. The web client's own Send continues to execute on the backend.
 
 ## Practical prompts and expected outcomes
@@ -32,3 +32,13 @@ TGAM_TEST_CODEX=1 npm run test:mcp
 ```
 
 The debug harness creates private display, home, bus and keyring sessions. The first MCP run uses disposable profiles, exercises host registrations and confirms fixture operations. Additional runs exercise Observer, workspace denial, rate limits, metadata visibility and byte ranges beyond the preview. The optional Codex step starts the installed `codex app-server` with a temporary home, uses an ephemeral thread and invokes TGAM without a model call. The harness expects the original Search inventory definition. Run it before manual fixture changes or after undoing them.
+
+## Swagger UI review
+
+In Shared Workspace use MCP Lab after the automated walkthrough. Keep examples disposable.
+
+- Ask for the coverage summary, then a draft setup proposal for the whole API. Review changes to the collection, QUERY and JSON schemas. Reject one suggestion and change a proposed path to include a placeholder. Verify that its required parameter appears.
+- In Assisted, reject staging and verify no draft changed. Preview again, allow once and check the affected tabs. Compare saved and draft validation. Expect QUERY to prevent OpenAPI 3.1 export and draft 3.2 validation to follow the exporter. Change a draft after preview and confirm stale staging fails without touching siblings.
+- In Observer with access to this workspace, open the draft preview twice from Search inventory. Verify the focused operation, a single preview tab, no send and no history entry. Staging and saved application must be unavailable. Opening Commented QUERY in Advanced Editing Lab must leave image approval to the user.
+- In Full access, update one parameter description with `patch.swagger`. Check that unrelated values survive. Disable example editing and verify that adding a schema fails. Resolve or discard the test drafts, then preview a saved setup, apply it and undo the latest batch.
+- Ask explicitly to dismiss one saved suggestion. Check that another user still sees it, that Observer cannot dismiss it, and that filtering by severity preserves the full error count. Restore it, dismiss it again, then have a second member fix and reintroduce the issue. Verify it appears again.

@@ -1,17 +1,24 @@
-import { specPayload, schemaFor } from "./payload";
+import { attachOAuth, openApiOAuth } from "./oauth";
+import { schemaFor } from "./payload";
 import { validTree } from "../../../../common/api/interchange";
-import { field, methods, type Field } from "../../../../common/api/rest";
+import { mime, example, upload } from "../../../../common/api/publication";
+import {
+  fragment,
+  hierarchy,
+  publication,
+} from "../../../../common/api/publication";
+import { specPayload } from "./payload";
+
+import { field, methods } from "../../../../common/api/rest";
 import { editUrl } from "../../../../common/api/prepare";
 import type {
   Example,
-  Parameter,
   Publication,
   Unit,
 } from "../../../../common/api/interchange";
 import {
   append,
   unit,
-  uid,
   str,
   text,
   val,
@@ -36,17 +43,19 @@ export function infer(v: unknown): Obj {
     };
   return { type: Number.isInteger(v) ? "integer" : typeof v };
 }
-export function openapi(doc: Obj, b: Batch, o: Options) {
+export function openapi(
+  doc: Obj,
+  b: Batch,
+  o: Options,
+  uid: (identity?: string) => string,
+) {
   const v2 = doc.swagger === "2.0";
   if (!v2 && !/^3\.[012]\.\d+$/.test(str(doc.openapi)))
     throw Error("Unsupported OpenAPI version.");
   const info = obj(doc.info),
     components = obj(doc.components),
     title = str(info.title, "API"),
-    c = append(
-      b,
-      unit("collection", title, null, o.apiKey ? "api:" + o.apiKey : uid()),
-    );
+    c = append(b, unit("collection", title, null, uid()));
   const servers =
     v2 && doc.host
       ? [
@@ -60,7 +69,7 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
         ]
       : list(doc.servers);
   const server = str(obj(servers[0]).url);
-  if (server)
+  if (server && !o.serverEnvironments)
     c.settings.variables.push(field("baseUrl", server.replace(/\/$/, "")));
   const tags = list(doc.tags).map(obj);
   const schemes = obj(components.securitySchemes ?? doc.securityDefinitions);
@@ -86,7 +95,7 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
     const key = parent + "/" + name;
     let f = folders.get(key);
     if (!f) {
-      f = append(b, unit("folder", name, parent, o.apiKey ? key : uid()));
+      f = append(b, unit("folder", name, parent, uid("folder:" + key)));
       folders.set(key, f);
     }
     return f.id;
@@ -127,11 +136,12 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
         b,
         unit(
           "request",
-          str(op.summary) || id || path,
+          str(op.summary).trim() || id.trim() || path,
           parent,
-          o.apiKey && id ? c.id + "#" + id : uid(),
+          uid(JSON.stringify([method, path])),
         ),
       );
+      if (id.trim()) r.externalId = (v2 ? "swagger-" : "openapi-") + id;
       const pub: Publication = {
         included: false,
         operationId: id,
@@ -220,9 +230,8 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
           Object.assign(d, parsed);
           b.issues.push(path + " · review generated payload and select files.");
         } else if (type.startsWith("multipart/")) {
-          Object.assign(book, { unsupportedBody: json(body) });
           d.body = json(body);
-          b.issues.push(path + " · multipart schema preserved for review.");
+          b.issues.push(path + " · multipart schema imported as text.");
         }
         if (o.media && (d.mode as string) !== "Multipart")
           r.settings.headers.push(field("Content-Type", type));
@@ -298,8 +307,28 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
       const keys = Object.keys(obj(requirements[0])),
         scheme = obj(schemes[keys[0] ?? ""]);
       const a = r.settings.auth;
+      const schemeName = keys[0] ?? "";
+      const oauth =
+        keys.length === 1 && requirements.length === 1
+          ? openApiOAuth(
+              scheme,
+              obj(requirements[0])[schemeName],
+              schemeName,
+              v2 ? "2.0" : str(doc.openapi),
+            )
+          : undefined;
       if (requirements.length) {
-        if (
+        if (oauth) {
+          const identity = json(["oauth", schemeName, oauth.scope]);
+          oauth.id = uid(identity);
+          const first = !b.items.some((x) => x.id === oauth.id);
+          attachOAuth(r, b, oauth);
+          if (first)
+            b.issues.push(
+              oauth.name +
+                " · Configure client registrations and review the flow and required scopes before sending.",
+            );
+        } else if (
           keys.length === 1 &&
           requirements.length === 1 &&
           (scheme.scheme === "bearer" ||
@@ -322,104 +351,71 @@ export function openapi(doc: Obj, b: Batch, o: Options) {
           }
         } else {
           a.mode = "No Auth";
-          r.settings.book.unsupportedAuth = json({ requirements, scheme });
-          b.issues.push(
-            path + " · review security requirements before sending.",
-          );
+
+          b.issues.push(path + " · Unsupported authentication omitted.");
         }
       } else a.mode = "No Auth";
     }
   }
+  if (o.serverEnvironments) {
+    const names = new Set<string>();
+    for (const [index, s] of servers.map(obj).entries()) {
+      const url = str(s.url).replace(/\/$/, "");
+      if (!url) continue;
+      const label =
+        str(s.description).trim().split("\n")[0]?.slice(0, 135) ||
+        "Server " + String(names.size + 1);
+      let name = label,
+        n = 1;
+      while (names.has(name.toLowerCase())) name = label + " " + String(++n);
+      names.add(name.toLowerCase());
+      const env = append(
+        b,
+        unit("environment", name, c.id, uid("server:" + String(index))),
+      );
+      env.settings.variables = [field("baseUrl", url)];
+      if (url.includes("{"))
+        b.issues.push(
+          name + " · resolve server variables in baseUrl before sending.",
+        );
+    }
+  }
 }
 
-export function fragment(v: string | undefined): unknown {
-  if (!v?.trim()) return undefined;
-  const value: unknown = JSON.parse(v);
-  if (!validTree(value))
-    throw Error("Unsupported key or excessive depth in documentation.");
-  return value;
-}
-export function hierarchy(items: Unit[], u: Unit) {
-  const chain = [u],
-    ws = items.find((i) => i.kind === "workspace");
-  let p = u.parent;
-  while (p) {
-    const row = items.find((i) => i.id === p);
-    if (!row) break;
-    if (chain.includes(row)) throw Error("Folder cycle");
-    chain.unshift(row);
-    p = row.parent;
+export {
+  fragment,
+  hierarchy,
+  publication,
+} from "../../../../common/api/publication";
+// Keep editor navigation metadata out of the public OpenAPI document.
+export class OperationError extends Error {
+  readonly id: string;
+  readonly section: "General" | "Parameters";
+  constructor(
+    message: string,
+    id: string,
+    section: "General" | "Parameters" = "General",
+  ) {
+    super(message);
+    this.id = id;
+    this.section = section;
   }
-  if (ws && ws !== u) chain.unshift(ws);
-  return chain;
 }
-export function publication(chain: Unit[]) {
-  const p: Publication = {},
-    params = new Map<string, Parameter>(),
-    responses: Obj = {},
-    schemes: Obj = {},
-    tags = new Set<string>();
-  for (const i of chain) {
-    const q = i.settings.book?.publish ?? {};
-    Object.assign(p, q);
-    for (const tag of q.tags?.split(",") ?? [])
-      if (tag.trim()) tags.add(tag.trim());
-    for (const f of q.params ?? []) {
-      const k =
-        f.location +
-        ":" +
-        (f.location === "header" ? f.key.toLowerCase() : f.key);
-      if (f.enabled) params.set(k, f);
-      else params.delete(k);
-    }
-    for (const [k, x] of Object.entries(obj(fragment(q.responses)))) {
-      if (x === null) Reflect.deleteProperty(responses, k);
-      else responses[k] = x;
-    }
-    Object.assign(schemes, obj(fragment(q.schemes)));
-  }
-  return {
-    p,
-    params: [...params.values()],
-    responses,
-    schemes,
-    tags: [...tags],
-  };
-}
-function mime(headers: Field[]) {
-  return (
-    headers
-      .find((x) => x.enabled && x.key.toLowerCase() === "content-type")
-      ?.value.split(";")[0] ?? "text/plain"
-  );
-}
-function example(target: Obj, type: string, name: string, body: string) {
-  const content = obj(target.content),
-    m = obj(content[type]),
-    examples = obj(m.examples);
-  if ([type, name].some((k) => Object.hasOwn(Object.prototype, k)))
-    throw Error("Invalid example or media name.");
-  if (Object.hasOwn(examples, name))
-    throw Error("Duplicate published example: " + name);
-  if (type.toLowerCase().includes("json")) {
-    const value = fragment(body);
-    const tokens = (s: string) =>
-      s.match(/"(?:[^"\\]|\\.)*"|[^\s"]/g)?.join("");
-    if (value === undefined || tokens(body) !== tokens(JSON.stringify(value)))
-      throw Error(
-        "JSON example cannot round-trip exactly. Review duplicate keys, number spelling and escapes in " +
-          name,
-      );
-    examples[name] = { value };
-  } else examples[name] = { value: body };
-  delete m.example;
-  m.examples = examples;
-  content[type] = m;
-  target.content = content;
-}
-export function publish(items: Unit[], version: string, issues: string[]) {
+export type PublicationReporter = (
+  error: unknown,
+  id: string,
+  section: string,
+) => void;
+export function publish(
+  items: Unit[],
+  version: string,
+  warn: (message: string, id: string) => void,
+  report?: PublicationReporter,
+) {
   const collections = items.filter((i) => i.kind === "collection");
   const c = collections[0];
+  if (c?.settings.protocol === "SOAP")
+    throw Error("Swagger UI requires a REST collection.");
   if (!c || collections.length !== 1)
     throw Error("Select exactly one published collection.");
   const root = publication(hierarchy(items, c)),
@@ -427,9 +423,14 @@ export function publish(items: Unit[], version: string, issues: string[]) {
   const paths: Obj = {},
     schemas: Obj = {},
     schemes: Obj = {};
+  const operations: { id: string; method: string; path: string }[] = [];
+  const included = new Set([c.id]);
   let interactive = false;
-  for (const i of items) {
-    if (i.kind !== "request") continue;
+  // Export still fails fast. Inspection can collect independent operation errors.
+  const owners = new WeakMap<object, string>();
+  let section = "Publication";
+  const add = (i: Unit) => {
+    section = "Publication";
     const chain = hierarchy(items, i);
     if (
       !chain.includes(c) ||
@@ -437,7 +438,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         (x) => x.kind !== "workspace" && !x.settings.book?.publish?.included,
       )
     )
-      continue;
+      return;
     const {
       p,
       params,
@@ -450,7 +451,7 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       p.path.includes("?") ||
       p.path.includes("{{")
     )
-      throw Error("Set a public path on " + i.name);
+      throw new OperationError("Set a public path on " + i.name, i.id);
     const path = (p.prefix ?? "") + p.path;
     const method = i.request.method.toLowerCase(),
       group = obj(paths[path]);
@@ -459,10 +460,21 @@ export function publish(items: Unit[], version: string, issues: string[]) {
         "QUERY requires OpenAPI 3.2.0. Change format or exclude " + i.name,
       );
     if (Object.hasOwn(group, method))
-      throw Error("Duplicate operation: " + method + " " + path);
+      throw new OperationError(
+        "Duplicate operation: " +
+          method.toUpperCase() +
+          " " +
+          path +
+          " on " +
+          i.name,
+        i.id,
+      );
     if (!path.startsWith("/") || path.includes("?") || path.includes("#"))
-      throw Error("Invalid published path " + path);
+      throw new OperationError("Invalid published path " + path, i.id);
+    for (const item of chain)
+      if (item.kind !== "workspace") included.add(item.id);
     if (p.tryIt) interactive = true;
+    section = "Security";
     const op: Obj = {
       summary: p.summary || undefined,
       description: i.settings.book?.publish?.description || undefined,
@@ -472,49 +484,32 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       security: fragment(p.security),
       responses,
     };
+    section = "Servers";
     if (p.servers !== cp.servers) op.servers = fragment(p.servers);
     op["x-tgam-try-it"] = !!p.tryIt;
+    section = "Request body";
     const body = obj(fragment(p.body));
     if (i.request.mode === "Binary" || i.request.mode === "Multipart") {
       if (!body.content) Object.assign(body, schemaFor(i.request, version));
-      const cfg = i.request.payload;
-      const enabled = cfg?.parts.filter((r) => r.enabled) ?? [];
-      const simple =
-        cfg &&
-        !cfg.custom &&
-        cfg.content === "Automatic" &&
-        ["post", "patch", "put"].includes(method) &&
-        (i.request.mode === "Binary"
-          ? cfg.source === "File"
-          : enabled.length > 0 &&
-            new Set(enabled.map((r) => r.key)).size === enabled.length &&
-            enabled.every(
-              (r) =>
-                r.key &&
-                !r.override &&
-                !r.headers.length &&
-                r.media === "Automatic" &&
-                r.filename === (r.kind === "File" ? "Selected" : "Omit"),
-            ));
+      const { simple, enabled } = upload(i.request);
       if (!simple || p.body) {
         op["x-tgam-try-it"] = false;
-        issues.push(
-          i.name +
-            " · documentation only. Review encoding, part order and header compatibility.",
-        );
       } else {
         op["x-tgam-files"] =
           i.request.mode === "Binary"
             ? [""]
             : enabled.filter((r) => r.kind === "File").map((r) => r.key);
         op["x-tgam-payload"] = i.request.mode;
-        issues.push(
-          i.name +
-            " · Try it out needs fresh file selections. The embedded preview accepts up to 1 MiB.",
-        );
+        if (p.tryIt)
+          warn(
+            i.name +
+              " · Try it out needs fresh file selections. The embedded preview accepts up to 1 MiB.",
+            i.id,
+          );
       }
     }
-    op.parameters = params
+    section = "Parameters";
+    const parameters: Obj[] = params
       .filter(
         (f) =>
           !["accept", "authorization", "content-type"].includes(
@@ -533,17 +528,21 @@ export function publish(items: Unit[], version: string, issues: string[]) {
       }));
     for (const m of path.matchAll(/\{([^{}]+)\}/g))
       if (!params.some((f) => f.location === "path" && f.key === m[1]))
-        throw Error("Document path parameter " + String(m[1]) + " on " + path);
+        if (!parameters.some((f) => f.name === m[1] && f.in === "path"))
+          parameters.push({
+            name: m[1],
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          });
+    op.parameters = parameters;
+    section = "Examples";
     for (const e of i.settings.book?.examples ?? []) {
       const input = e.publicInput ?? e.input,
         output = e.publicOutput ?? e.output;
       if (input && ["Full", "Request Only"].includes(e.publication)) {
-        if (input.request.payload)
-          issues.push(
-            e.name +
-              " · executable payload omitted from public example. See request schema.",
-          );
-        else example(body, mime(input.headers), e.name, input.request.body);
+        if (!input.request.payload)
+          example(body, mime(input.headers), e.name, input.request.body);
       }
       if (output && ["Full", "Response Only"].includes(e.publication)) {
         const r = obj(
@@ -560,17 +559,41 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     if (Object.keys(body).length) op.requestBody = body;
     if (!Object.keys(responses).length)
       responses.default = { description: "Response" };
+    section = "Schemas";
     for (const a of chain)
       for (const model of a.settings.book?.schemas ?? []) {
         if (Object.hasOwn(Object.prototype, model.name))
           throw Error("Invalid model name.");
         schemas[model.name] = fragment(model.source);
       }
+    if (
+      version.startsWith("3.1") &&
+      Object.values(securitySchemes).some(
+        (s) => obj(obj(s).flows).deviceAuthorization,
+      )
+    )
+      throw new OperationError(
+        "Device authorization requires OpenAPI 3.2.0.",
+        i.id,
+      );
     Object.assign(schemes, securitySchemes);
+    operations.push({ id: i.id, method, path });
+    owners.set(op, i.id);
     group[method] = op;
     paths[path] = group;
+  };
+  let failed = false;
+  for (const item of items) {
+    if (item.kind !== "request") continue;
+    try {
+      add(item);
+    } catch (error) {
+      if (!report) throw error;
+      failed = true;
+      report(error, item.id, section);
+    }
   }
-  if (!Object.keys(paths).length)
+  if (!failed && !Object.keys(paths).length)
     throw Error(
       "Enable publication on the collection, folders and requests first.",
     );
@@ -587,24 +610,33 @@ export function publish(items: Unit[], version: string, issues: string[]) {
     components: { schemas: {}, securitySchemes: schemes },
   };
   const publicSchemas = obj(obj(doc.components).schemas);
-  function refs(v: unknown) {
+  function refs(v: unknown, owner: string) {
     if (!v || typeof v !== "object") return;
+    owner = owners.get(v) ?? owner;
     const ref = str(obj(v).$ref);
     if (ref) {
-      if (!ref.startsWith("#/components/schemas/"))
-        throw Error("Resolve external reference before publication: " + ref);
+      if (!ref.startsWith("#/components/schemas/")) {
+        const error = Error(
+          "Resolve external reference before publication: " + ref,
+        );
+        if (!report) throw error;
+        report(error, owner, "Schemas");
+        return;
+      }
       const key = ref.slice(21);
       if (!Object.hasOwn(publicSchemas, key)) {
-        if (!Object.hasOwn(schemas, key)) throw Error("Missing schema: " + key);
+        // A missing local model affects that model only. Keep its reference and
+        // surface the problem through the shared diagnostics.
+        if (!Object.hasOwn(schemas, key)) return;
         publicSchemas[key] = schemas[key];
-        refs(schemas[key]);
+        refs(schemas[key], owner);
       }
     }
-    for (const value of Object.values(v)) refs(value);
+    for (const value of Object.values(v)) refs(value, owner);
   }
-  refs(doc);
+  refs(doc, c.id);
   if (!validTree(doc))
     throw Error("Publication is too large or contains unsafe keys.");
-  issues.push("Only published operations and referenced models are included.");
-  return { doc, interactive };
+
+  return { doc, interactive, included, operations, owners };
 }

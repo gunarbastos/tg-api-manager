@@ -4,7 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readEnvironment } from "./lib/config.mjs";
-import { run } from "./lib/process.mjs";
+import { capture, run } from "./lib/process.mjs";
+import {
+  windowsEnv,
+  windowsTarget,
+  verifyWindowsImports,
+} from "./release/windows-openssl.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const desktopRoot = path.join(repositoryRoot, "apps", "desktop");
@@ -16,13 +21,20 @@ async function main() {
     throw new Error("Usage: node tools/tauri.mjs <dev|build>");
   }
 
-  const environment = { ...process.env };
-  const local = (await access(environmentFile).then(
-    () => true,
-    () => false,
-  ))
-    ? await readEnvironment(environmentFile)
-    : {};
+  let environment = { ...process.env };
+  const flags = process.argv.slice(3);
+  const testEnv =
+    flags.includes("--debug") &&
+    flags.includes("smoke") &&
+    environment.TGAM_TEST_ENV;
+  const local = testEnv
+    ? await readEnvironment(testEnv)
+    : (await access(environmentFile).then(
+          () => true,
+          () => false,
+        ))
+      ? await readEnvironment(environmentFile)
+      : {};
   const config = {};
   environment.TGAM_DESKTOP_BUILD = "1";
   if (local.TGAM_ENV === "development" || command === "dev") {
@@ -40,8 +52,22 @@ async function main() {
     environment.TGAM_WEB_INTERNAL_PORT = port;
     config.build = { devUrl: `http://127.0.0.1:${port}` };
   }
-  const flags = process.argv.slice(3);
   const target = flags.indexOf("--target");
+  const windows =
+    process.platform === "linux" &&
+    command === "build" &&
+    flags.includes("cargo-xwin") &&
+    target >= 0 &&
+    flags[target + 1] === windowsTarget;
+  if (windows) {
+    // A dedicated MSVC Rust installation need not include wasm32.
+    await run("bash", ["tools/build-xsd.sh"], {
+      cwd: repositoryRoot,
+      env: environment,
+    });
+    environment = windowsEnv(repositoryRoot, environment);
+    environment.TGAM_XSD_PREBUILT = "1";
+  }
   await run(
     "cargo",
     [
@@ -94,6 +120,25 @@ async function main() {
       env: environment,
     },
   );
+  if (windows) {
+    const dir = path.resolve(
+      desktopRoot,
+      environment.CARGO_TARGET_DIR || "src-tauri/target",
+      windowsTarget,
+      flags.includes("--debug") ? "debug" : "release",
+    );
+    const mcp =
+      environment.TGAM_RELEASE === "1" ? "tgam-mcp.exe.bound" : "tgam-mcp.exe";
+    for (const name of ["tgam.exe", mcp]) {
+      const file = path.join(dir, name);
+      verifyWindowsImports(
+        file,
+        await capture("llvm-readobj", ["--coff-imports", file], {
+          env: environment,
+        }),
+      );
+    }
+  }
 }
 
 main().catch((error) => {

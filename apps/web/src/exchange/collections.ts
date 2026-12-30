@@ -1,19 +1,18 @@
+import { responseExample } from "./requestly";
 import { promote } from "./payload";
 import { editUrl, urlText } from "../../../../common/api/prepare";
-import { methods, field, type Settings } from "../../../../common/api/rest";
-import { blankOAuth } from "../../../../common/api/oauth";
+import { validMethod, field } from "../../../../common/api/rest";
+import { readOAuth } from "./oauth";
 import type { Unit, Example } from "../../../../common/api/interchange";
 import {
   append,
   unit,
-  uid,
   str,
   text,
   val,
   rows,
   list,
   obj,
-  json,
   reserved,
   type Obj,
   type Batch,
@@ -21,9 +20,24 @@ import {
 } from "./data";
 import { addScript } from "./convert";
 
-function variables(v: unknown, b: Batch) {
-  const fields = Array.isArray(v)
-    ? rows(v)
+function postmanVariables(v: unknown) {
+  const input = list(v);
+  return rows(v).map((row, i) => {
+    const source = obj(obj(input[i]).source),
+      meta = obj(source.postman);
+    if (
+      source.provider !== "postman" ||
+      (meta.type !== "local" && meta.type !== "cloud") ||
+      typeof meta.secretId !== "string"
+    )
+      return row;
+    row.secure = true;
+    return row;
+  });
+}
+function variables(v: unknown) {
+  return Array.isArray(v)
+    ? postmanVariables(v)
     : Object.entries(obj(v)).map(([key, entry]) => {
         const e = obj(entry);
         return {
@@ -40,15 +54,6 @@ function variables(v: unknown, b: Batch) {
           description: text(e.description),
         };
       });
-  return fields.map((f) => {
-    if (f.valueType === "secret") {
-      b.issues.push(
-        f.key + " · secret excluded. Configure a personal override.",
-      );
-      return { ...f, value: "", enabled: false };
-    }
-    return f;
-  });
 }
 function auth(u: Unit, input: unknown, b: Batch, opts: Options) {
   const raw = obj(input);
@@ -76,70 +81,21 @@ function auth(u: Unit, input: unknown, b: Batch, opts: Options) {
     a.query = str(r.in ?? r.addTo).toLowerCase() === "query";
   } else {
     if (mode.includes("oauth2")) {
-      const g = str(r.grant_type ?? r.grantType).toLowerCase();
-      const grant =
-        g.includes("pkce") &&
-        str(r.challengeAlgorithm).toLowerCase() !== "plain"
-          ? "Authorization Code (PKCE)"
-          : g.includes("client_credentials")
-            ? "Client Credentials"
-            : g.includes("device")
-              ? "Device Authorization"
-              : null;
-      if (grant) {
-        const name = str(r.tokenName, u.name + " OAuth");
-        const c: ReturnType<typeof blankOAuth> = {
-          ...blankOAuth(),
-          id: uid(),
-          name,
-          grant,
-          authorization: str(r.authUrl ?? r.authorizationUrl),
-          token: str(r.accessTokenUrl ?? r.tokenUrl),
-          device: str(r.deviceAuthorizationUrl),
-          scope: str(r.scope),
-        };
-        for (const k of ["web", "desktop"] as const) {
-          if (
-            ["Both", k === "web" ? "Web" : "Desktop"].includes(
-              opts.registration,
-            )
-          )
-            c[k].client = str(r.clientId);
-          if (
-            grant === "Client Credentials" ||
-            r.client_authentication === "header"
-          )
-            c[k].auth =
-              r.client_authentication === "body"
-                ? "client_secret_post"
-                : "client_secret_basic";
-        }
-        const cfg = append(b, unit("oauth", name, null, c.id));
-        cfg.oauth = c;
-        a.mode = "OAuth 2.0";
-        a.key = c.id;
-        b.issues.push(
-          name +
-            " · check registrations and provider settings. Grant and secret excluded.",
-        );
-        return;
-      }
+      readOAuth(
+        u,
+        b,
+        v === undefined ? raw : r,
+        opts.registration,
+        "oauth:" + u.id,
+      );
+      return;
     }
     a.mode = "No Auth";
-    (u.settings.book ??= {}).unsupportedAuth = json({
-      type: mode,
-      options: Object.fromEntries(
-        Object.entries(r).filter(
-          ([k]) =>
-            !/(secret|token$|password|credential|private|verifier)/i.test(k),
-        ),
-      ),
-    });
     b.issues.push(
       u.name +
         " · unsupported authorization " +
         mode +
-        ". Choose before sending.",
+        ". Imported as No Auth.",
     );
   }
 }
@@ -171,7 +127,7 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
       )[language],
       mode === "urlencoded" ? "application/x-www-form-urlencoded" : "",
     );
-  if (type) (s.book ??= {}).media = type;
+
   if (mode === "raw") {
     d.mode = type.includes("json")
       ? "JSON"
@@ -200,7 +156,6 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
       (!rq || media.toLowerCase().startsWith("multipart/form-data")) &&
       promote(clean, d);
     if (promoted) {
-      (s.book ??= {}).originalBody = clean;
       Object.assign(d, promoted);
       b.issues.push(
         u.name +
@@ -209,14 +164,13 @@ function body(u: Unit, r: Obj, rq: boolean, o: Options, b: Batch) {
           " definition converted. Review fields and reselect local files.",
       );
     } else {
-      (s.book ??= {}).unsupportedBody = clean;
       d.mode = "Text";
       d.body = clean;
       b.issues.push(
         u.name +
           " · unsupported " +
           mode +
-          " preserved. Defaults to raw text. File references are inert.",
+          " imported as text. File references are inert.",
       );
     }
   }
@@ -257,9 +211,9 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
         array(url.path, "/") +
         (url.hash ? "#" + str(url.hash) : "")
       : "");
-  const method = str(r.method, "GET").toUpperCase();
-  const m = methods.find((x) => x === method);
-  if (!m) {
+  const method = str(r.method, "GET");
+  const m = method;
+  if (!validMethod(m)) {
     b.issues.push(u.name + " · skipped unsupported method " + method);
     return false;
   }
@@ -277,22 +231,45 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
   const q = rq ? r.queryParams : url.query;
   if (Array.isArray(q)) {
     const params = rows(q);
+    // qryParams can be supplied independently of the address. A disabled
+    // row stays disabled even when an exporter also included it in the URL.
+    const pairs = d.params.filter((x) => x.raw !== "");
     const active = params.filter((x) => x.enabled);
+    const same = (
+      a: (typeof params)[number] | undefined,
+      b: (typeof params)[number],
+    ) => {
+      if (!a) return false;
+      if (a.key === b.key && a.value === b.value) return true;
+      // Requestly can repeat the URL's encoded pairs verbatim in qryParams.
+      // Only normalize when the URL corroborates the value. Keep the URL row
+      // (including its spelling) so the sender never escapes a percent twice.
+      if (a.raw === undefined) return false;
+      const at = a.raw.indexOf("=");
+      const key = at < 0 ? a.raw : a.raw.slice(0, at);
+      const value = at < 0 ? "" : a.raw.slice(at + 1);
+      return (
+        (a.key === b.key || key === b.key) &&
+        (a.value === b.value || value === b.value)
+      );
+    };
+    const complete =
+      pairs.length === params.length &&
+      params.every((x, i) => same(pairs[i], x));
     let idx = 0;
     const matched = params.map((x) => {
-      if (!x.enabled) return x;
-      const prev = d.params[idx++];
-      return prev &&
-        prev.key === x.key &&
-        prev.value === x.value &&
-        !!prev.bare === !!x.bare
-        ? { ...prev, description: x.description }
+      if (!complete && !x.enabled) return x;
+      const prev = pairs[idx++];
+      return prev && same(prev, x)
+        ? { ...prev, enabled: x.enabled, description: x.description }
         : x;
     });
     const structured = urlText({ ...d, params: matched });
     if (
-      raw &&
-      (d.params.length !== active.length || structured !== urlText(d))
+      pairs.length &&
+      active.length &&
+      !complete &&
+      (pairs.length !== active.length || structured !== urlText(d))
     ) {
       const rawRows = [...d.params];
       params.forEach((x, j) => {
@@ -307,7 +284,12 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
           rows: matched,
         });
       d.params = o.url === "Raw" ? rawRows : matched;
-    } else d.params = matched;
+    } else if (active.length || complete || !pairs.length) d.params = matched;
+    else
+      d.params = [
+        ...pairs.filter((p) => !params.some((x) => same(p, x))),
+        ...params,
+      ];
   }
   u.request = d;
   u.settings.headers =
@@ -327,37 +309,43 @@ function request(u: Unit, input: unknown, rq: boolean, o: Options, b: Batch) {
   body(u, r, rq, o, b);
   return true;
 }
-function scripts(
-  s: Settings,
-  events: unknown,
-  rq: boolean,
-  b: Batch,
-  o: Options,
-) {
+function scripts(u: Unit, events: unknown, rq: boolean, b: Batch) {
   for (const phase of ["pre", "post"] as const) {
-    const code = rq
-      ? str(obj(events)[phase === "pre" ? "preRequest" : "postResponse"])
-      : list(events)
-          .map(obj)
-          .filter((e) => e.listen === (phase === "pre" ? "prerequest" : "test"))
-          .map((e) => {
-            const v = obj(e.script).exec;
-            return str(
-              v,
-              list(v)
-                .map((l) => str(l))
-                .join("\n"),
-            );
-          })
-          .join("\n");
-    addScript(
-      s,
+    const key = phase === "pre" ? "preRequest" : "postResponse";
+    const entries = rq
+      ? [obj(events)[key]]
+      : list(events).filter(
+          (e) => obj(e).listen === (phase === "pre" ? "prerequest" : "test"),
+        );
+    const parts = entries
+      .map((entry) => {
+        const event = obj(entry),
+          script = obj(event.script);
+        const v = rq ? (event.code ?? entry) : script.exec;
+        return {
+          code: str(
+            v,
+            list(v)
+              .map((l) => str(l))
+              .join("\n"),
+          ),
+          enabled: ![event, script, ...(rq ? [obj(events)] : [])].some(
+            (x) =>
+              x.disabled === true ||
+              x.enabled === false ||
+              x.isEnabled === false,
+          ),
+        };
+      })
+      .filter((x) => x.code.trim());
+    const warnings = addScript(
+      u.settings,
       phase,
-      code,
       rq ? "Requestly" : "Postman",
-      b.issues,
-      o.privateWrites,
+      parts,
     );
+    for (const warning of warnings)
+      b.scriptIssues.push({ id: u.id, phase, ...warning });
   }
 }
 export function requestly11(input: Obj) {
@@ -387,10 +375,6 @@ function requestlyHttp(input: unknown, u: Unit, b: Batch): Obj {
       book.docs = [book.docs, str(p.key) + " — " + description]
         .filter(Boolean)
         .join("\n\n");
-      b.issues.push(
-        u.name +
-          " · long query parameter description moved to internal Markdown.",
-      );
       return { ...p, description: "" };
     });
   }
@@ -445,8 +429,24 @@ function requestlyAuth(input: unknown) {
   }
 }
 
-export function collection(input: Obj, b: Batch, o: Options) {
+export function collection(
+  input: Obj,
+  b: Batch,
+  o: Options,
+  uid: () => string,
+) {
   const info = obj(input.info);
+  // Keep duplicate source IDs addressable in review. The planner decides
+  // whether the records collide after resolving their actual parents.
+  const handles = new Set(b.items.map((i) => i.id));
+  function requestHandle(key: string) {
+    if (handles.has(key)) return uid();
+    handles.add(key);
+    return key;
+  }
+  function identify(u: Unit, format: string, id: unknown) {
+    if (typeof id === "string" && id.trim()) u.externalId = format + "-" + id;
+  }
   if (
     input._postman_variable_scope === "environment" ||
     input._postman_variable_scope === "globals" ||
@@ -460,10 +460,11 @@ export function collection(input: Obj, b: Batch, o: Options) {
           : "environment",
         str(input.name, "Environment"),
         null,
-        "postman:env:" + str(input.id, uid()),
+        "postman:env:" + (str(input.id).trim() || uid()),
       ),
     );
-    u.settings.variables = variables(input.values, b);
+    identify(u, "postman", input.id);
+    u.settings.variables = variables(input.values);
     return;
   }
   const modern = requestly11(input);
@@ -475,10 +476,11 @@ export function collection(input: Obj, b: Batch, o: Options) {
           env.isGlobal ? "workspace" : "environment",
           str(env.name, "Environment"),
           null,
-          "rq:" + str(env.id, uid()),
+          "rq:" + (str(env.id).trim() || uid()),
         ),
       );
-      u.settings.variables = variables(env.variables, b);
+      identify(u, "requestly", env.id);
+      u.settings.variables = variables(env.variables);
     }
     const records = list(input.records)
       .map(obj)
@@ -509,17 +511,17 @@ export function collection(input: Obj, b: Batch, o: Options) {
           : "request",
         str(r.name),
         parent,
-        "rq:" + str(r.id, uid()),
+        r.type === "collection"
+          ? "rq:" + (str(r.id).trim() || uid())
+          : requestHandle("rq:" + (str(r.id).trim() || uid())),
       );
+      identify(u, "requestly", r.id);
       u.description = text(r.description);
       if (modern && u.description.length > 4000) {
         (u.settings.book ??= {}).docs = u.description;
         u.description = "";
-        b.issues.push(
-          u.name + " · long description retained in internal Markdown.",
-        );
       }
-      u.settings.variables = variables(data.variables, b);
+      u.settings.variables = variables(data.variables);
       u.settings.headers = rows(data.headers);
       if (u.kind === "request") {
         if (
@@ -535,7 +537,7 @@ export function collection(input: Obj, b: Batch, o: Options) {
         requests.set(u.id, u);
       }
       auth(u, modern ? requestlyAuth(data.auth) : data.auth, b, o);
-      scripts(u.settings, data.scripts, true, b, o);
+      scripts(u, data.scripts, true, b);
       append(b, u);
     }
     // Examples may precede their owning request in a bulk export.
@@ -561,8 +563,10 @@ export function collection(input: Obj, b: Batch, o: Options) {
           )
         )
           continue;
+        const output = responseExample(data.response);
         ((owner.settings.book ??= {}).examples ??= []).push({
-          id: str(r.id, uid()),
+          ...(output ? { output } : {}),
+          id: str(r.id).trim() || uid(),
           name: sample.name,
           description: [text(r.description), sample.settings.book?.docs]
             .filter(Boolean)
@@ -572,12 +576,12 @@ export function collection(input: Obj, b: Batch, o: Options) {
         });
         if (
           data.scripts ||
-          data.response ||
+          (data.response && !output) ||
           (obj(data.auth).type && obj(data.auth).type !== "inherit")
         )
           b.issues.push(
             sample.name +
-              " · example retains request input only. Scripts, authorization and response omitted.",
+              " · Unsupported example scripts, authorization or response omitted.",
           );
       }
     return;
@@ -591,20 +595,27 @@ export function collection(input: Obj, b: Batch, o: Options) {
       !parent ? "collection" : Array.isArray(r.item) ? "folder" : "request",
       str(parent ? r.name : info.name),
       parent,
-      parent ? prefix + ":" + str(r.id, uid()) : prefix,
+      parent
+        ? requestHandle(prefix + ":" + (str(r.id).trim() || uid()))
+        : prefix,
+    );
+    identify(
+      u,
+      "postman",
+      parent ? (str(r.id).trim() ? r.id : r._postman_id) : info._postman_id,
     );
     u.description = text(
       parent ? (r.description ?? obj(r.request).description) : info.description,
     );
-    u.settings.variables = variables(r.variable, b);
+    u.settings.variables = variables(r.variable);
     if (u.kind === "request" && !request(u, r.request, false, o, b)) return;
     auth(u, r.auth ?? obj(r.request).auth, b, o);
-    scripts(u.settings, r.event, false, b, o);
+    scripts(u, r.event, false, b);
     for (const v of list(r.response).map(obj)) {
       const e: Example = {
         id: str(v.id, uid()),
         name: str(v.name, "Example"),
-        description: "",
+        description: text(v.description),
         publication: "None",
       };
       const temp = unit("request", e.name, null);

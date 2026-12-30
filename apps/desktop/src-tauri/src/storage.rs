@@ -40,6 +40,14 @@ impl Store {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| STORAGE)?;
         }
+        let secure = Self::connect_keyring();
+        Self::init(
+            Connection::open(dir.join("desktop.sqlite")).map_err(sql)?,
+            service,
+            secure,
+        )
+    }
+    fn connect_keyring() -> bool {
         #[cfg(target_os = "macos")]
         let secure = true; // Keychain access is checked on each operation.
         #[cfg(not(target_os = "macos"))]
@@ -54,13 +62,15 @@ impl Store {
             }
             secure
         };
-        Self::init(
-            Connection::open(dir.join("desktop.sqlite")).map_err(sql)?,
-            service,
-            secure,
-        )
+        secure
     }
-    fn init(db: Connection, service: String, secure: bool) -> Result<Self> {
+    pub fn retry_key(&mut self, server: &str, user: &str) -> Result<Aes256Gcm> {
+        if !self.secure {
+            self.secure = Self::connect_keyring();
+        }
+        self.key(server, user)
+    }
+    pub(crate) fn init(db: Connection, service: String, secure: bool) -> Result<Self> {
         db.execute_batch(
             "PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS servers(
@@ -74,6 +84,10 @@ impl Store {
               PRIMARY KEY(server,account,workspace,kind,record)
             );
             CREATE INDEX IF NOT EXISTS history_age ON records(server,account,kind,created);
+CREATE TRIGGER IF NOT EXISTS expire_bodies AFTER DELETE ON records
+ WHEN OLD.kind IN ('history','example') BEGIN
+ DELETE FROM records WHERE server=OLD.server AND account=OLD.account AND workspace=OLD.workspace AND kind='body' AND substr(record,1,length(OLD.record)+1)=OLD.record||':';
+ END;
             CREATE TRIGGER IF NOT EXISTS expire_summary AFTER DELETE ON records
             WHEN OLD.kind='history' BEGIN
               DELETE FROM records WHERE server=OLD.server AND account=OLD.account
@@ -257,8 +271,8 @@ impl Vault<'_> {
         );
         self.db
             .execute(
-                "INSERT OR REPLACE INTO records(server,account,workspace,kind,record,sealed)
-             VALUES(?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO records(server,account,workspace,kind,record,sealed,created)
+             VALUES(?,?,?,?,?,?,CASE WHEN ?4='npm' THEN unixepoch('subsec') ELSE unixepoch() END)",
                 params![self.server, self.user, w, k, r, sealed],
             )
             .map_err(sql)?;
@@ -286,6 +300,39 @@ impl Vault<'_> {
             .map_err(|_| "Local record authentication failed.")?;
         serde_json::from_slice(&plain).map_err(|_| STORAGE.into())
     }
+    pub fn package(&self, hash: &str) -> Result<Value> {
+        let value = self.get("", "npm", hash)?;
+        if !value.is_null() {
+            self.db.execute(
+                "UPDATE records SET created=unixepoch('subsec') WHERE server=? AND account=? AND kind='npm' AND record=?",
+                [self.server,self.user,hash],
+            ).map_err(sql)?;
+        }
+        Ok(value)
+    }
+    pub fn trim_packages(&self) -> Result<Value> {
+        let limit = self
+            .get("", "device", "budget")?
+            .as_i64()
+            .unwrap_or(64)
+            .min(1024)
+            << 20;
+        let mut total = 0;
+        let rows=self.db.prepare(
+            "SELECT record,length(sealed) FROM records WHERE server=? AND account=? AND kind='npm' ORDER BY created DESC,rowid DESC",
+        ).map_err(sql)?
+            .query_map([self.server,self.user],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?)))
+            .map_err(sql)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql)?;
+        for (key, n) in rows {
+            if total + n <= limit {
+                total += n;
+            } else {
+                self.db.execute("DELETE FROM records WHERE server=? AND account=? AND kind='npm' AND record=?",
+                  [self.server,self.user,&key]).map_err(sql)?;
+            }
+        }
+        Ok(json!(total))
+    }
     pub fn prune_oauth(&self, w: &str, valid: impl Fn(&str) -> bool) -> Result<()> {
         let records=self.db.prepare("SELECT record FROM records WHERE server=? AND account=? AND workspace=? AND kind='oauth'").map_err(sql)?
            .query_map([self.server,self.user,w],|row|row.get::<_,String>(0)).map_err(sql)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql)?;
@@ -304,8 +351,8 @@ impl Vault<'_> {
                 "DELETE FROM records WHERE rowid IN (
                SELECT id FROM (
                  SELECT rowid AS id,created,row_number() OVER ordered AS n,
-                        sum(length(sealed)) OVER ordered AS size
-                 FROM records WHERE server=? AND account=? AND kind='history'
+                        sum(length(sealed)+coalesce((SELECT sum(length(b.sealed)) FROM records b WHERE b.server=r.server AND b.account=r.account AND b.workspace=r.workspace AND b.kind='body' AND substr(b.record,1,length(r.record)+1)=r.record||':'),0)) OVER ordered AS size
+ FROM records r WHERE server=? AND account=? AND kind IN ('history','example')
                  WINDOW ordered AS (ORDER BY created DESC,rowid DESC)
                ) WHERE n>? OR size>? OR created<unixepoch()-?
              )",
@@ -323,15 +370,93 @@ impl Vault<'_> {
     // Listing history must not decrypt hundreds of MiB of response bodies.
     fn summary(r: &str, v: &Value) -> Value {
         json!({"id":r,"mcp":v["mcp"],"method":v["item"]["request"]["method"],"name":v["item"]["name"],
-               "time":v["time"],"status":v["result"]["status"]})
+               "time":v["time"],"status":v["result"]["status"],"cancelled":v["cancelled"]==true,"skipped":v["skipped"]==true,"executionFailed":v["executionFailed"]==true})
     }
-    pub fn append(&self, w: &str, v: &Value, p: &Value) -> Result<()> {
+    pub fn append(
+        &self,
+        w: &str,
+        v: &Value,
+        p: &Value,
+        transfer: Option<&crate::payload::Shared>,
+        example: Option<&str>,
+    ) -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::io::{Read, Seek};
         let tx = self.db.unchecked_transaction().map_err(sql)?;
-        let record = id();
-        self.put(w, "history", &record, v)?;
-        self.put(w, "summary", &record, &Self::summary(&record, v))?;
+        let record = example.map(|e| format!("example-{e}")).unwrap_or_else(id);
+        let mut entry = v.clone();
+        if let Some(job) = transfer {
+            let mut j = job.lock().unwrap();
+            for dir in ["response", "request"] {
+                let file = if dir == "request" {
+                    if example.is_some() {
+                        continue;
+                    }
+                    j.input.as_mut()
+                } else {
+                    j.output.as_mut()
+                };
+                if let Some(file) = file {
+                    file.rewind().map_err(|_| STORAGE)?;
+                    let mut chunk = vec![0; 1024 * 1024];
+                    let mut i = 0;
+                    loop {
+                        let n = file.read(&mut chunk).map_err(|_| STORAGE)?;
+                        if n == 0 {
+                            break;
+                        }
+                        self.put(
+                            w,
+                            "body",
+                            &format!("{record}:{dir}:{i}"),
+                            &json!(STANDARD.encode(&chunk[..n])),
+                        )?;
+                        i += 1;
+                    }
+                    if example.is_none() {
+                        entry["result"]["retained"][dir] = json!(record);
+                    }
+                }
+            }
+        }
+        if example.is_some() {
+            self.put(w, "example", &record, &json!(true))?;
+        } else {
+            self.put(w, "history", &record, &entry)?;
+            self.put(w, "summary", &record, &Self::summary(&record, v))?;
+        }
         self.prune(p)?;
         tx.commit().map_err(sql)
+    }
+    pub fn save_body(&self, w: &str, r: &str, dir: &str, file: &Path) -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::io::Write;
+        if !matches!(dir, "request" | "response")
+            || r.contains(':')
+            || self
+                .get(
+                    w,
+                    if r.starts_with("example-") {
+                        "example"
+                    } else {
+                        "history"
+                    },
+                    r,
+                )?
+                .is_null()
+        {
+            return Err("Local attachment unavailable.".into());
+        }
+        let mut out = std::fs::File::create(file).map_err(|_| STORAGE)?;
+        for i in 0.. {
+            let value = self.get(w, "body", &format!("{r}:{dir}:{i}"))?;
+            let Some(s) = value.as_str() else {
+                break;
+            };
+            out.write_all(&STANDARD.decode(s).map_err(|_| STORAGE)?)
+                .map_err(|_| STORAGE)?;
+        }
+        Ok(())
     }
     pub fn history(&self, w: &str) -> Result<Value> {
         let mut out = vec![];
@@ -371,6 +496,26 @@ impl Vault<'_> {
 mod tests {
     use super::*;
     #[test]
+    fn history_keeps_execution_and_http_outcomes_separate() {
+        let failed = Vault::summary(
+            "1",
+            &json!({"result":{"status":200}, "executionFailed":true,"failure":"private"}),
+        );
+        assert_eq!(failed["status"], 200);
+        assert_eq!(failed["executionFailed"], true);
+        assert!(failed.get("failure").is_none());
+        let cancelled = Vault::summary("2", &json!({"cancelled":true}));
+        assert_eq!(cancelled["cancelled"], true);
+        assert!(cancelled["status"].is_null());
+        let old = Vault::summary("3", &json!({"result":{"status":404}}));
+        assert_eq!(old["cancelled"], false);
+        assert_eq!(old["executionFailed"], false);
+        assert_eq!(old["skipped"], false);
+        let skipped = Vault::summary("4", &json!({"skipped":true}));
+        assert_eq!(skipped["skipped"], true);
+        assert_eq!(skipped["executionFailed"], false);
+    }
+    #[test]
     fn encrypted_records_are_bound_and_retention_excludes_drafts() {
         let store =
             Store::init(Connection::open_in_memory().unwrap(), "test".into(), false).unwrap();
@@ -393,19 +538,86 @@ mod tests {
                 v.put("w", k, r, &json!("secret")).unwrap();
             }
         }
+        v.put("", "npm", "hash", &json!("verified")).unwrap();
+        assert_eq!(v.package("hash").unwrap(), "verified");
+        assert!(v.trim_packages().unwrap().as_u64().unwrap() > 8);
+        v.put("", "device", "budget", &json!(0)).unwrap();
+        assert_eq!(v.trim_packages().unwrap(), 0);
+        assert!(v.package("hash").unwrap().is_null());
         let mut bytes = Vec::new();
         let password = "correct horse battery staple";
-        crate::backup::write(&v, "https://test", password, &mut bytes).unwrap();
+        crate::backup::write(
+            &v,
+            "https://test",
+            password,
+            &serde_json::Value::Null,
+            &mut bytes,
+        )
+        .unwrap();
         v.put("w", "draft", "1", &json!("new")).unwrap();
         assert!(
-            crate::backup::restore(&v, "https://test", password, &bytes[..bytes.len() - 1])
-                .is_err()
+            crate::backup::restore(
+                &v,
+                "https://test",
+                password,
+                &serde_json::Value::Null,
+                &bytes[..bytes.len() - 1]
+            )
+            .is_err()
         );
         assert_eq!(v.get("w", "draft", "1").unwrap(), "new");
-        crate::backup::restore(&v, "https://test", password, &bytes[..]).unwrap();
+        crate::backup::restore(
+            &v,
+            "https://test",
+            password,
+            &json!({"drafts":false}),
+            &bytes[..],
+        )
+        .unwrap();
+        assert_eq!(v.get("w", "draft", "1").unwrap(), "new");
+
+        crate::backup::restore(
+            &v,
+            "https://test",
+            password,
+            &serde_json::Value::Null,
+            &bytes[..],
+        )
+        .unwrap();
         v.prune(&json!({"entries":1})).unwrap();
         assert_eq!(v.history("w").unwrap().as_array().unwrap().len(), 1);
         assert_eq!(v.get("w", "draft", "1").unwrap(), "secret");
+        let job = crate::payload::preview(&json!({"body":""})).unwrap();
+        {
+            let mut transfer = job.lock().unwrap();
+            transfer.start().unwrap();
+            transfer.receive(&[0, 255, 1], 3).unwrap();
+        }
+        v.append(
+            "w",
+            &Value::Null,
+            &json!({"entries":1}),
+            Some(&job),
+            Some("sample"),
+        )
+        .unwrap();
+        assert_eq!(
+            v.get("w", "body", "example-sample:response:0").unwrap(),
+            "AP8B"
+        );
+        v.append(
+            "w",
+            &json!({"result":{"status":200}}),
+            &json!({"entries":1}),
+            Some(&job),
+            None,
+        )
+        .unwrap();
+        assert!(
+            v.get("w", "body", "example-sample:response:0")
+                .unwrap()
+                .is_null()
+        );
         v.prune_oauth("w", |r| r == "1").unwrap();
         assert_eq!(v.get("w", "oauth", "1").unwrap(), "secret");
         assert!(v.get("w", "oauth", "2").unwrap().is_null());

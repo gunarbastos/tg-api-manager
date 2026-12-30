@@ -26,7 +26,7 @@ struct Bus {
 }
 pub struct Bridge {
     bus: Arc<Bus>,
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     _lock: File,
     pub epoch: Value,
 }
@@ -34,22 +34,29 @@ impl Drop for Bridge {
     fn drop(&mut self) {
         self.bus.stop.store(true, Ordering::Release);
         self.bus.replies.lock().unwrap().clear();
-        let _ = fs::remove_file(&self.path);
+        for path in &self.paths {
+            let _ = fs::remove_file(path);
+        }
     }
+}
+fn configure_stream(stream: &TcpStream) -> std::io::Result<()> {
+    // Winsock inherits nonblocking mode from the listener. Only accept polls.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))
 }
 fn serve(
     mut stream: TcpStream,
     window: &WebviewWindow,
     bus: &Bus,
-    session: &Value,
+    sessions: &[Value],
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    configure_stream(&stream)?;
     let mut key = [0; 64];
     stream.read_exact(&mut key)?;
-    if key != text(session, "key").as_bytes() {
+    let Some(session) = sessions.iter().find(|s| key == text(s, "key").as_bytes()) else {
         return Ok(());
-    }
+    };
     stream.write_all(text(session, "proof").as_bytes())?;
     let mut bytes = Vec::new();
     BufReader::new((&stream).take(9 * 1024 * 1024)).read_until(b'\n', &mut bytes)?;
@@ -63,6 +70,7 @@ fn serve(
     }
     let key = id();
     msg["id"] = json!(key);
+    msg["registration"] = session["registration"].clone();
     msg["epoch"] = session["epoch"].clone();
     let (tx, rx) = mpsc::channel();
     stream.set_read_timeout(Some(Duration::from_millis(20)))?;
@@ -132,15 +140,35 @@ impl Bridge {
             .map_err(|_| "MCP is active in another TGAM window. Disable it there first.")?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let session = json!({"bridge":1,"port":listener.local_addr().map_err(|e|e.to_string())?.port(),"key":id(),"proof":id(),"tools":data["tools"],"epoch":data["epoch"]});
-        let _ = fs::remove_file(&path);
-        let mut f = private_file(&path).map_err(|e| e.to_string())?;
-        f.write_all(session.to_string().as_bytes())
-            .map_err(|e| e.to_string())?;
+        let mut sessions = vec![];
+        let mut paths = vec![];
+        for name in ["", "claude", "codex", "antigravity"] {
+            let file = if name.is_empty() {
+                path.clone()
+            } else {
+                path.with_file_name(format!("mcp-{name}.json"))
+            };
+            let tools = if name.is_empty() {
+                &data["tools"]
+            } else {
+                &data["registrations"][name]
+            };
+            let _ = fs::remove_file(&file);
+            if !tools.is_array() {
+                continue;
+            }
+            let session = json!({"bridge":1,"port":listener.local_addr().map_err(|e|e.to_string())?.port(),"key":id(),"proof":id(),"tools":tools,"epoch":data["epoch"],"registration":name});
+            let mut f = private_file(&file).map_err(|e| e.to_string())?;
+            f.write_all(session.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+            paths.push(file);
+            sessions.push(session);
+        }
+        let session = Arc::new(sessions);
         let bus = Arc::new(Bus::default());
         let handle = Self {
             bus: bus.clone(),
-            path,
+            paths,
             _lock: file,
             epoch: data["epoch"].clone(),
         };
@@ -197,6 +225,27 @@ pub fn spend() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accepted_stream_waits_for_the_call_after_proof() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        // Reproduce the Windows socket state on every platform.
+        stream.set_nonblocking(true).unwrap();
+        configure_stream(&stream).unwrap();
+        let sender = thread::spawn(move || {
+            let mut proof = [0; 64];
+            client.read_exact(&mut proof).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            client.write_all(b"call\n").unwrap();
+        });
+        stream.write_all(&[0; 64]).unwrap();
+        let mut call = String::new();
+        BufReader::new(stream).read_line(&mut call).unwrap();
+        sender.join().unwrap();
+        assert_eq!(call, "call\n");
+    }
+
     #[test]
     fn budget_is_shared_and_manual_calls_are_exempt() {
         let b = Budget::default();

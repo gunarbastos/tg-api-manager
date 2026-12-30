@@ -1,8 +1,9 @@
-import { parse } from "acorn";
+import { notice } from "../i18n";
+import { parse, type AnyNode } from "acorn";
 import { parseDocument } from "yaml";
 import { jsonComments } from "../../../../common/api/json";
 import type { Phase } from "../../../../common/api/rest";
-import type { Variables } from "./assist";
+import { matchesReference, type Variables } from "./assist";
 import type { Diagnostic } from "@codemirror/lint";
 import { options } from "./options";
 export const languages = [
@@ -24,6 +25,33 @@ export function detect(type: string, text = "") {
   if (t.includes("x-www-form-urlencoded")) return "Form";
   if (!t && /^\s*[[{]/.test(text)) return "JSON";
   return "Text";
+}
+// A declared text format takes precedence over the contents. Sniff only
+// complete JSON or an unambiguous markup signature when the MIME is unknown.
+export function responseLanguage(type: string, body: string, hasBytes = false) {
+  const mime = type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (hasBytes && /\0|\uFFFD/.test(body)) return "Hex";
+  const known = detect(mime);
+  if (known !== "Text") return known;
+  if (mime.startsWith("text/")) return "Text";
+  if (
+    hasBytes &&
+    /^(?:(?:image|audio|video|font)\/|application\/(?:octet-stream|pdf|zip|gzip|wasm)$)/.test(
+      mime,
+    )
+  )
+    return "Hex";
+  if (/^\s*[[{]/.test(body)) {
+    try {
+      JSON.parse(body);
+      return "JSON";
+    } catch {
+      return undefined;
+    }
+  }
+  if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(body)) return "HTML";
+  if (/^\s*<\?xml\s/i.test(body)) return "XML";
+  return undefined;
 }
 export function checkedJson(text: string, comments = true) {
   const scan = jsonComments(text);
@@ -129,6 +157,51 @@ export function alignTable(s: string) {
       .join("\n") + (s.endsWith("\n") ? "\n" : "")
   );
 }
+// Resolve only literal imports. Computed names are evaluated by the guest.
+export function libraryReferences(root: AnyNode, vars: Variables) {
+  const pending: AnyNode[] = [root];
+  const refs = [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node) break;
+    if (
+      node.type === "CallExpression" &&
+      node.callee.type === "MemberExpression" &&
+      node.callee.object.type === "Identifier" &&
+      node.callee.object.name === "tgam" &&
+      !node.callee.computed &&
+      node.callee.property.type === "Identifier" &&
+      node.callee.property.name === "library"
+    ) {
+      const [key, scope] = node.arguments;
+      if (
+        key?.type === "Literal" &&
+        typeof key.value === "string" &&
+        (!scope ||
+          (scope.type === "Literal" && typeof scope.value === "string"))
+      ) {
+        const name = key.value;
+        const target = scope?.value;
+        const library = vars.libraries.find(
+          (lib) =>
+            lib.name === name &&
+            (target === undefined || target === lib.id || target === lib.kind),
+        );
+        refs.push({ name, library, start: node.start, end: node.end });
+      }
+    }
+    for (const child of Object.values(node).flat() as unknown[]) {
+      if (
+        child &&
+        typeof child === "object" &&
+        "type" in child &&
+        "start" in child
+      )
+        pending.push(child as AnyNode);
+    }
+  }
+  return refs;
+}
 export function diagnostics(
   text: string,
   lang: string,
@@ -154,7 +227,7 @@ export function diagnostics(
         from,
         to: Math.min(text.length, from + length),
         severity,
-        message,
+        message: notice(message),
       });
   };
   let template = text;
@@ -177,13 +250,24 @@ export function diagnostics(
         }
       }
     } else if (lang === "JavaScript") {
-      parse(text, {
+      const root = parse(text, {
         ecmaVersion: "latest",
         allowReturnOutsideFunction: !!phase,
+        allowAwaitOutsideFunction: !!phase,
       });
+      if (vars && "libraries" in vars && text.includes("library")) {
+        for (const ref of libraryReferences(root, vars))
+          if (!ref.library)
+            push(
+              ref.start,
+              "Unresolved script library",
+              "warning",
+              ref.end - ref.start,
+            );
+      }
       if (phase) {
         for (const m of text.matchAll(
-          /\btgam\.response\.|\btgam\.request\.(?:method\s*=(?!=)|(?:headers|body|params)\.(?:set\w*|append|delete|clear)\()|\b(?:fetch|setTimeout|require|setInterval)\s*\(|\b(?:window|document|process)\./g,
+          /\btgam\.response\.|\btgam\.request\.(?:method\s*=(?!=)|(?:headers|body|params)\.(?:set\w*|append|delete|clear)\()|\b(?:fetch|require)\s*\(|\b(?:window|document|process)\./g,
         )) {
           const x = m[0];
           if (x.startsWith("tgam.response")) {
@@ -242,7 +326,7 @@ export function diagnostics(
   if (vars)
     for (const m of template.matchAll(/\{\{([^{}]+)\}\}/g)) {
       const name = m[1]?.trim(),
-        matches = vars.filter((v) => v.key === name),
+        matches = matchesReference(vars, name),
         active = matches.filter((v) => !v.disabled);
       if (!active.length)
         push(

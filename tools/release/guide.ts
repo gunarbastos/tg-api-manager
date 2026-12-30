@@ -1,17 +1,13 @@
 // Loaded as a classic script, including when opened directly from disk.
-const langLink = document.querySelector<HTMLAnchorElement>("#language");
-if (langLink) {
-  const target = langLink.href;
-  function update() {
-    if (langLink) langLink.href = target + location.hash;
-  }
+for (const link of document.querySelectorAll<HTMLAnchorElement>(
+  "#language a",
+)) {
+  const target = link.href;
+  const update = () => {
+    link.href = target + location.hash;
+  };
   update();
   window.addEventListener("hashchange", update);
-  try {
-    localStorage.setItem("tgam-help-language", document.documentElement.lang);
-  } catch {
-    /* file URLs may disable storage */
-  }
 }
 const search = document.querySelector("input"),
   output = document.querySelector("output");
@@ -41,7 +37,9 @@ search?.addEventListener("input", () => {
     output.textContent =
       document.documentElement.lang === "pt-BR"
         ? "Sem resultados"
-        : "No results";
+        : document.documentElement.lang === "ja-JP"
+          ? "該当する結果はありません"
+          : "No results";
 });
 for (const button of document.querySelectorAll("pre button"))
   button.addEventListener("click", () => {

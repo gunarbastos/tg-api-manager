@@ -42,7 +42,7 @@ async function loadKey(directory: string, db: PoolClient) {
     if (
       (
         await db.query(
-          "SELECT 1 FROM tgam_metadata WHERE key='master_digest' UNION ALL SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM oauth_private UNION ALL SELECT 1 FROM users WHERE factor IS NOT NULL UNION ALL SELECT 1 FROM providers LIMIT 1",
+          "SELECT 1 FROM tgam_metadata WHERE key='master_digest' UNION ALL SELECT 1 FROM personal_values UNION ALL SELECT 1 FROM personal_environments UNION ALL SELECT 1 FROM oauth_private UNION ALL SELECT 1 FROM users WHERE factor IS NOT NULL UNION ALL SELECT 1 FROM providers LIMIT 1",
         )
       ).rowCount
     )
@@ -58,7 +58,12 @@ interface Personal {
   value: string;
   revision: number;
 }
-function associated(w: string, user: string, env: string | null, key: string) {
+export function associated(
+  w: string,
+  user: string,
+  env: string | null,
+  key: string,
+) {
   return Buffer.from(
     JSON.stringify([w, user, env?.toLowerCase() ?? null, key]),
   );
@@ -88,21 +93,13 @@ export async function storeValue(
       !uuid.test(env) ||
       !(
         await db.query(
-          "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind='environment'",
-          [w, env],
+          "SELECT 1 FROM rest_items WHERE workspace_id=$1 AND id=$2 AND kind='environment' UNION ALL SELECT 1 FROM personal_environments WHERE workspace_id=$1 AND id=$2 AND user_id=$3 AND scope IS NOT NULL",
+          [w, env, user],
         )
       ).rowCount)
   )
     unavailable();
-  const nonce = randomBytes(12),
-    cipher = createCipheriv("aes-256-gcm", master, nonce);
-  cipher.setAAD(associated(w, user, env, key));
-  const sealed = Buffer.concat([
-    nonce,
-    cipher.update(value, "utf8"),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]);
+  const sealed = sealPersonal(master, associated(w, user, env, key), value);
   const params = [w, user, env, key, sealed];
   const result =
     revision === 0
@@ -122,7 +119,9 @@ export async function readValues(
   w: string,
   user: string,
   environment: string | null,
+  changes: PersonalChange[] = [],
 ) {
+  validateOverrides(changes, environment);
   const { rows } = await db.query<{
     key: string;
     environment: string | null;
@@ -131,20 +130,138 @@ export async function readValues(
     "SELECT key,environment,sealed FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND (environment IS NULL OR environment=$3) ORDER BY environment NULLS FIRST",
     [w, user, environment],
   );
-  return rows.map(({ sealed, environment: env, key }) => {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
+  const output: ReturnType<typeof field>[] = [];
+  for (const scope of new Set([null, environment?.toLowerCase() ?? null])) {
+    const edits = changes.filter((c) => c.environment === scope);
+    for (const { sealed, environment: env, key } of rows) {
+      if (env !== scope || edits.some((c) => c.key === key)) continue;
+      output.push(
+        field(key, openPersonal(master, associated(w, user, env, key), sealed)),
+      );
+    }
+    for (const { key, value } of edits)
+      if (value !== null) output.push(field(key, value));
+  }
+  return output;
+}
+
+export function sealPersonal(master: Buffer, aad: Buffer, value: string) {
+  const nonce = randomBytes(12),
+    cipher = createCipheriv("aes-256-gcm", master, nonce);
+  cipher.setAAD(aad);
+  return Buffer.concat([
+    nonce,
+    cipher.update(value, "utf8"),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+}
+export function openPersonal(master: Buffer, aad: Buffer, sealed: Buffer) {
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    master,
+    sealed.subarray(0, 12),
+  );
+  decipher.setAAD(aad);
+  decipher.setAuthTag(sealed.subarray(-16));
+  return Buffer.concat([
+    decipher.update(sealed.subarray(12, -16)),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+export async function renameOverrides(
+  db: PoolClient,
+  master: Buffer,
+  w: string,
+  environment: string | null,
+  from: string,
+  to: string,
+  keepOriginal: boolean,
+) {
+  const { rows } = await db.query<{
+    id: string;
+    user_id: string;
+    environment: string | null;
+    sealed: Buffer;
+  }>(
+    "SELECT id,user_id,environment,sealed FROM personal_values WHERE workspace_id=$1 AND key=$2 AND ($3::uuid IS NULL OR environment=$3) FOR UPDATE",
+    [w, from, environment],
+  );
+  for (const row of rows) {
+    const { user_id: user, environment: env } = row;
+    const value = openPersonal(
       master,
-      sealed.subarray(0, 12),
+      associated(w, user, env, from),
+      row.sealed,
     );
-    decipher.setAAD(associated(w, user, env, key));
-    decipher.setAuthTag(sealed.subarray(-16));
-    return field(
-      key,
-      Buffer.concat([
-        decipher.update(sealed.subarray(12, -16)),
-        decipher.final(),
-      ]).toString("utf8"),
+    const sealed = sealPersonal(master, associated(w, user, env, to), value);
+    const result = await db.query(
+      "INSERT INTO personal_values(workspace_id,user_id,environment,key,sealed,revision) SELECT workspace_id,user_id,environment,$2,$3,revision FROM personal_values WHERE id=$1 ON CONFLICT DO NOTHING",
+      [row.id, to, sealed],
     );
-  });
+    if (!result.rowCount)
+      throw new Problem(
+        "A personal override already exists for the new name.",
+        409,
+      );
+    if (!keepOriginal)
+      await db.query("DELETE FROM personal_values WHERE id=$1", [row.id]);
+  }
+}
+
+import type { PersonalChange } from "../../../common/api/script-personal.js";
+export function validateOverrides(
+  changes: PersonalChange[],
+  environment: string | null,
+) {
+  if (
+    !Array.isArray(changes) ||
+    changes.length > 500 ||
+    (environment !== null &&
+      (typeof environment !== "string" || !uuid.test(environment)))
+  )
+    throw new Problem("Invalid override scope.");
+  const seen = new Set<string>();
+  for (const row of changes) {
+    if (
+      Object.is(row, null) ||
+      !isText(row.key, 256) ||
+      !row.key ||
+      row.key !== row.key.trim() ||
+      (row.environment !== null && row.environment !== environment) ||
+      !Number.isInteger(row.revision) ||
+      row.revision < 0 ||
+      row.revision > 2147483647 ||
+      (row.value === null ? row.revision === 0 : !isText(row.value, 65536))
+    )
+      throw new Problem("Invalid personal override.");
+    const id = JSON.stringify([row.environment, row.key]);
+    if (seen.has(id)) throw new Problem("Duplicate personal override.");
+    seen.add(id);
+  }
+}
+export async function commitOverrides(
+  db: PoolClient,
+  master: Buffer,
+  w: string,
+  user: string,
+  changes: PersonalChange[],
+  environment: string | null,
+) {
+  validateOverrides(changes, environment);
+  for (const change of changes) {
+    const { value, key, revision } = change;
+    if (value !== null)
+      await storeValue(db, master, w, user, { ...change, value });
+    else if (
+      !(
+        await db.query(
+          "DELETE FROM personal_values WHERE workspace_id=$1 AND user_id=$2 AND environment IS NOT DISTINCT FROM $3 AND key=$4 AND revision=$5",
+          [w, user, change.environment, key, revision],
+        )
+      ).rowCount
+    )
+      conflict();
+  }
 }

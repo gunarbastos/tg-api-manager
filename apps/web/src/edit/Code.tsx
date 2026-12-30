@@ -1,3 +1,6 @@
+import { Snippets } from "./Snippets";
+import { tr, formatNumber, labelText, useLanguages } from "../i18n";
+import { copyText, toast } from "../feedback";
 import {
   useContext,
   useLayoutEffect,
@@ -11,6 +14,7 @@ import {
   EditorSelection,
   type StateCommand,
 } from "@codemirror/state";
+import { MoveToVault } from "./MoveToVault";
 import { EditorView, type Command } from "@codemirror/view";
 import * as cmds from "@codemirror/commands";
 import { foldCode, unfoldCode } from "@codemirror/language";
@@ -79,6 +83,9 @@ const commands: Record<string, Command | StateCommand> = {
   Reindent: cmds.indentSelection,
 };
 export function Code(p: Props) {
+  const {
+    effective: { applicationLanguage, scriptingLanguage },
+  } = useLanguages();
   const scope = useContext(Scope),
     host = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null);
@@ -92,7 +99,7 @@ export function Code(p: Props) {
   const [wrap, setWrap] = useState<boolean>(),
     [expanded, expand] = useState(false),
     [message, report] = useState(""),
-    [status, show] = useState(""),
+    [status, show] = useState({ line: 1, column: 1, selected: 0 }),
     [menu, open] = useState(false),
     [count, issues] = useState(0),
     [off, suspend] = useState(false),
@@ -137,21 +144,12 @@ export function Code(p: Props) {
         return true;
       }
       if (key === "Copy") {
-        void navigator.clipboard
-          .writeText(
-            doc.text.slice(
-              sourceOffset(doc.text, sel.from),
-              sourceOffset(doc.text, sel.to),
-            ) || doc.text,
-          )
-          .then(
-            () => {
-              report("Copied");
-            },
-            () => {
-              report("Copy failed");
-            },
-          );
+        void copyText(
+          doc.text.slice(
+            sourceOffset(doc.text, sel.from),
+            sourceOffset(doc.text, sel.to),
+          ) || doc.text,
+        );
         return true;
       }
       if (key === "Undo" || key === "Redo") {
@@ -184,7 +182,7 @@ export function Code(p: Props) {
           }
           if (sel.empty) v.dispatch({ selection: { anchor: 0, head: to } });
           cmds.indentSelection(v);
-        } else report("No safe formatter for this language.");
+        } else toast(tr("No safe formatter for this language."));
         return true;
       }
       if (
@@ -211,7 +209,7 @@ export function Code(p: Props) {
       custom(key);
       return true;
     } catch (e) {
-      report(e instanceof Error ? e.message : "Cannot format safely");
+      toast(e instanceof Error ? e.message : tr("Cannot format safely"));
       return true;
     }
   };
@@ -228,7 +226,13 @@ export function Code(p: Props) {
   useLayoutEffect(() => {
     if (!host.current) return;
     const vars =
-      (phase || template) && client && tab ? variables(client, tab) : null;
+      (phase || template) && client && tab
+        ? variables(
+            client,
+            tab,
+            phase ? scriptingLanguage : applicationLanguage,
+          )
+        : null;
     const unit = getIndent(doc.text),
       read = readonly || locked;
     const at = (p: number) => viewOffset(doc.text, p);
@@ -256,7 +260,20 @@ export function Code(p: Props) {
             live,
             unit,
             (s, v) => runCommand(s, v),
-            (id) => client?.run(() => client.open(id)),
+            (id, library) =>
+              client?.run(async () => {
+                if (!library) {
+                  await client.open(id);
+                  return;
+                }
+                const target =
+                  tab?.item.id === id ? tab : await client.tabFor(id);
+                client.patch(target, {
+                  pane: "Scripts",
+                  scriptLibrary: JSON.stringify([id, library]),
+                });
+                client.focus(target);
+              }),
           ),
           EditorView.updateListener.of((u) => {
             const main = u.state.selection.main;
@@ -293,21 +310,17 @@ export function Code(p: Props) {
                 sourceOffset(next, main.head),
               ];
             const row = u.state.doc.lineAt(main.head);
-            show(
-              "Ln " +
-                String(row.number) +
-                ", Col " +
-                String(main.head - row.from + 1) +
-                (main.empty
-                  ? ""
-                  : " · " + String(main.to - main.from) + " selected"),
-            );
+            show({
+              line: row.number,
+              column: main.head - row.from + 1,
+              selected: main.to - main.from,
+            });
             issues(diagnosticCount(u.state));
             if (phase && u.docChanged) {
               const call = /\b(tgam(?:\.\w+)+)\([^)]*$/.exec(
                 u.state.sliceDoc(Math.max(0, main.head - 200), main.head),
               );
-              report(call ? help(call[1] ?? "") : "");
+              report(call?.[1] ?? "");
             }
           }),
         ],
@@ -329,6 +342,8 @@ export function Code(p: Props) {
     };
   }, [
     doc,
+    applicationLanguage,
+    scriptingLanguage,
     client,
     tab,
     env,
@@ -383,7 +398,7 @@ export function Code(p: Props) {
         }
       }}
     >
-      {s}
+      {labelText(s)}
     </button>
   );
   return (
@@ -408,7 +423,30 @@ export function Code(p: Props) {
     >
       <div className="code-host" ref={host} />
       <div className="source-status">
-        <span>{status || "Ln 1, Col 1"}</span>
+        {status.selected > 0 && (phase || template) && !readonly && !locked && (
+          <MoveToVault
+            selection={() => {
+              const v = editor.current;
+              if (!v) return;
+              const { from, to } = v.state.selection.main;
+              return {
+                text: v.state.sliceDoc(from, to),
+                replace: (insert) => {
+                  v.dispatch({ changes: { from, to, insert } });
+                },
+              };
+            }}
+          />
+        )}
+        {phase && client && !readonly && !locked && (
+          <Snippets client={client} phase={phase} editor={editor} />
+        )}
+        <span>
+          {tr("Ln")} {formatNumber(status.line)}
+          {tr(", Col")} {formatNumber(status.column)}
+          {status.selected > 0 &&
+            " · " + formatNumber(status.selected) + " " + tr("selected")}
+        </span>
         {big && (
           <button
             type="button"
@@ -416,7 +454,7 @@ export function Code(p: Props) {
               force(!retry);
             }}
           >
-            {retry ? "Reduce" : "Reduced assistance · Retry"}
+            {retry ? tr("Reduce") : tr("Reduced assistance · Retry")}
           </button>
         )}
         {count > 0 && (
@@ -426,29 +464,34 @@ export function Code(p: Props) {
               if (editor.current) openLintPanel(editor.current);
             }}
           >
-            ⚠ {count}
+            ⚠ {formatNumber(count)}
           </button>
         )}
         {p.fixed || phase ? (
-          <small>{lang}</small>
+          <small>{labelText(lang)}</small>
         ) : (
           <select
-            aria-label={label + " language"}
+            aria-label={label + " " + tr("language")}
             value={override}
             onChange={(e) => {
               choose(e.target.value);
             }}
           >
-            <option value="">Auto · {p.lang}</option>
+            <option value="">
+              {tr("Auto ·") + " "}
+              {labelText(p.lang)}
+            </option>
             {languages.map((l) => (
-              <option key={l}>{l}</option>
+              <option key={l} value={l}>
+                {labelText(l)}
+              </option>
             ))}
           </select>
         )}
         <button
           type="button"
-          title="Editor commands"
-          aria-label="Editor commands"
+          title={tr("Editor commands")}
+          aria-label={tr("Editor commands")}
           onClick={() => {
             open(!menu);
           }}
@@ -457,8 +500,8 @@ export function Code(p: Props) {
         </button>
         <button
           type="button"
-          title="Expand or restore"
-          aria-label="Expand or restore editor"
+          title={tr("Expand or restore")}
+          aria-label={tr("Expand or restore editor")}
           onClick={() => {
             expand(!expanded);
           }}
@@ -466,7 +509,7 @@ export function Code(p: Props) {
           {expanded ? "↙" : "⛶"}
         </button>
       </div>
-      {message && (
+      {help(message) && (
         <button
           type="button"
           role="status"
@@ -475,7 +518,7 @@ export function Code(p: Props) {
             report("");
           }}
         >
-          {message}
+          {help(message)}
         </button>
       )}
       {menu && (
@@ -510,7 +553,8 @@ export function Code(p: Props) {
               open(false);
             }}
           >
-            {off ? "Enable" : "Pause"} assistance
+            {off ? tr("Enable") : tr("Pause")}
+            {" " + tr("assistance")}
           </button>
         </div>
       )}

@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { version, decision, required } from "./release/policy.ts";
+import {
+  version,
+  decision,
+  required,
+  requiredForVersion,
+} from "./release/policy.ts";
 test("release eligibility requires conclusive results for every check and never publishes", () => {
   const ok = Object.fromEntries(required.map((name) => [name, "success"]));
   assert.equal(decision(ok), "manual-review");
@@ -60,4 +65,14 @@ test("macOS package requires both matching executable slices", () => {
   fat.writeUInt32BE(0x0100000c, 28);
   fat.writeUInt32LE(0x01000007, 84);
   assert.throws(() => macExecutables(fat));
+});
+
+test("only RC verification requires successful Windows guest evidence", () => {
+  const ok = Object.fromEntries(required.map((name) => [name, "success"]));
+  for (const v of ["2.0.0", "2.0.0-dev.1", "2.0.0-alpha.1", "2.0.0-beta.1"])
+    assert.equal(decision(ok, requiredForVersion(v)), "manual-review");
+  const rc = requiredForVersion("2.0.0-rc.1");
+  assert.equal(decision(ok, rc), "blocked");
+  assert.equal(decision({ ...ok, windows: "skipped" }, rc), "blocked");
+  assert.equal(decision({ ...ok, windows: "success" }, rc), "manual-review");
 });

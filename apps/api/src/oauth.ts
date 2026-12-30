@@ -1,4 +1,9 @@
 import {
+  callbackMessages,
+  callbackLanguage,
+  type Language,
+} from "../../../common/api/languages.js";
+import {
   createCipheriv,
   createDecipheriv,
   randomBytes,
@@ -8,6 +13,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool } from "pg";
 import {
   grants,
+  browserGrant,
   type Plan,
   type Pairs,
   type OAuthCommand,
@@ -21,6 +27,7 @@ import { fingerprint } from "./oauth-config.js";
 
 interface Grant {
   access: string;
+  idToken?: string;
   refresh: string;
   acquired: number;
   expires: number | null;
@@ -30,12 +37,23 @@ interface Grant {
 interface Private {
   stamp: string;
   secret: string;
+  username?: string;
+  password?: string;
+  verifier?: string;
   verify: boolean;
   auto: boolean;
+  sessionOnly?: boolean;
+  tokenRules?: NonNullable<
+    import("../../../common/api/oauth.js").OAuthStatus["tokenRules"]
+  >;
+  endpointTimeout?: number;
+  redirectOrigins?: string[];
+  redirectHops?: number;
   allowHttp: boolean;
   grant?: Grant;
 }
 interface Attempt {
+  language: Language;
   id: string;
   key: string;
   session: string;
@@ -47,6 +65,8 @@ interface Attempt {
   callback: string;
   issuer: string;
   code?: string;
+  implicit?: boolean;
+  fragment?: Record<string, string>;
   error?: string;
   device?: string;
   next: number;
@@ -93,14 +113,19 @@ function authorize(plan: Plan, a: Attempt) {
   const u = new URL(plan.authorization);
   for (const [k, v] of [
     ...plan.authorizationParams,
-    ["response_type", "code"],
+    ["response_type", a.implicit ? "token" : "code"],
     ["client_id", plan.client],
     ["redirect_uri", a.callback],
     ["state", a.state],
-    ["code_challenge", challenge(a.verifier)],
-    ["code_challenge_method", "S256"],
   ] as Pairs)
     u.searchParams.append(k, v);
+  if (a.verifier) {
+    u.searchParams.set(
+      "code_challenge",
+      plan.challengeMethod === "plain" ? a.verifier : challenge(a.verifier),
+    );
+    u.searchParams.set("code_challenge_method", plan.challengeMethod ?? "S256");
+  }
   if (plan.scope) u.searchParams.append("scope", plan.scope);
   for (const v of plan.resourcesList) u.searchParams.append("resource", v);
   return u.href;
@@ -126,25 +151,32 @@ async function exchange(
     ["Accept", "application/json"],
   ];
   if (action === "token" || action === "refresh")
-    headers.push(...plan.tokenHeaders);
-  if (plan.auth !== "none" && !p.secret)
+    headers.push(
+      ...plan.tokenHeaders,
+      ...((action === "refresh" ? plan.refreshHeaders : plan.exchangeHeaders) ??
+        []),
+    );
+  const secret = p.secret || plan.credentials?.clientSecret || "";
+  if (plan.auth !== "none" && !secret)
     throw new Problem("Set your private client secret first.");
   if (plan.auth === "client_secret_basic")
     headers.push([
       "Authorization",
       "Basic " +
         Buffer.from(
-          formEncode(plan.client) + ":" + formEncode(p.secret),
+          formEncode(plan.client) + ":" + formEncode(secret),
         ).toString("base64"),
     ]);
   else {
-    body.set("client_id", plan.client);
-    if (plan.auth === "client_secret_post") body.set("client_secret", p.secret);
+    if (plan.client) body.set("client_id", plan.client);
+    if (plan.auth === "client_secret_post") body.set("client_secret", secret);
   }
   if (action !== "revoke") {
     if (
       plan.scope &&
-      (action === "device" || params[0]?.[1] === "client_credentials")
+      (action === "device" ||
+        params[0]?.[1] === "client_credentials" ||
+        params[0]?.[1] === "password")
     )
       body.set("scope", plan.scope);
     for (const v of plan.resourcesList) body.append("resource", v);
@@ -156,12 +188,24 @@ async function exchange(
       body.append(k, v);
   }
   const result = await execute(
-    { address, method: "POST", headers, body: body.toString() },
-    30,
+    {
+      address,
+      method: "POST",
+      headers,
+      body: body.toString(),
+      transport: {
+        hops: p.redirectHops ?? 0,
+        follow: !!p.redirectHops,
+        crossOrigin: true,
+        forwardCredentials: true,
+        origins: p.redirectOrigins ?? [],
+      },
+    },
+    p.endpointTimeout ?? 30,
     ctx.signal,
     undefined,
     p.verify,
-    false,
+    true,
   );
   if (action === "revoke" && result.status === 200) return {};
   let data: Record<string, unknown> | null;
@@ -203,7 +247,14 @@ function issued(
   scope: string,
   acquired: number,
   old = "",
+  selection?: "id",
 ): Grant {
+  if (
+    selection &&
+    (!isText(data.id_token, 32768) ||
+      !/^[-a-zA-Z0-9._~+/]+=*$/.test(data.id_token))
+  )
+    throw new Problem("Missing or invalid OAuth ID token.", 422);
   const ttl = data.expires_in === undefined ? null : Number(data.expires_in);
   if (
     data.error ||
@@ -225,11 +276,25 @@ function issued(
     throw new Problem("Invalid OAuth bearer token response.", 422);
   return {
     access: data.access_token,
+    ...(selection ? { idToken: String(data.id_token) } : {}),
     refresh: typeof data.refresh_token === "string" ? data.refresh_token : old,
     scope: isText(data.scope) ? data.scope : scope,
     acquired,
     expires: ttl === null ? null : acquired + ttl * 1000,
   };
+}
+// Preserve unrelated query spelling, repeated fields and bare keys.
+export function tokenAddress(address: string, token: string) {
+  const q = address.indexOf("?");
+  const params =
+    q < 0 || q === address.length - 1
+      ? []
+      : address
+          .slice(q + 1)
+          .split("&")
+          .filter((p) => !new URLSearchParams(p).has("access_token"));
+  params.push("access_token=" + formEncode(token));
+  return (q < 0 ? address : address.slice(0, q)) + "?" + params.join("&");
 }
 export function mask(response: Result, values: string[]) {
   for (const secret of values)
@@ -243,6 +308,10 @@ export function mask(response: Result, values: string[]) {
       if (response.url)
         response.url = response.url.replaceAll(secret, replacement);
       response.body = response.body.replaceAll(secret, replacement);
+      if (response.soapDiagnostics)
+        response.soapDiagnostics = response.soapDiagnostics.map((line) =>
+          line.replaceAll(secret, replacement),
+        );
       response.headers = response.headers.map(([k, v]) => [
         k.replaceAll(secret, replacement),
         v.replaceAll(secret, replacement),
@@ -252,6 +321,27 @@ export function mask(response: Result, values: string[]) {
 }
 
 export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
+  const sessionGrants = new Map<
+    string,
+    { grant: Grant; stamp: string; session: string }
+  >();
+  const grantSweep = setInterval(() => {
+    if (!sessionGrants.size) return;
+    const snapshot = [...sessionGrants];
+    void pool
+      .query<{ id: string }>(
+        "SELECT id FROM sessions WHERE id=ANY($1::uuid[]) AND expires_at>now()",
+        [snapshot.map(([, s]) => s.session)],
+      )
+      .then(({ rows }) => {
+        const active = new Set(rows.map((r) => r.id));
+        for (const [k, s] of snapshot)
+          if (!active.has(s.session) && sessionGrants.get(k) === s)
+            sessionGrants.delete(k);
+      })
+      .catch(() => undefined);
+  }, 60000);
+  grantSweep.unref();
   const pending = new Map<string, Attempt>();
   const locks = new Map<string, Promise<void>>();
   const sweep = setInterval(() => {
@@ -260,51 +350,97 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
   }, 10000).unref();
   app.addHook("onClose", (_app, done) => {
     clearInterval(sweep);
+    clearInterval(grantSweep);
+    sessionGrants.clear();
     pending.clear();
     done();
   });
-  app.get("/oauth/callback/:provider", async (req, reply) => {
-    const url = new URL(req.raw.url ?? "/", "http://localhost");
-    const q = url.searchParams;
-    const a = [...pending.values()].find((a) => a.state === q.get("state"));
-    const cookie = "tgam_flow_" + (a?.id ?? "");
-    const fail = () =>
+  // Redirect fragments never arrive in the HTTP request. Only the callback
+  // landing page reads one, clears the URL and posts it back to this origin.
+  app.route({
+    method: ["GET", "POST"],
+    url: "/oauth/callback/:provider",
+    handler: async (req, reply) => {
+      const url = new URL(req.raw.url ?? "/", "http://localhost");
+      const post = req.method === "POST";
+      const cookies = new Set(
+        req.headers.cookie?.split(";").map((x) => x.trim()),
+      );
+      const attempts = [...pending.values()].filter(
+        (a) =>
+          !a.device &&
+          !a.code &&
+          !a.error &&
+          !a.fragment &&
+          a.expires > Date.now() &&
+          a.callback.endsWith("/api" + url.pathname) &&
+          cookies.has("tgam_flow_" + a.id + "=" + a.cookie),
+      );
       reply
-        .code(400)
-        .send("Invalid or expired OAuth callback. Return to TGAM.");
-    reply
-      .header("Referrer-Policy", "no-referrer")
-      .header(
-        "Content-Security-Policy",
-        "default-src 'none'; frame-ancestors 'none'",
-      )
-      .type("text/plain");
-    if (
-      !a ||
-      a.expires <= Date.now() ||
-      a.code ||
-      a.error ||
-      a.device ||
-      !a.callback.endsWith("/api" + url.pathname) ||
-      !req.headers.cookie
-        ?.split(";")
-        .some((v) => v.trim() === cookie + "=" + a.cookie)
-    )
-      return fail();
-    if (
-      ["state", "code", "error", "iss"].some((k) => q.getAll(k).length > 1) ||
-      q.has("code") === q.has("error") ||
-      ((a.issuer || q.has("iss")) && q.get("iss") !== a.issuer)
-    ) {
-      a.error = "invalid_request";
-      return fail();
-    }
-    const code = q.get("code");
-    if (code && code.length <= 8192) a.code = code;
-    else a.error = q.get("error") || "invalid_request";
-    return reply.send(
-      "Authorization response received. Return to TGAM. You may close this window.",
-    );
+        .header("Referrer-Policy", "no-referrer")
+        .header(
+          "Content-Security-Policy",
+          "default-src 'none'; frame-ancestors 'none'",
+        )
+        .type("text/plain");
+      const landing = attempts.find((a) => a.implicit);
+      if (!post && landing && !url.search) {
+        const nonce = random();
+        return reply
+          .type("text/html")
+          .header(
+            "Content-Security-Policy",
+            "default-src 'none'; connect-src 'self'; script-src 'nonce-" +
+              nonce +
+              "'; frame-ancestors 'none'",
+          )
+          .send(
+            `<!doctype html><meta charset="utf-8"><body><script nonce="${nonce}">const body=location.hash.slice(1);history.replaceState(null,"",location.pathname);fetch(location.pathname,{method:"POST",body,redirect:"error"}).then(r=>r.text()).then(t=>document.body.textContent=t).catch(()=>document.body.textContent="Return to TGAM.");</script>`,
+          );
+      }
+      const q = post
+        ? new URLSearchParams(typeof req.body === "string" ? req.body : "")
+        : url.searchParams;
+      const matches = attempts.filter(
+        (a) => a.state === q.get("state") && (!post || a.implicit),
+      );
+      const a = matches.length === 1 ? matches[0] : undefined;
+      const fail = () =>
+        reply.code(400).send(callbackMessages[a?.language ?? "en-US"].expired);
+      if (!a) return fail();
+      const key = a.implicit ? "access_token" : "code";
+      if (
+        [
+          "state",
+          "code",
+          "error",
+          "iss",
+          "access_token",
+          "token_type",
+          "expires_in",
+          "id_token",
+          "scope",
+        ].some((k) => q.getAll(k).length > 1) ||
+        q.has(key) === q.has("error") ||
+        ((a.issuer || q.has("iss")) && q.get("iss") !== a.issuer) ||
+        (a.implicit
+          ? q.has("code") || (!post && !q.has("error"))
+          : q.has("access_token"))
+      ) {
+        a.error = "invalid_request";
+        return fail();
+      }
+      if (q.has("error")) a.error = q.get("error") || "invalid_request";
+      else if (a.implicit) {
+        a.fragment = Object.fromEntries(q);
+        delete a.fragment.refresh_token;
+      } else {
+        const code = q.get("code");
+        if (code && code.length <= 8192) a.code = code;
+        else a.error = "invalid_request";
+      }
+      return reply.send(callbackMessages[a.language].received);
+    },
   });
   async function locked<T>(
     ctx: Context,
@@ -350,6 +486,10 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           ]).toString(),
         ) as Private;
       }
+      const slot = JSON.stringify([key, ctx.session]);
+      const remembered = sessionGrants.get(slot);
+      if (p.sessionOnly && remembered?.stamp === p.stamp)
+        p.grant = remembered.grant;
       async function save() {
         if (!(await ctx.valid()))
           throw new Problem("Authorization context changed. Start again.", 409);
@@ -358,7 +498,9 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         cipher.setAAD(Buffer.from(key));
         const blob = Buffer.concat([
           nonce,
-          cipher.update(JSON.stringify(p)),
+          cipher.update(
+            JSON.stringify(p.sessionOnly ? { ...p, grant: undefined } : p),
+          ),
           cipher.final(),
           cipher.getAuthTag(),
         ]);
@@ -366,6 +508,30 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           "INSERT INTO oauth_private VALUES ($1,$2,$3,$4,$5) ON CONFLICT (workspace_id,user_id,configuration,environment) DO UPDATE SET sealed=excluded.sealed",
           [...args, blob],
         );
+        if (p.sessionOnly && p.grant)
+          sessionGrants.set(slot, {
+            stamp: p.stamp,
+            grant: p.grant,
+            session: ctx.session,
+          });
+        else sessionGrants.delete(slot);
+      }
+      const cached = ctx.plan.credentials;
+      if (!sealed && cached?.accessToken) {
+        p.stamp = fingerprint(ctx.plan);
+        p.grant = issued(
+          {
+            access_token: cached.accessToken,
+            refresh_token: cached.refreshToken,
+            id_token: cached.idToken,
+            token_type: "Bearer",
+          },
+          ctx.plan.scope,
+          Date.now(),
+          "",
+          ctx.plan.tokenSelection,
+        );
+        await save();
       }
       return await run(key, p, save);
     } finally {
@@ -388,7 +554,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       const data = await exchange(
         ctx,
         p,
-        plan.token,
+        g.refresh && plan.refreshUrl ? plan.refreshUrl : plan.token,
         g.refresh
           ? [
               ["grant_type", "refresh_token"],
@@ -397,7 +563,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           : [["grant_type", "client_credentials"]],
         g.refresh ? "refresh" : "token",
       );
-      p.grant = issued(data, g.scope, at, g.refresh);
+      p.grant = issued(data, g.scope, at, g.refresh, plan.tokenSelection);
     } catch (error) {
       if (
         error instanceof Problem &&
@@ -426,11 +592,21 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         return {
           stamp,
           changed,
+          grant: plan.grant,
+          hasPassword: !changed && !!p.password,
+          hasVariableToken: !!plan.credentials?.manualToken,
+          hasVerifier: !changed && !!p.verifier,
           hasSecret: p.stamp === stamp && !!p.secret,
           auto: !changed && p.auto,
           verify: changed || p.verify,
           allowHttp: !changed && p.allowHttp,
+          sessionOnly: !!p.sessionOnly,
+          tokenRules: changed ? {} : (p.tokenRules ?? {}),
+          endpointTimeout: p.endpointTimeout ?? 30,
+          redirectHops: changed ? 0 : (p.redirectHops ?? 0),
+          redirectOrigins: changed ? [] : (p.redirectOrigins ?? []),
           token: plan.token,
+          ...(plan.refreshUrl ? { refreshUrl: plan.refreshUrl } : {}),
           authorization: plan.authorization,
           device: plan.device,
           revoke: plan.revoke,
@@ -479,26 +655,117 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
           delete p.grant;
         if (changed) {
           p.secret = "";
+          delete p.username;
+          delete p.password;
+          delete p.verifier;
           p.verify = true;
           p.allowHttp = false;
           p.auto = false;
         }
         if (input.secret !== undefined) p.secret = input.secret;
+        if (input.username !== undefined || input.password !== undefined) {
+          if (
+            plan.grant !== grants[6] ||
+            !isText(input.username) ||
+            !isText(input.password, 65536) ||
+            Boolean(input.username) !== Boolean(input.password)
+          )
+            throw new Problem("Enter both username and password.");
+          p.username = input.username;
+          p.password = input.password;
+          delete p.grant;
+        }
+        if (input.verifier !== undefined) {
+          if (
+            plan.grant !== grants[0] ||
+            !isText(input.verifier, 128) ||
+            (input.verifier &&
+              !/^[A-Za-z0-9._~-]{43,128}$/.test(input.verifier))
+          )
+            throw new Problem("Invalid PKCE verifier.");
+          p.verifier = input.verifier;
+          delete p.grant;
+        }
         if (typeof input.auto === "boolean") p.auto = input.auto;
         if (typeof input.verify === "boolean") p.verify = input.verify;
         if (typeof input.allowHttp === "boolean") p.allowHttp = input.allowHttp;
+        if (changed) {
+          delete p.redirectOrigins;
+          delete p.redirectHops;
+        }
+        if (typeof input.sessionOnly === "boolean")
+          p.sessionOnly = input.sessionOnly;
+        if (changed) delete p.tokenRules;
+        if (input.tokenRules !== undefined) {
+          if (
+            Object.is(input.tokenRules, null) ||
+            typeof input.tokenRules !== "object" ||
+            Array.isArray(input.tokenRules) ||
+            Object.entries(input.tokenRules).some(
+              ([origin, v]) =>
+                URL.parse(origin)?.origin !== origin ||
+                !v ||
+                ![v.expired, v.unverified].every((s) =>
+                  ["ask", "allow", "stop"].includes(s),
+                ),
+            )
+          )
+            throw new Problem("Check OAuth target origins.");
+          p.tokenRules = input.tokenRules;
+        }
+        if (input.endpointTimeout !== undefined) {
+          if (
+            !Number.isInteger(input.endpointTimeout) ||
+            input.endpointTimeout < 1 ||
+            input.endpointTimeout > 3600
+          )
+            throw new Problem("Invalid timeout.");
+          p.endpointTimeout = input.endpointTimeout;
+        }
+        if (input.redirectHops !== undefined) {
+          const origins = input.redirectOrigins ?? [];
+          if (
+            !Number.isInteger(input.redirectHops) ||
+            input.redirectHops < 0 ||
+            input.redirectHops > 100 ||
+            !Array.isArray(origins) ||
+            origins.some((o) => {
+              const url = URL.parse(o);
+              return (
+                !url ||
+                url.origin !== o ||
+                !(
+                  url.protocol === "https:" ||
+                  (p.allowHttp && url.protocol === "http:")
+                )
+              );
+            })
+          )
+            throw new Problem("Check redirect origins and maximum redirects.");
+          p.redirectHops = input.redirectHops;
+          p.redirectOrigins = origins;
+        }
         p.stamp = stamp;
         for (const [id, b] of pending) if (b.key === key) pending.delete(id);
         await save();
         return status();
       }
-      if (changed)
+      if (changed && plan.grant === grants[3] && input.op === "get") {
+        p.secret = "";
+        delete p.username;
+        delete p.password;
+        delete p.verifier;
+        delete p.grant;
+        p.auto = false;
+        p.verify = true;
+        p.allowHttp = false;
+      } else if (changed)
         throw new Problem(
           "Review Personal credentials for the changed OAuth configuration.",
         );
       p.stamp = stamp;
       if (input.op === "reveal" && p.grant)
-        return { ...status(), access: p.grant.access };
+        return { ...status(), access: p.grant.idToken ?? p.grant.access };
       if (input.op === "revoke" && p.grant && plan.revoke) {
         const g = p.grant;
         await exchange(
@@ -521,20 +788,41 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       }
       const now = Date.now();
       if (input.op === "get") {
-        if (plan.auth !== "none" && !p.secret)
-          throw new Problem("Set your private client secret first.");
-        requireTransport(plan.token, p);
-        if (plan.grant === grants[1]) {
+        if (plan.grant === grants[3]) {
           p.grant = issued(
-            await exchange(
-              ctx,
-              p,
-              plan.token,
-              [["grant_type", "client_credentials"]],
-              "token",
-            ),
+            {
+              access_token: input.manualToken ?? plan.credentials?.manualToken,
+              token_type: "Bearer",
+            },
+            "",
+            now,
+          );
+          await save();
+          return status();
+        }
+        if (
+          plan.auth !== "none" &&
+          !p.secret &&
+          !plan.credentials?.clientSecret
+        )
+          throw new Problem("Set your private client secret first.");
+        if (plan.token) requireTransport(plan.token, p);
+        if (plan.grant === grants[1] || plan.grant === grants[6]) {
+          const params: Pairs = [["grant_type", "client_credentials"]];
+          if (plan.grant === grants[6]) {
+            const username = p.username || plan.credentials?.username,
+              password = p.password || plan.credentials?.password;
+            if (!username || !password)
+              throw new Problem("Enter both username and password.");
+            params[0] = ["grant_type", "password"];
+            params.push(["username", username], ["password", password]);
+          }
+          p.grant = issued(
+            await exchange(ctx, p, plan.token, params, "token"),
             plan.scope,
             now,
+            "",
+            plan.tokenSelection,
           );
           await save();
           return status();
@@ -561,20 +849,30 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
             pending.delete(id);
           }
         const b: Attempt = {
+          language: callbackLanguage(input.language),
           id: random(),
           key,
           session,
           stamp,
           expires: now + 300000,
-          state: random(),
+          state: plan.state || random(),
+          implicit: plan.grant === grants[5],
           cookie: random(),
-          verifier: random(),
+          verifier:
+            plan.grant === grants[0]
+              ? p.verifier || (plan.credentials?.codeVerifier ?? random())
+              : "",
           callback: plan.callback,
           issuer: plan.issuer,
           interval: 0,
           next: 0,
         };
-        if (plan.grant === grants[0]) {
+        if (
+          plan.grant === grants[0] &&
+          !/^[A-Za-z0-9._~-]{43,128}$/.test(b.verifier)
+        )
+          throw new Problem("Invalid PKCE verifier.");
+        if (browserGrant(plan.grant)) {
           requireTransport(plan.authorization, p);
           reply.header(
             "Set-Cookie",
@@ -636,6 +934,12 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         pending.delete(a.id);
         throw providerError(a.error);
       }
+      if (a.fragment) {
+        pending.delete(a.id);
+        p.grant = issued(a.fragment, plan.scope, now, "", plan.tokenSelection);
+        await save();
+        return status();
+      }
       if ((!a.code && !a.device) || a.next > now)
         return { ...status(), attempt: a.id };
       pending.delete(a.id);
@@ -652,7 +956,9 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
               ["grant_type", "authorization_code"],
               ["code", a.code ?? ""],
               ["redirect_uri", a.callback],
-              ["code_verifier", a.verifier],
+              ...(a.verifier
+                ? [["code_verifier", a.verifier] as [string, string]]
+                : []),
             ],
         "token",
       );
@@ -662,7 +968,7 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
         pending.set(a.id, a);
         return { ...status(), attempt: a.id };
       }
-      p.grant = issued(data, plan.scope, now);
+      p.grant = issued(data, plan.scope, now, "", plan.tokenSelection);
       await save();
       return status();
     });
@@ -673,6 +979,8 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
     familiar: string[],
     verify: boolean,
     confirmed?: string,
+    deliberateOverride = false,
+    warning?: import("../../../common/api/rest.js").DestinationWarning,
   ) {
     return locked(ctx, async (_, p, save) => {
       if (!p.grant || p.stamp !== fingerprint(ctx.plan))
@@ -682,20 +990,37 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       const u = URL.parse(req.address);
       if (!u) throw new Problem("Invalid target URL.");
       const reasons = [];
-      if (familiar.length && !familiar.includes(u.origin))
-        reasons.push("Unfamiliar destination");
-      if (u.protocol === "http:" || !verify)
+      if (warning) reasons.push(warning.confirm);
+      if (
+        u.protocol === "http:" ||
+        (!verify && !(deliberateOverride && familiar.includes(u.origin)))
+      )
         reasons.push("Unverified connection");
       const g = p.grant;
       if (g.expires !== null) {
         const remaining = g.expires - Date.now();
         if (remaining <= 0 && !p.auto) reasons.push("Expired token");
       }
+      const rules = p.tokenRules?.[u.origin];
+      if (rules)
+        for (const [key, message] of [
+          ["unverified", "Unverified connection"],
+          ["expired", "Expired token"],
+        ] as const) {
+          const i = reasons.indexOf(message);
+          if (i < 0) continue;
+          if (rules[key] === "stop") throw new Problem(message);
+          if (rules[key] === "allow") reasons.splice(i, 1);
+        }
       const stamp = fingerprint([u.origin, reasons, p.stamp, p.auto]);
       if (reasons.length && confirmed !== stamp)
         return {
-          confirm:
-            reasons.join(" · ") + " — send OAuth token to " + u.origin + "?",
+          ...(warning
+            ? { unfamiliar: true, destinationStamp: warning.stamp }
+            : {}),
+          confirm: warning
+            ? reasons.join(" · ")
+            : reasons.join(" · ") + " — send OAuth token to " + u.origin + "?",
           stamp,
         };
       if (
@@ -707,8 +1032,25 @@ export function oauthService(app: FastifyInstance, pool: Pool, master: Buffer) {
       if (!(await ctx.valid()))
         throw new Problem("Authorization context changed.", 409);
       const access = p.grant.access;
-      req.headers.push(["Authorization", "Bearer " + access]);
-      return { values: [access, p.grant.refresh, p.secret] };
+      const prefix =
+        req.oauthOverride?.prefix ?? ctx.plan.headerPrefix ?? "Bearer";
+      const selected = p.grant.idToken ?? access;
+      if ((req.oauthOverride?.placement ?? ctx.plan.placement) === "query") {
+        req.address = tokenAddress(req.address, selected);
+      } else
+        req.headers.push([
+          "Authorization",
+          prefix ? prefix + " " + selected : selected,
+        ]);
+      return {
+        values: [
+          access,
+          p.grant.refresh,
+          p.secret || ctx.plan.credentials?.clientSecret || "",
+          p.grant.idToken ?? "",
+          formEncode(selected),
+        ],
+      };
     });
   }
   return {

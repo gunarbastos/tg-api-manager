@@ -1,3 +1,5 @@
+import { inspectParts } from "../../../../common/api/soap-mime";
+import { inspectSoap } from "../../../../common/api/soap";
 import { type Args, type Access } from "../../../../common/api/mcp";
 import { native } from "../files";
 import type { Client, Tab } from "../client";
@@ -32,8 +34,32 @@ export function view(a: Access, r: Result | null) {
       bytes: t.bytes,
     })),
   };
+  if (r.unmasked && a.visibility !== "Original content")
+    return { ...metadata, headers: [] };
   if (a.visibility === "Metadata only") return metadata;
+  const parts = r.soapRequest ? inspectParts(r) : undefined;
+  const xml = parts?.body ?? body;
+  let soap;
+  if (r.soapRequest)
+    try {
+      soap = inspectSoap(
+        a.visibility === "Original content" ? xml : cleanBody(xml),
+      );
+    } catch {
+      soap = { malformed: true };
+    }
   const content = {
+    ...(soap
+      ? {
+          soap,
+          soapDiagnostics: r.soapDiagnostics,
+          attachments: parts?.attachments.map((p) => ({
+            id: p.id,
+            type: p.type,
+            size: p.size,
+          })),
+        }
+      : {}),
     status,
     statusText,
     bytes,
@@ -42,7 +68,7 @@ export function view(a: Access, r: Result | null) {
     truncated,
     headers,
     trace,
-    body,
+    body: a.visibility === "Original content" ? body : xml,
   };
   return a.visibility === "Original content" ? content : safe(content);
 }
@@ -54,7 +80,13 @@ export function report(a: Access, t: Tab) {
     retryAfterSeconds:
       Number(t.failure.match(/HTTP rate limit\. Retry in (\d+)/)?.[1]) ||
       undefined,
-    transport: t.result ? "received" : t.running ? "pending" : "failed",
+    transport: t.result
+      ? "received"
+      : t.running
+        ? "pending"
+        : r?.skipped
+          ? "skipped"
+          : "failed",
     failure: metadata
       ? t.failure
         ? "Execution failed"
@@ -68,7 +100,12 @@ export function report(a: Access, t: Tab) {
             phase: r.phase,
             verdict: r.verdict?.status,
             events: r.events
-              .filter((e) => e.kind === "pass" || e.kind === "fail")
+              .filter(
+                (e) =>
+                  e.kind === "pass" ||
+                  e.kind === "fail" ||
+                  e.kind === "skipped",
+              )
               .map((e) => e.kind),
           }
         : safe(r)),
@@ -82,7 +119,11 @@ export function base64(data: Uint8Array) {
 }
 export async function range(c: Client, t: Tab, a: Access, args: Args) {
   const r = t.result;
-  if (!r || a.visibility === "Metadata only")
+  if (
+    !r ||
+    (r.unmasked && a.visibility !== "Original content") ||
+    a.visibility === "Metadata only"
+  )
     throw Error("Response content unavailable.");
   const offset = Number(args.offset ?? 0),
     length = Math.min(24576, Number(args.limit ?? 8192));

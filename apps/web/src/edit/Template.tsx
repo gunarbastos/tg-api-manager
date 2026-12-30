@@ -1,3 +1,5 @@
+import { MoveToVault } from "./MoveToVault";
+import { tr } from "../i18n";
 import {
   useContext,
   useLayoutEffect,
@@ -6,7 +8,7 @@ import {
   type ComponentProps,
 } from "react";
 import { Scope } from "./journal";
-import { variables } from "./assist";
+import { matchesReference, variables } from "./assist";
 import { options, shortcut } from "./options";
 
 // Keep native single-line inputs and their existing browser editing semantics.
@@ -16,12 +18,30 @@ export function Template(props: ComponentProps<"input">) {
     popup = useRef<HTMLDivElement>(null);
   const [query, search] = useState<string | null>(null),
     [selected, choose] = useState(0);
+  const [selectedText, setSelectedText] = useState(false);
   const rows =
     query === null || !scope
       ? []
       : variables(scope.c, scope.t)
           .filter((v) => v.key.toLowerCase().includes(query.toLowerCase()))
           .slice(0, 30);
+  const tokens =
+    typeof props.value === "string"
+      ? [...props.value.matchAll(/\{\{([^{}]+)\}\}/g)]
+      : [];
+  const available =
+    scope && tokens.length ? variables(scope.c, scope.t) : undefined;
+  const unresolved =
+    available &&
+    tokens.some(
+      (m) =>
+        !matchesReference(available, m[1]?.trim()).some((v) => !v.disabled),
+    );
+  const secure =
+    available &&
+    tokens.some((m) =>
+      matchesReference(available, m[1]?.trim()).some((v) => v.secureId),
+    );
   useLayoutEffect(() => {
     const panel = popup.current,
       field = input.current;
@@ -65,7 +85,25 @@ export function Template(props: ComponentProps<"input">) {
     <>
       <input
         {...props}
+        title={
+          unresolved
+            ? tr("Unresolved variable")
+            : secure
+              ? tr("Secure")
+              : props.title
+        }
+        data-reference={unresolved ? "missing" : secure ? "secure" : undefined}
         ref={input}
+        onSelect={(e) => {
+          const el = e.currentTarget;
+          const a = el.selectionStart ?? 0,
+            b = el.selectionEnd ?? 0;
+          setSelectedText(
+            a < b &&
+              !tokens.some((m) => m.index < b && m.index + m[0].length > a),
+          );
+          props.onSelect?.(e);
+        }}
         onBlur={() => {
           search(null);
         }}
@@ -137,10 +175,39 @@ export function Template(props: ComponentProps<"input">) {
           }
         }}
       />
+      {scope &&
+        !props.disabled &&
+        !props.readOnly &&
+        typeof props.value === "string" &&
+        props.value &&
+        (selectedText || (!tokens.length && props.type === "password")) && (
+          <MoveToVault
+            selection={() => {
+              const el = input.current;
+              if (!el) return;
+              const start = el.selectionStart ?? 0,
+                end = el.selectionEnd ?? 0;
+              const whole = start === end;
+              return {
+                text: whole ? el.value : el.value.slice(start, end),
+                replace: (reference) => {
+                  el.setRangeText(
+                    reference,
+                    whole ? 0 : start,
+                    whole ? el.value.length : end,
+                    "end",
+                  );
+                  el.dispatchEvent(new Event("input", { bubbles: true }));
+                  setSelectedText(false);
+                },
+              };
+            }}
+          />
+        )}
       {scope && query !== null && (
         <div
           role="listbox"
-          aria-label="Variables"
+          aria-label={tr("Variables")}
           popover="manual"
           ref={popup}
           className="var-menu"
@@ -160,10 +227,10 @@ export function Template(props: ComponentProps<"input">) {
                     apply(i);
                   }}
                 >
-                  {v.key} · {v.label} · {v.disabled ? "Disabled" : v.value}
+                  {v.key} · {v.label} · {v.disabled ? tr("Disabled") : v.value}
                 </button>
               ))
-            : "No matching variable"}
+            : tr("No matching variable")}
         </div>
       )}
     </>

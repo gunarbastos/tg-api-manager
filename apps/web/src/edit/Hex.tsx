@@ -1,3 +1,5 @@
+import { tr } from "../i18n";
+import { toast, copyText, invalid } from "../feedback";
 import { useContext, useMemo, useRef, useState } from "react";
 import { Code } from "./Code";
 import { compactHex } from "../../../../common/api/payload";
@@ -29,8 +31,7 @@ export function Hex({
     [ascii, mode] = useState(false),
     [overwrite, replace] = useState(true),
     [half, high] = useState(""),
-    [query, find] = useState(""),
-    [error, warn] = useState("");
+    [query, find] = useState("");
   const grid = useRef<HTMLDivElement>(null);
   const bytes = useMemo(() => {
     try {
@@ -48,7 +49,7 @@ export function Hex({
     const next = Math.min(length, Math.max(0, i));
     move(next);
     high("");
-    warn("");
+
     const el = grid.current,
       y = Math.floor(next / width) * 25;
     if (el) {
@@ -88,10 +89,10 @@ export function Hex({
             toggle(!source);
           }}
         >
-          {raw ? "Grid" : "Hex source"}
+          {raw ? tr("Grid") : tr("Hex source")}
         </button>
         {bytes === null
-          ? "Incomplete hex · source retained"
+          ? tr("Incomplete hex · source retained")
           : String(length) +
             " B · 0x" +
             offset.toString(16) +
@@ -114,12 +115,12 @@ export function Hex({
                   replace(!overwrite);
                 }}
               >
-                {overwrite ? "Overwrite" : "Insert"}
+                {overwrite ? tr("Overwrite") : tr("Insert")}
               </button>
             )}
             <input
-              aria-label="Byte offset or search"
-              placeholder="0x10 or search"
+              aria-label={tr("Byte offset or search")}
+              placeholder={tr("0x10 or search")}
               value={query}
               onChange={(e) => {
                 find(e.target.value);
@@ -130,10 +131,10 @@ export function Hex({
               onClick={() => {
                 const n = Number(query);
                 if (Number.isInteger(n) && n >= 0 && n <= length) go(n);
-                else warn("Invalid offset");
+                else toast(tr("Invalid offset"));
               }}
             >
-              Go
+              {tr("Go")}
             </button>
             <button
               type="button"
@@ -151,35 +152,28 @@ export function Hex({
                       }
                     }
                   }
-                  warn("No match");
+                  toast(tr("No match"));
                 } catch {
-                  warn("Enter complete byte pairs");
+                  toast(tr("Enter complete byte pairs"));
                 }
               }}
             >
-              Find
+              {tr("Find")}
             </button>
             <button
               type="button"
               onClick={() =>
-                void navigator.clipboard.writeText(bytes).then(
-                  () => {
-                    warn("Hex copied");
-                  },
-                  () => {
-                    warn("Copy failed");
-                  },
-                )
+                void copyText(bytes, tr("Couldn’t copy the bytes."))
               }
             >
-              Copy hex
+              {tr("Copy hex")}
             </button>
           </>
         )}
       </div>
       {raw ? (
         <Code
-          label="Hex bytes"
+          label={tr("Hex bytes")}
           lang="Hex"
           fixed
           doc={doc}
@@ -192,7 +186,7 @@ export function Hex({
           ref={grid}
           tabIndex={0}
           role="grid"
-          aria-label="Byte grid"
+          aria-label={tr("Byte grid")}
           aria-readonly={!set}
           onScroll={(e) => {
             scroll(e.currentTarget.scrollTop);
@@ -207,7 +201,7 @@ export function Hex({
                 : compactHex(s);
               write(hex, overwrite ? hex.length / 2 : 0);
             } catch {
-              warn("Incomplete paste. Use Hex source.");
+              invalid(tr("Enter complete hex bytes."), ".hex-grid");
             }
           }}
           onKeyDown={(e) => {
@@ -295,17 +289,6 @@ export function Hex({
             )}
           </div>
         </div>
-      )}
-      {error && (
-        <button
-          type="button"
-          className="floating-note"
-          onClick={() => {
-            warn("");
-          }}
-        >
-          {error}
-        </button>
       )}
     </div>
   );

@@ -1,0 +1,119 @@
+.studio .configuration .book.pub-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  > *:not(button, .publish-options) {
+    width: 100%;
+  }
+  button {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+  }
+  button svg {
+    width: 15px;
+    height: 15px;
+  }
+  small {
+    color: var(--ui-muted);
+    font: inherit;
+    font-size: 12px;
+  }
+  .pub-check {
+    border-bottom: 1px solid var(--ui-line);
+    padding: 8px 0;
+    small {
+      margin-left: auto;
+    }
+  }
+  .pub-line {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    overflow-wrap: anywhere;
+    > span,
+    > label:not(:has([type="checkbox"])) {
+      flex: 1 1 155px;
+      min-width: 0;
+    }
+  }
+  .pub-card,
+  .pub-source {
+    border: 1px solid var(--ui-line);
+    border-radius: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    summary {
+      cursor: pointer;
+      padding: 10px 12px;
+      font-weight: 550;
+      small {
+        margin-left: 12px;
+      }
+    }
+    > div {
+      padding: 12px;
+    }
+  }
+  .pub-card > div {
+    border-top: 1px solid var(--ui-line);
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: 10px;
+    > label,
+    > .pub-line {
+      width: 100%;
+    }
+  }
+  .pub-source .source-edit {
+    height: 300px;
+    min-height: 180px;
+  }
+  .pub-source {
+    margin-top: 6px;
+  }
+}
+.studio .configuration .book.pub-fields {
+  .pub-card > div > :is(.pub-source, .description-edit, .source-edit) {
+    width: 100%;
+    min-width: 0;
+  }
+  .pub-card .property-fields {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 1fr) minmax(90px, 0.8fr) minmax(0, 1.5fr)
+      auto auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .pub-card label {
+    margin: 0;
+  }
+  .pub-card,
+  .pub-source {
+    margin: 0;
+    padding: 0;
+  }
+  .pub-card {
+    container-type: inline-size;
+  }
+  @container (width < 540px) {
+    .pub-card .property-fields {
+      grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) auto;
+      > input:nth-child(3) {
+        grid-column: 1/-1;
+        grid-row: 2;
+      }
+      > button {
+        grid-column: 3;
+        grid-row: 1;
+      }
+    }
+  }
+}

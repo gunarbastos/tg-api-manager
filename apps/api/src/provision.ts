@@ -1,3 +1,4 @@
+import { upgradeImportUndo } from "./interchange.js";
 import { loadMaster } from "./personal.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -66,5 +67,6 @@ export async function provision(
     return undefined;
   });
   const master = await transaction(pool, (db) => loadMaster(directory, db));
+  await transaction(pool, (db) => upgradeImportUndo(db, master));
   return { key, clear, master };
 }

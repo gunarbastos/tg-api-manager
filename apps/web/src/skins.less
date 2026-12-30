@@ -1,0 +1,264 @@
+// The original TGAM palette is also used before sign-in.
+:root {
+  --ui-bg: #131518;
+  --ui-panel: #1b1d21;
+  --ui-inset: #121417;
+  --ui-raised: #22252a;
+  --ui-button: #272a30;
+  --ui-hover: #282c34;
+  --ui-line: #34373e;
+  --ui-border: #424650;
+  --ui-text: #f1f3f7;
+  --ui-detail: #c2c6d0;
+  --ui-muted: #a2a7b2;
+  --ui-selected: #23314c;
+  --ui-primary: #3469e6;
+  --ui-on-primary: white;
+  --ui-primary-hover: #447afa;
+  --ui-accent: #497df9;
+  --ui-link: #94b5ff;
+  --ui-error: #ff9399;
+  --ui-error-bg: #391e28;
+  --ui-destroy: #af3349;
+  --ui-on-destroy: white;
+  --ui-success: #70d7a7;
+  --ui-warning: #ffbe5c;
+  --ui-warning-bg: #392c19;
+  --ui-info: #69cfff;
+  --ui-secondary: #c198ff;
+  --ui-extra: #56d7c7;
+  --ui-pink: #ec93ff;
+  --ui-blue: #84baff;
+}
+
+:root[data-skin]:not([data-skin="tgam"]) {
+  --ui-bg: var(--color-base-100);
+  --ui-panel: var(--color-base-200);
+  --ui-inset: var(--color-base-100);
+  --ui-text: var(--color-base-content);
+  --ui-raised: color-mix(in srgb, var(--ui-text) 5%, var(--ui-panel));
+  --ui-button: var(--color-base-300);
+  --ui-hover: color-mix(in srgb, var(--ui-text) 11%, var(--ui-panel));
+  --ui-line: color-mix(in srgb, var(--ui-text) 19%, var(--ui-panel));
+  --ui-border: color-mix(in srgb, var(--ui-text) 32%, var(--ui-panel));
+  --ui-detail: color-mix(in srgb, var(--ui-text) 88%, var(--ui-panel));
+  --ui-muted: color-mix(in srgb, var(--ui-text) 80%, var(--ui-panel));
+  --ui-primary: var(--color-primary);
+  --ui-on-primary: var(--color-primary-content);
+  --ui-selected: color-mix(in srgb, var(--ui-primary) 14%, var(--ui-panel));
+  --ui-primary-hover: color-mix(
+    in srgb,
+    var(--ui-primary) 92%,
+    var(--ui-on-primary)
+  );
+  --ui-accent: color-mix(in srgb, var(--ui-primary) 77%, var(--ui-text));
+  --ui-link: color-mix(in srgb, var(--ui-primary) 45%, var(--ui-text));
+  --ui-error: color-mix(in srgb, var(--color-error) 50%, var(--ui-text));
+  --ui-error-bg: color-mix(in srgb, var(--color-error) 15%, var(--ui-panel));
+  --ui-destroy: var(--color-error);
+  --ui-on-destroy: var(--color-error-content);
+  --ui-success: color-mix(in srgb, var(--color-success) 48%, var(--ui-text));
+  --ui-warning: color-mix(in srgb, var(--color-warning) 45%, var(--ui-text));
+  --ui-warning-bg: color-mix(
+    in srgb,
+    var(--color-warning) 15%,
+    var(--ui-panel)
+  );
+  --ui-info: color-mix(in srgb, var(--color-info) 48%, var(--ui-text));
+  --ui-secondary: color-mix(
+    in srgb,
+    var(--color-secondary) 48%,
+    var(--ui-text)
+  );
+  --ui-extra: color-mix(in srgb, var(--color-accent) 48%, var(--ui-text));
+  --ui-pink: color-mix(in srgb, #e649cf 54%, var(--ui-text));
+  --ui-blue: color-mix(in srgb, #478bff 54%, var(--ui-text));
+
+  // Palette accents are designed for fills. Keep their hues legible as small text.
+  @supports (color: light-dark(oklch(from red l c h), black)) {
+    --ui-text: light-dark(
+      oklch(from var(--color-base-content) min(l, 0.25) c h),
+      oklch(from var(--color-base-content) max(l, 0.87) c h)
+    );
+    .tone(@role, @color) {
+      --ui-@{role}: light-dark(
+        oklch(from @color 0.365 min(c, 0.16) h),
+        oklch(from @color 0.82 min(c, 0.16) h)
+      );
+    }
+    .tone(link, var(--color-primary));
+    .tone(error, var(--color-error));
+    .tone(success, var(--color-success));
+    .tone(warning, var(--color-warning));
+    .tone(info, var(--color-info));
+    .tone(secondary, var(--color-secondary));
+    .tone(extra, var(--color-accent));
+    .tone(pink, #e649cf);
+    .tone(blue, #478bff);
+  }
+  @supports (color: contrast-color(red)) {
+    --ui-on-primary: contrast-color(var(--ui-primary));
+    --ui-on-destroy: contrast-color(var(--ui-destroy));
+  }
+}
+
+.skin-toggle {
+  margin-left: auto;
+  width: 34px;
+  min-height: 34px;
+  color: var(--ui-detail);
+  &:hover,
+  &:has(+ :popover-open) {
+    background: var(--ui-selected);
+    color: var(--ui-link);
+  }
+}
+#skins {
+  position: fixed;
+  inset: 48px 16px auto auto;
+  margin: 0;
+  width: min(384px, calc(100vw - 32px));
+  max-height: min(498px, calc(100dvh - 64px));
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  padding: 16px;
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #0004;
+  &:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  h2 {
+    font-size: 16px;
+  }
+  button {
+    padding: 0 10px;
+    min-height: 30px;
+    font-size: 13px;
+    &:disabled {
+      cursor: default;
+    }
+  }
+}
+#skins,
+.settings .skin-options {
+  .skin-filters {
+    display: flex;
+    background: var(--ui-inset);
+    padding: 3px;
+    border-radius: 7px;
+    button {
+      min-height: 25px;
+      color: var(--ui-muted);
+      background: none;
+      border: none;
+      font-size: 12px;
+      &:hover {
+        color: var(--ui-text);
+      }
+      &[aria-pressed="true"] {
+        color: var(--ui-link);
+        background: var(--ui-selected);
+      }
+    }
+  }
+  .skin-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 4px;
+    margin: -4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 4px;
+    scroll-snap-type: y proximity;
+    scrollbar-width: thin;
+    button {
+      scroll-snap-align: start;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      grid-template-rows: 18px 8px;
+      justify-items: start;
+      gap: 7px 2px;
+      min-height: 55px;
+      padding: 10px 12px;
+      border: 1px solid var(--ui-border);
+      border-radius: 7px;
+      font-weight: 600;
+      &:hover {
+        border-color: var(--ui-text);
+      }
+      &[aria-pressed="true"] {
+        outline: 2px solid var(--ui-link);
+        outline-offset: 1px;
+      }
+      &:focus-visible {
+        outline: 2px dashed var(--ui-text);
+        outline-offset: 1px;
+      }
+    }
+    svg {
+      width: 15px;
+    }
+  }
+  .skin-samples {
+    display: flex;
+    gap: 4px;
+    grid-column: 1 / -1;
+    i {
+      width: 22px;
+      height: 8px;
+      border-radius: 3px;
+      box-shadow: inset 0 0 0 1px #80808030;
+    }
+  }
+}
+#skins {
+  footer {
+    border-top: 1px solid var(--ui-line);
+    padding-top: 12px;
+    small {
+      margin-right: auto;
+    }
+  }
+}
+@media (max-width: 350px) {
+  #skins {
+    inset-inline: 8px;
+    width: auto;
+    padding: 12px;
+    .skin-grid button {
+      padding-inline: 7px;
+      font-size: 12px;
+    }
+  }
+}
+.language-toggle {
+  flex: none;
+  margin-left: auto;
+  width: 34px;
+  min-height: 34px;
+  color: var(--ui-detail);
+  &.guest {
+    position: fixed;
+    top: 10px;
+    right: 16px;
+    z-index: 2;
+  }
+}
+#languages {
+  position: fixed;
+  inset: 48px 16px auto auto;
+  margin: 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  button {
+    justify-content: space-between;
+    gap: 16px;
+  }
+  & + .skin-toggle {
+    margin-left: 0;
+  }
+}

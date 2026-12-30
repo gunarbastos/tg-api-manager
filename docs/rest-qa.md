@@ -34,6 +34,20 @@ everything you send. Work on copies to preserve the examples.
    Send **Login**. Expect a POST with form body `username=alice`, X-Client
    and no Authorization. Select **Development** again.
 
+## Scoped environments
+
+1. Expand the workspace **Environments** node above the collections. Duplicate **Development** to **Store API / Products**. Expand the new **Environments** node in Products. Single-click the copy and check that its editor opens while the active environment stays unchanged. Double-click the copy to activate it. Check that the request rows stay in place and the selector shows **Development** with the full local path on hover. Set a distinct fictional token in that copy. Send **Find products**, switch to **Execution checks / Echo**, then return. Only Products should use the new token.
+2. Select workspace Development from the Products selector. Confirm that its personal overrides apply. Reopen the same request as the same user on desktop, check the selection, then verify that Bob has an independent choice.
+3. Move the local environment to **Execution checks**. Confirm that the sibling can select it and Products cannot. Move it back, select it, then delete it. Confirm that Products displays **No environment**. Choose **Inherit** to restore the workspace selection.
+4. Export a collection containing scoped environments as TGAM Native JSON and check that the file declares version 1.3. Import into a test workspace, move an environment on the source and edit a variable on the destination. Reimport and review both changes. Move it to different parents on both sides and check that the next preview asks for a parent resolution.
+
+## Personal environments
+
+1. As Bob, duplicate a shared environment as personal. Confirm the group and key icons distinguish the two copies. Change a variable in the personal one. Verify it on another Bob session and confirm Alice cannot see the definition even as workspace owner.
+2. Use **Publish to workspace** with a new name. Include one fictional value and keep the original. Check the remaining values are blank in the shared copy. Publishing again with the same name and **Keep personal environment** cleared must fail without removing the source.
+3. Delete a test folder with two personal environments. Open **Unassigned Environments**, select the previous location and move both to a new folder. Verify no automatic activation, then undo and check the original paths.
+   With no destination selected, choose **Delete selected…** and verify both names and paths. Cancel and check that both remain selected. Delete just one, verify the other remains, then delete the last one and check the sidebar entry disappears.
+
 ## Resizing the editor
 
 1. After sending **Find products**, select the request **Body** tab and
@@ -96,8 +110,8 @@ everything you send. Work on copies to preserve the examples.
    **Inherit**. Use fictional credentials. Expect one effective generated
    credential in the selected location. Return to inherited Bearer.
 3. Duplicate Development, edit its token and select the duplicate in one
-   browser tab. Keep Development in another. Sending should reflect each
-   tab's selection. Use `{{missing}}` in the URL to check that a missing
+   browser tab. Check that another session for the same account picks up
+   the selection on its next poll. Bob's selection should stay unchanged. Use `{{missing}}` in the URL to check that a missing
    variable blocks Send and identifies the key without losing the draft.
 4. Define a test variable in **Workspace variables**, QA Sandbox, a folder,
    and an environment. Reference it in a request body in that folder.

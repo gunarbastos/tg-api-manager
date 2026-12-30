@@ -126,6 +126,7 @@ export function buildPayload(
   headers: [string, string][],
   suppressed: boolean,
   resolve: (s: string) => string,
+  automaticBoundary = () => "TGAM-" + crypto.randomUUID(),
 ) {
   const p = d.payload;
   if (!p) throw Error("Missing payload settings.");
@@ -158,7 +159,7 @@ export function buildPayload(
             ? resolve(p.boundary)
             : explicit && delimiter.test(explicit) && !explicit.endsWith(" ")
               ? explicit
-              : "TGAM-" + crypto.randomUUID(),
+              : automaticBoundary(),
         )
       : "";
   const auto = p.content === "Automatic" && !ct().length && !suppressed;

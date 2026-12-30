@@ -33,17 +33,16 @@ requests intact and save experiments as copies.
 6. Under **Execution checks**, send **Slow** and switch tabs to send
    **Error**. Expect HTTP 422 with its body. Cancel Slow, then set a
    one-second timeout and send again. Expect separate cancellation and
-   timeout messages. **Redirect** reaches /echo and **Blocked** shows HTTP 307 and stops before changing origin.
+   timeout outcomes. Only the timeout requires acknowledgement. **Redirect** reaches /echo and **Blocked** shows HTTP 307 and stops before changing origin.
 7. Use the [Payload Lab](payload-qa.md) to compare the same definition on both clients.
 
 ## TLS controls
 
 Verification starts enabled. On the primary installation use the supplied
 self-signed HTTPS echo URL in an unsaved QUERY. Expect a certificate error.
-Select **Ignore** on this tab and send again. Expect a warning and the echo
-response. Another tab should still verify. Restore **Inherit**.
+Select **Ignore** on this tab and send again. Expect the echo response with Ignore still selected. Another tab should still verify. Restore **Inherit**.
 
-Open **Settings** from the account menu. Change the default. Check the
+Open **Settings → Security** from the account menu. Change the TLS default. Check the
 other client as the same user after a refresh interval. On the Store API
 collection explicitly select Verify, then on Products select Ignore. The
 closest folder wins. Hover the control for the inherited source. An explicit
@@ -83,7 +82,10 @@ sensitive information while verification is disabled.
   Wait at least two seconds. End only the test application unexpectedly
   and reopen it. Sign in if necessary. Choose the drafts to recover. The
   restored changes remain local until explicitly saved. No secret-store
-  access means memory-only operation with a warning.
+  access means memory-only operation. Check Retry on the toast, then
+  let it expire and open History. Restore access and retry without
+  restarting. Check that open drafts survive and any older drafts can
+  be recovered before another checkpoint.
 - By default a normal exit prompts for unsaved changes. Enable **Preserve
   unsaved drafts when exiting** in Settings and repeat. Expect restored
   drafts without automatic saves. Clean saved tabs reopen by default.

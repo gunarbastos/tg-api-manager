@@ -1,3 +1,5 @@
+import { StreamLanguage } from "@codemirror/language";
+import { tr, locale, scriptLocale, editorPhrases } from "../i18n";
 import {
   EditorState,
   EditorSelection,
@@ -51,7 +53,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { options, shortcut, context } from "./options";
 import { diagnostics } from "./language";
-import { help, suggestions, type Variables } from "./assist";
+import { matchesReference, help, suggestions, type Variables } from "./assist";
 import type { Phase } from "../../../../common/api/rest";
 import { jsonComments } from "../../../../common/api/json";
 
@@ -74,6 +76,25 @@ function marks(pattern: RegExp, kind: string) {
   );
 }
 const languages: Record<string, () => Extension> = {
+  GraphQL: () =>
+    StreamLanguage.define({
+      token(stream) {
+        if (stream.eatSpace()) return null;
+        if (stream.match(/#.*/)) return "comment";
+        if (stream.match(/"(?:[^"\\]|\\.)*"/)) return "string";
+        if (
+          stream.match(
+            /(?:mutation|query|fragment|subscription|on|true|false|null)\b/,
+          )
+        )
+          return "keyword";
+        if (stream.match(/[$@]\w+/)) return "variableName";
+        if (stream.match(/-?\d+(?:\.\d+)?/)) return "number";
+        if (stream.match(/\w+/)) return "propertyName";
+        stream.next();
+        return null;
+      },
+    }),
   JSON: () => json(),
   JavaScript: () => javascript(),
   HTML: () => html({ autoCloseTags: options.tags }),
@@ -120,7 +141,7 @@ export function kit(
   live: boolean,
   unit: string,
   execute: (s: string, v: EditorView) => boolean,
-  go: (id: string) => void,
+  go: (id: string, library?: string) => void,
 ) {
   const p = options;
   // Capture a selection before the browser mutates contenteditable. Some
@@ -150,6 +171,7 @@ export function kit(
     return true;
   }
   const ext: Extension[] = [
+    EditorState.phrases.of(editorPhrases()),
     EditorState.readOnly.of(read),
     EditorView.editable.of(!read),
     EditorState.allowMultipleSelections.of(true),
@@ -241,7 +263,7 @@ export function kit(
                       from: n.from,
                       to: n.to,
                       severity: "error",
-                      message: "Check HTML structure",
+                      message: tr("Check HTML structure"),
                     });
                 },
               });
@@ -255,7 +277,12 @@ export function kit(
         EditorState.languageData.of(() => [
           {
             autocomplete: (ctx: Parameters<typeof suggestions>[0]) =>
-              suggestions(ctx, vars ?? [], phase, lang),
+              suggestions(
+                ctx,
+                vars ?? Object.assign([], { libraries: [] }),
+                phase,
+                lang,
+              ),
           },
         ]),
         autocompletion({
@@ -275,12 +302,12 @@ export function kit(
             const at = line.from + m.index;
             if (at > pos || at + m[0].length < pos) continue;
             const rows = m[1]
-              ? vars?.filter((v) => v.key === m[1]?.trim())
+              ? vars && matchesReference(vars, m[1].trim())
               : undefined;
             const msg = m[1]
               ? rows?.length
                 ? m[1]
-                : "Unresolved variable"
+                : tr("Unresolved variable", phase ? scriptLocale() : locale())
               : help(m[0]);
             if (!msg) return null;
             return {
@@ -292,17 +319,37 @@ export function kit(
                 dom.textContent = msg;
                 if (!m[1]) {
                   const link = document.createElement("button");
-                  link.textContent = "Reference";
+                  link.textContent = tr("Reference", scriptLocale());
                   link.onclick = () =>
                     window.dispatchEvent(
                       new CustomEvent("tgam-help", { detail: m[0] }),
                     );
                   dom.append(link);
                 }
+                if (m[0] === "tgam.library" && vars) {
+                  const call = /^\(\s*(["'])([^"'\\]+)\1/.exec(
+                    line.text.slice(m.index + m[0].length),
+                  );
+                  if (call)
+                    for (const lib of vars.libraries.filter(
+                      (row) => row.name === call[2],
+                    )) {
+                      const open = document.createElement("button");
+                      open.textContent = lib.owner + " · " + lib.name;
+                      open.onclick = () => {
+                        go(lib.id, lib.name);
+                      };
+                      dom.append(open);
+                    }
+                }
                 for (const r of rows ?? []) {
                   const b = document.createElement("button");
                   b.textContent =
-                    r.label + " · " + (r.disabled ? "Disabled" : r.value);
+                    r.label +
+                    " · " +
+                    (r.disabled
+                      ? tr("Disabled", phase ? scriptLocale() : locale())
+                      : r.value);
                   b.disabled = !r.id;
                   b.onclick = () => {
                     go(r.id);

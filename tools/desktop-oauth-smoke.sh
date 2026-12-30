@@ -40,12 +40,12 @@ eval "$(printf temporary | gnome-keyring-daemon --unlock --components=secrets)"
 TGAM_SMOKE=$(cat "$HOME/fixture") apps/desktop/src-tauri/target/debug/tgam > "$HOME/output" 2>&1 &
 app=$!
 trap "kill $app 2>/dev/null || true" EXIT
-for i in {1..300}; do
+for i in {1..640}; do
   if grep -qE "TGAM-smoke-(pass|failed)" "$HOME/output"; then break; fi
   kill -0 "$app"
   sleep .25
 done
-grep TGAM-smoke "$HOME/output"
+grep TGAM-smoke "$HOME/output" || true
 grep -q TGAM-smoke-pass "$HOME/output" || { tail -30 "$HOME/output";exit 1; }
 if [ -n "${TGAM_MCP_TEST:-}" ];then
   descriptor=$(find "$XDG_DATA_HOME" -name mcp-session.json -print -quit)

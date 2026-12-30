@@ -1,6 +1,10 @@
-import { accountRoutes, active } from "./accounts.js";
+import { policy as servicePolicy, logLine } from "./service-policy.js";
+import { pairConnector } from "./local-connections.js";
+import { validPreferences } from "../../../common/api/preferences.js";
+import { accountRoutes, active, saveAdministration } from "./accounts.js";
 import { build } from "../../../common/api/version.js";
 import { desktopProtocol } from "../../../common/api/accounts.js";
+import { validSkin, type SkinSelection } from "../../../common/api/skins.js";
 import { restRoutes } from "./rest-routes.js";
 import { Problem } from "./library.js";
 import { timingSafeEqual } from "node:crypto";
@@ -58,6 +62,7 @@ export function buildApp(
   origin: URL,
   setup: Awaited<ReturnType<typeof provision>>,
   logger = false,
+  providerFetch?: import("openid-client").CustomFetch,
 ) {
   const app = Fastify({
     logger,
@@ -66,17 +71,33 @@ export function buildApp(
   });
   const session = sessions(pool, origin);
   const limiter = loginLimiter();
+  app.get("/session-policy", async () => ({
+    remember: (await servicePolicy(pool)).remember,
+  }));
+  app.addHook("onResponse", async (req, res) => {
+    const p = await servicePolicy(pool);
+    if (p.logging === "off" || (p.logging === "errors" && res.statusCode < 500))
+      return;
+    const event = {
+      time: new Date().toISOString(),
+      route: req.routeOptions.url,
+      method: req.method,
+      status: res.statusCode,
+      ...(p.logging === "diagnostics"
+        ? { elapsed: res.elapsedTime, id: req.id }
+        : {}),
+    };
+    if (p.managed) await logLine(p, event);
+    else if (res.statusCode >= 500) req.log.error(event, "Request failed");
+    else req.log.info(event, "Request");
+  });
   app.setErrorHandler(
-    (err: Error & { statusCode?: number }, request, reply) => {
+    (err: Error & { statusCode?: number }, _request, reply) => {
       if (err instanceof Problem) return fail(reply, err.status, err.message);
       if ("code" in err && err.code === "23505")
         return fail(reply, 409, "That name is already in use here.");
       if (err.statusCode && err.statusCode < 500)
         return fail(reply, err.statusCode, "Invalid request.");
-      request.log.error(
-        { name: err.name, route: request.routeOptions.url },
-        "Request failed",
-      );
       return fail(reply, 500, "Something went wrong. Try again.");
     },
   );
@@ -97,6 +118,10 @@ export function buildApp(
         "/account",
         "/admin",
         "/auth/recover",
+        "/auth/register",
+        "/auth/change",
+        "/auth/verify-email",
+        "/auth/email",
         "/auth/factor",
         "/auth/start",
         "/auth/finish",
@@ -105,6 +130,7 @@ export function buildApp(
     )
       return fail(reply, 400, "Invalid request.");
   });
+  pairConnector(app, pool, session);
   app.get("/desktop", async () => {
     await pool.query("SELECT 1");
     return {
@@ -171,7 +197,14 @@ export function buildApp(
       .send({ user: result.user } satisfies AuthResponse);
   });
 
-  const signIn = accountRoutes(app, pool, origin, setup.master, session);
+  const signIn = accountRoutes(
+    app,
+    pool,
+    origin,
+    setup.master,
+    session,
+    providerFetch,
+  );
   app.post<{ Body: LoginRequest }>("/auth/login", async (request, reply) => {
     const body = request.body;
     if (!validLogin(body))
@@ -227,20 +260,71 @@ export function buildApp(
     const user = await authenticated(request, reply);
     if (user)
       return (
-        await pool.query<{ verify: boolean; scriptTimeout: number }>(
-          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", editor_preferences AS editor FROM users WHERE id=$1',
+        await pool.query<
+          SkinSelection & {
+            verify: boolean;
+            scriptTimeout: number;
+            editor: unknown;
+          }
+        >(
+          'SELECT verify_tls AS verify, script_timeout AS "scriptTimeout", script_memory AS "scriptMemory", script_concurrency AS "scriptConcurrency", editor_preferences AS editor, skin, preferences FROM users WHERE id=$1',
           [user.id],
         )
       ).rows[0];
     return undefined;
   });
+  app.post<{ Body: SkinSelection | null }>(
+    "/settings/skin",
+    async (request, reply) => {
+      const user = await authenticated(request, reply);
+      if (!user) return;
+      if (!validSkin(request.body?.skin))
+        throw new Problem("Unknown app skin.");
+      await pool.query("UPDATE users SET skin=$1 WHERE id=$2", [
+        request.body.skin,
+        user.id,
+      ]);
+      return reply.code(204).send();
+    },
+  );
   app.post<{
-    Body: { verify: boolean; scriptTimeout?: number; editor?: unknown } | null;
-  }>("/settings", async (request, reply) => {
+    Body: {
+      verify?: unknown;
+      scriptTimeout?: number;
+      scriptMemory?: number;
+      scriptConcurrency?: number;
+      editor?: unknown;
+      preferences?: unknown;
+      skin?: unknown;
+      administration?: unknown;
+    } | null;
+  }>("/settings", { bodyLimit: 1024 * 1024 }, async (request, reply) => {
     const user = await authenticated(request, reply);
     if (!user) return;
-    if (typeof request.body?.verify !== "boolean")
+    const { preferences, skin } = request.body ?? {};
+    if (preferences !== undefined && !validPreferences(preferences))
+      throw new Problem("Invalid account preferences.");
+    if (skin !== undefined && !validSkin(skin))
+      throw new Problem("Unknown app skin.");
+    if (
+      !request.body ||
+      (typeof request.body.verify !== "boolean" &&
+        !(request.body.verify === undefined && preferences !== undefined))
+    )
       throw new Problem("Invalid TLS setting.");
+    const { scriptMemory, scriptConcurrency } = request.body;
+    if (
+      scriptMemory !== undefined &&
+      (!Number.isInteger(scriptMemory) || scriptMemory < 8 || scriptMemory > 54)
+    )
+      throw new Problem("Script memory must be 8–54 MiB.");
+    if (
+      scriptConcurrency !== undefined &&
+      (!Number.isInteger(scriptConcurrency) ||
+        scriptConcurrency < 1 ||
+        scriptConcurrency > 5)
+    )
+      throw new Problem("Script concurrency must be 1–5.");
     const seconds = request.body.scriptTimeout;
     const editor = request.body.editor;
     if (
@@ -253,13 +337,38 @@ export function buildApp(
       throw new Problem("Invalid editor preferences.");
     if (
       seconds !== undefined &&
-      (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
+      (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
     )
-      throw new Problem("Script timeout must be 1–60 seconds.");
-    await pool.query(
-      "UPDATE users SET verify_tls=$1,script_timeout=COALESCE($3,script_timeout),editor_preferences=COALESCE($4,editor_preferences) WHERE id=$2",
-      [request.body.verify, user.id, seconds ?? null, editor ?? null],
-    );
+      throw new Problem("Script timeout must be 1–3600 seconds.");
+    const { administration, verify } = request.body;
+    await transaction(pool, async (db) => {
+      if (administration !== undefined)
+        await saveAdministration(db, user.id, administration, setup.master);
+      await db.query(
+        `UPDATE users SET
+         verify_tls=COALESCE($1,verify_tls),
+         script_timeout=COALESCE($3,script_timeout),
+         editor_preferences=COALESCE($4,editor_preferences),
+         preferences=CASE WHEN $5::jsonb ? 'scriptTranslation' THEN
+           jsonb_set(preferences || $5::jsonb, '{scriptTranslation}',
+             COALESCE(preferences->'scriptTranslation','{}'::jsonb) || ($5::jsonb->'scriptTranslation'))
+           ELSE preferences || $5::jsonb END,
+         skin=COALESCE($6,skin),
+         script_memory=COALESCE($7,script_memory),
+         script_concurrency=COALESCE($8,script_concurrency)
+       WHERE id=$2`,
+        [
+          verify ?? null,
+          user.id,
+          seconds ?? null,
+          editor ?? null,
+          preferences ?? {},
+          skin ?? null,
+          scriptMemory ?? null,
+          scriptConcurrency ?? null,
+        ],
+      );
+    });
     return reply.code(204).send();
   });
 

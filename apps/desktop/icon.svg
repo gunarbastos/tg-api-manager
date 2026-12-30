@@ -1,7 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#ee7b45" />
-  <path
-    fill="#1a1010"
-    d="M89 111h177v65h-54v225h-70V176H89v-65Zm195 0h139v65h-68c-26 0-42 19-42 48v64c0 31 16 48 43 48 8 0 16-1 23-4v-45h-42v-60h109v151c-29 19-61 29-96 29-69 0-108-43-108-117v-67c0-72 42-112 112-112Z"
-  />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
+<title>Endpoints</title>
+<desc>A luminous brace joins two ports, with a request arrow leaving the midpoint.</desc>
+<defs>
+<linearGradient id="tile" x2="0.32" y2="1">
+<stop offset="0" stop-color="#25345c"/>
+<stop offset="0.5" stop-color="#101d40"/>
+<stop offset="1" stop-color="#081026"/>
+</linearGradient>
+<linearGradient id="blue" x2="0.16" y2="1">
+<stop offset="0" stop-color="#6ef4ff"/>
+<stop offset="0.5" stop-color="#39abff"/>
+<stop offset="1" stop-color="#5171ff"/>
+</linearGradient>
+<linearGradient id="gold" x2="0.3" y2="1">
+<stop offset="0" stop-color="#fff695"/>
+<stop offset="0.5" stop-color="#ffbe35"/>
+<stop offset="1" stop-color="#ff8215"/>
+</linearGradient>
+</defs>
+<rect x="6" y="6" width="244" height="244" rx="55" fill="url(#tile)"/>
+<rect x="7.5" y="7.5" width="241" height="241" rx="54" stroke="#ffffff" stroke-opacity=".1" fill="none" stroke-width="3"/>
+<path d="M152 60H116Q88 60 88 88V98Q88 123 55 128Q88 133 88 158V168Q88 196 116 196H152" stroke="url(#blue)" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="157" cy="60" r="25" fill="#141e3e"/>
+<circle cx="157" cy="60" r="22" fill="#93f4ff"/>
+<circle cx="157" cy="60" r="9" fill="#152248"/>
+<circle cx="157" cy="196" r="25" fill="#141e3e"/>
+<circle cx="157" cy="196" r="22" fill="#6d9bff"/>
+<circle cx="157" cy="196" r="9" fill="#0d1b39"/>
+<path d="M110 128Q110 116 122 116H177V95Q177 86 185 92L224 123Q230 128 224 133L185 164Q177 170 177 161V140H122Q110 140 110 128Z" fill="url(#gold)" />
 </svg>

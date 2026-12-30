@@ -16,12 +16,14 @@ COPY common/api common/api
 RUN node tools/build-guest.mjs
 
 FROM wasm AS worker
-COPY --from=deps /app/dist/scripts/guest.js dist/scripts/
+COPY --from=deps /app/dist/scripts/guest.js /app/dist/scripts/modules.bin dist/scripts/
 COPY common/engine common/engine
 RUN cargo build --manifest-path common/engine/Cargo.toml --locked --release
 
 FROM deps
 COPY --from=worker /app/common/engine/target/release/tgam-script common/engine/target/release/tgam-script
+COPY tools/build-validators.mjs tools/
+COPY tools/schemas tools/schemas
 COPY tsconfig.base.json ./
 COPY apps/api ./apps/api
 COPY tools/copy-api-assets.mjs ./tools/copy-api-assets.mjs

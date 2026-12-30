@@ -5,13 +5,13 @@ Decisions 1–50 were agreed in discussion. The owner reviewed 51–70 and accep
 ## 9 · Credentials and OAuth
 
 51. [Should personal overrides work by reference only?](#private-values) **Yes.** Keep their values out of script inputs, including explicit resolution. Permit a temporary replacement without reading the old secret.
-52. [Should TGAM retain control of OAuth grants?](#private-values) **Yes.** Select an existing named configuration. Leave token inspection, acquisition, refresh preferences and revocation in Authorization.
+52. [Should TGAM retain control of OAuth grants?](#private-values) **Yes.** Select an existing named configuration. Keep acquisition and revocation in Authorization. Scripts may inspect non-secret status and request a refresh.
 53. [Should scripts receive a protected view of the response?](#private-values) **No.** Deliver the original response to the post-response script within the 2 MiB preview limit introduced in 4.1. Preserve protection for display and history. Allow exact token extraction and reuse.
 
 ## 10 · Additional requests
 
-54. [Should a Send execute one target operation?](#network-and-lifetime) **By default, yes.** Outcomes are success or failure. Post-response code alone can explicitly retry the same request once. No implicit retry, independent HTTP helper or invocation of other saved requests.
-55. [Should scripts be synchronous?](#network-and-lifetime) **Yes.** Provide no timers, background jobs, imports or network bindings. Reject asynchronous results.
+54. [Should a Send execute one target operation?](#network-and-lifetime) **By default, yes.** Outcomes are success or failure. Post-response code alone can explicitly retry the same request once. The limit applies per request. [#32](scripting-capabilities.md#who-controls-execution-e7) adds explicit saved and inline calls.
+55. [Should scripts be synchronous?](#network-and-lifetime) **Revised in [#32](scripting-capabilities.md#e9-decisions).** Each source waits for promises, named tests and timers. Background work cannot outlive its source.
 
 ## 11 · Assertions
 
@@ -26,8 +26,8 @@ Decisions 1–50 were agreed in discussion. The owner reviewed 51–70 and accep
 ## 13 · Editing
 
 60. [Should Scripts join the existing editor tabs?](#editing-and-review) **Yes.** Separate Pre-request and Post-response, inspect inherited sources, preserve Save, Send and both layouts.
-61. [Should we keep the plain editor for this release?](#editing-and-review) **Yes.** Include execution errors with source locations and defer live diagnostics, highlighting, completion and editor libraries.
-62. [Should output stay with its request?](#editing-and-review) **Yes.** Use a per-request report instead of an application-wide console.
+61. [Should we keep the plain editor for this release?](#editing-and-review) **Revised.** The editor includes source locations, live diagnostics, highlighting, completion and navigation to script libraries.
+62. [Should output stay with its request?](#editing-and-review) **Yes.** Keep per-request reports and provide a separate personal workspace console.
 63. [Should session variables be directly editable?](#editing-and-review) **Yes.** Inspect, change or clear values for the active workspace tab and environment.
 
 ## 14–15 · Lifecycle and storage
@@ -39,7 +39,7 @@ Decisions 1–50 were agreed in discussion. The owner reviewed 51–70 and accep
 
 ## 16–19 · Compatibility and acceptance
 
-68. [Should the API be TGAM-specific?](#future-work) **Yes.** Keep JavaScript source and documented semantics. Defer compatibility shims, package imports, SOAP helpers and automated runners.
+68. [Should the API be TGAM-specific?](#future-work) **Yes.** Keep JavaScript source and documented semantics. Use managed workspace packages. Source conversion, SOAP and UI runners have separate scopes.
 69. [Should the existing fixtures drive QA?](#future-work) **Yes.** Supply ready-made examples, a local OAuth flow, failure cases and separate server and desktop evidence.
 70. [Should functional QA be a single handoff?](#future-work) **Yes.** Include the bilingual library reference, migration and regression checks, Linux standalone build and limitations.
 
@@ -61,11 +61,11 @@ An assertion inside a named test is an observation. An uncaught exception outsid
 
 ## Editing and review
 
-A plain source editor uses the existing UI and introduces no dependency or new keyboard model. Runtime syntax errors are important immediately. Live diagnostics and highlighting warrant a later editor comparison across Chromium, WebKitGTK and WebView2. Keeping the report in its originating tab makes simultaneous failures easier to compare and avoids retaining console output in history.
+The script editor uses CodeMirror. Exercise diagnostics, completion and snippets across Chromium, WebKitGTK and WebView2. Keeping the report in its originating tab makes simultaneous failures easier to compare and avoids retaining console output in history.
 
 ## Future work
 
-The versioned behavior described in the library reference is the compatibility commitment. Imports need a disabled-by-default preview and explicit conversion of foreign APIs. Libraries can wait indefinitely. Automation needs an execution identity, budgets and renewal policy. Neither a collection runner nor external infrastructure is needed for functional QA.
+The versioned behavior described in the library reference is the compatibility commitment. Imports need a disabled-by-default preview and explicit conversion of foreign APIs. Libraries are scoped to their workspace, collection or folder. Automation needs an execution identity, budgets and renewal policy. Neither a collection runner nor external infrastructure is needed for functional QA.
 
 ## Evidence and trade-offs
 

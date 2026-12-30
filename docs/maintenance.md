@@ -12,6 +12,16 @@ For disaster recovery install the matching release on a clean host, initialize i
 
 The encrypted archive contains a logical PostgreSQL dump, the private 32-byte key, .env and VERSION. Restore checks all files and applies SQL in one transaction. It invalidates sessions and activation and reset links. A restore also rewinds saved recovery codes and identity links. Reissue codes and review accounts after a disaster. The old configuration is saved as restored-config.private while the destination keeps its own settings. Keep the previous backup until you verify both data and access. If the application stays stopped after an error inspect the logs and key before restarting. Check for interrupted operations before removing .operator-lock.
 
+## Transfer one workspace
+
+Use these commands on the installation host with administrator access to the deployment. Both installations must have matching schema versions. The destination needs an existing account for each source member, creator, history actor and owner of personal data. Verify account identities on both installations. To look up IDs, run `docker compose exec postgres psql -U postgres -d tgam -c 'SELECT id, username FROM users'`. The workspace ID is in its TGAM URL.
+
+1. On the source run `./tgam workspace-export WORKSPACE_UUID`. Choose a unique transfer password. Copy the encrypted file from `backups/` and transmit the password separately.
+2. On the destination create `accounts.json` with one verified mapping per user, for example `{"source-user-uuid":"destination-user-uuid"}`. Each destination account can appear once. Mapping a user transfers their membership, overrides, personal environments and server OAuth grants to that account.
+3. Run `./tgam workspace-import FILE accounts.json`. Check the destination membership and send a test request. The source remains intact. Import preserves workspace and item IDs and rolls back on conflicts or missing mappings.
+
+The transfer package includes shared and private workspace data. Anyone with the package and password can decrypt it. The destination reseals values with its own installation key. The source key, login accounts, sessions, Desktop grants and local history stay behind. The transfer runs in memory and supports up to 512 MiB of serialized data. Use installation backup and restore for full-server recovery.
+
 ## Upgrades
 
 Retain the original installation directory and a verified backup. Run `./tgam upgrade ARCHIVE` with the matching SHA256SUMS alongside the archive. It stages the next distribution and takes a backup before migrating. If health fails, inspect logs before `./tgam rollback`. Restoring a backup discards subsequent changes. Never downgrade the application against a migrated database. PostgreSQL major upgrades require a separately tested logical migration.

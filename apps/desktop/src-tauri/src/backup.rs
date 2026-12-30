@@ -29,26 +29,48 @@ fn binding(url: &str, user: &str, n: u64) -> Vec<u8> {
         .to_string()
         .into_bytes()
 }
-pub fn write(v: &Vault<'_>, url: &str, password: &str, mut out: impl Write) -> Result<()> {
+fn selected(categories: &Value, k: &str, r: &str) -> bool {
+    let key = match (k, r) {
+        ("history" | "body" | "example", _) => "history",
+        ("oauth", _) => "oauth",
+        ("state", "window") | ("draft", _) => "drafts",
+        ("state", _) => "settings",
+        ("binding" | "file" | "attachment", _) => "files",
+        _ => "other",
+    };
+    categories[key] != false
+}
+pub fn write(
+    v: &Vault<'_>,
+    url: &str,
+    password: &str,
+    categories: &Value,
+    mut out: impl Write,
+) -> Result<()> {
     let salt = Key::<Aes256Gcm>::generate();
     let cipher = derive(password, &salt)?;
     let fail = "Cannot write backup.";
     out.write_all(MAGIC)
         .and_then(|_| out.write_all(&salt))
         .map_err(|_| fail)?;
-    let mut stmt=v.db.prepare("SELECT workspace,kind,record,created FROM records WHERE server=? AND account=? AND NOT(kind='state' AND record='mcp') ORDER BY created").map_err(|_|fail)?;
+    let mut stmt=v.db.prepare("SELECT workspace,kind,record,created FROM records WHERE server=? AND account=? AND kind NOT IN ('device','npm') AND NOT(kind='state' AND record='mcp') ORDER BY created").map_err(|_|fail)?;
     let mut rows = stmt.query(params![v.server, v.user]).map_err(|_| fail)?;
     for n in 0.. {
-        let row: Option<Row> = if let Some(r) = rows.next().map_err(|_| fail)? {
-            let (w, k, id): (String, String, String) = (
-                r.get(0).map_err(|_| fail)?,
-                r.get(1).map_err(|_| fail)?,
-                r.get(2).map_err(|_| fail)?,
-            );
-            let value = v.get(&w, &k, &id)?;
-            Some((w, k, id, r.get(3).map_err(|_| fail)?, value))
-        } else {
-            None
+        let row: Option<Row> = loop {
+            if let Some(r) = rows.next().map_err(|_| fail)? {
+                let (w, k, id): (String, String, String) = (
+                    r.get(0).map_err(|_| fail)?,
+                    r.get(1).map_err(|_| fail)?,
+                    r.get(2).map_err(|_| fail)?,
+                );
+                if !selected(categories, &k, &id) {
+                    continue;
+                }
+                let value = v.get(&w, &k, &id)?;
+                break Some((w, k, id, r.get(3).map_err(|_| fail)?, value));
+            } else {
+                break None;
+            }
         };
         let bytes = serde_json::to_vec(&row).map_err(|_| fail)?;
         let nonce = Nonce::generate();
@@ -74,7 +96,13 @@ pub fn write(v: &Vault<'_>, url: &str, password: &str, mut out: impl Write) -> R
     }
     out.flush().map_err(|_| fail.into())
 }
-pub fn restore(v: &Vault<'_>, url: &str, password: &str, mut input: impl Read) -> Result<()> {
+pub fn restore(
+    v: &Vault<'_>,
+    url: &str,
+    password: &str,
+    categories: &Value,
+    mut input: impl Read,
+) -> Result<()> {
     let mut header = [0; 40];
     input.read_exact(&mut header).map_err(|_| INVALID)?;
     if &header[..8] != MAGIC {
@@ -111,6 +139,9 @@ pub fn restore(v: &Vault<'_>, url: &str, password: &str, mut input: impl Read) -
         };
         if k == "state" && r == "mcp" {
             return Err(INVALID.into());
+        }
+        if !selected(categories, &k, &r) {
+            continue;
         }
         v.put(&w, &k, &r, &value)?;
         tx.execute("UPDATE records SET created=? WHERE server=? AND account=? AND workspace=? AND kind=? AND record=?",params![time,v.server,v.user,w,k,r]).map_err(|_|INVALID)?;

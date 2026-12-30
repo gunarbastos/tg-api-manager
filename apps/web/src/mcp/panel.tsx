@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
+import { tr, labelText, locale, formatNumber } from "../i18n";
+import { decide, invalid, toast, problem } from "../feedback";
+import { createPortal } from "react-dom";
+import { useEffect, useState, useImperativeHandle, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   defaults,
   tools,
   controls,
   type Access,
+  type Overrides,
+  effectiveAccess,
+  changedAccess,
   type Activity,
 } from "../../../../common/api/mcp";
 import type { Workspace } from "../../../../common/api/workspaces";
@@ -16,6 +22,7 @@ import "./panel.less";
 
 type Tab = "Agents" | "Access" | "Activity";
 interface Store {
+  overrides?: Record<string, Overrides>;
   access: Access;
   activity: Activity[];
   skip?: string;
@@ -67,23 +74,32 @@ function inspect() {
 function toggle(set: string[], k: string) {
   return set.includes(k) ? set.filter((x) => x !== k) : [...set, k];
 }
+export type McpDraft = {
+  prepare: () => Promise<false | undefined | (() => void)>;
+  reveal: () => void;
+};
 function AccessForm({
+  draft,
+  reveal,
   initial,
   save,
   workspaces,
 }: {
+  draft: Ref<McpDraft> | undefined;
+  reveal: () => void;
   initial: Access;
   save: (a: Access) => void;
   workspaces: Workspace[];
 }) {
   const [a, update] = useState(initial);
   const [destinations, origins] = useState(a.origins.join("\n"));
-  const [error, warn] = useState("");
-  function submit(enabled: boolean) {
-    if (!enabled) {
-      save({ ...initial, enabled });
-      return;
-    }
+
+  async function prepare() {
+    if (initial === a && destinations === initial.origins.join("\n")) return;
+    if (!a.enabled && initial.enabled)
+      return () => {
+        save({ ...initial, enabled: false });
+      };
     try {
       const list = destinations
         .split("\n")
@@ -102,21 +118,67 @@ function AccessForm({
             throw Error();
           return url.origin;
         });
-      save({ ...a, enabled, origins: [...new Set(list)] });
+      if (
+        a.enabled &&
+        a.mode === "Assisted" &&
+        a.visibility === "Original content" &&
+        a.scope !== "None" &&
+        (!initial.enabled ||
+          initial.mode !== a.mode ||
+          initial.visibility !== a.visibility ||
+          initial.scope === "None" ||
+          (initial.scope !== "All" &&
+            (a.scope === "All" ||
+              a.selected.some((id) => !initial.selected.includes(id))))) &&
+        !(await decide({
+          title: tr("Allow unmasked responses?"),
+          message: tr(
+            "This profile can read original responses, including files and credentials returned by targets.",
+          ),
+          groups: [
+            {
+              title: "Workspaces",
+              items:
+                a.scope === "All"
+                  ? ["All workspaces"]
+                  : workspaces
+                      .filter((w) => a.selected.includes(w.id))
+                      .map((w) => w.name),
+            },
+          ],
+          accept: tr("Allow"),
+        }))
+      )
+        return false as const;
+      return () => {
+        save({ ...a, origins: [...new Set(list)] });
+      };
     } catch {
-      warn(
-        "Enter one HTTP or HTTPS origin per line, without paths or credentials.",
+      reveal();
+      invalid(
+        tr(
+          "Enter one HTTP or HTTPS origin per line, without paths or credentials.",
+        ),
+        "#mcp-origins",
       );
+      return false as const;
     }
   }
+  useImperativeHandle(draft, () => ({ prepare, reveal }));
   const groups = [...new Set(tools.map((t) => t.group)), "Capabilities"];
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit(true);
-      }}
-    >
+    <div className="mcp-access">
+      <label className="check">
+        <input
+          aria-label={tr("Enable MCP")}
+          type="checkbox"
+          checked={a.enabled}
+          onChange={(e) => {
+            update({ ...a, enabled: e.target.checked });
+          }}
+        />
+        {tr("Enable MCP")}
+      </label>
       <div className="mcp-modes">
         {(["Observer", "Assisted", "Full access"] as const).map((mode, i) => (
           <button
@@ -127,40 +189,35 @@ function AccessForm({
               update({ ...a, mode });
             }}
           >
-            {mode}
+            {labelText(mode)}
             <small>
               {
                 [
-                  "Inspect and preview",
-                  "Review before acting",
-                  "Automate permitted actions",
+                  tr("Inspect and preview"),
+                  tr("Review before acting"),
+                  tr("Automate permitted actions"),
                 ][i]
               }
             </small>
           </button>
         ))}
       </div>
-      <p>
-        All local agents share this access. Data they read may reach their
-        providers. Full access can contact local services and use authorized
-        credentials.
-      </p>
       <div className="mcp-grid">
         <label>
-          Workspaces
+          {tr("Workspaces for this profile")}
           <select
             value={a.scope}
             onChange={(e) => {
               update({ ...a, scope: e.target.value as Access["scope"] });
             }}
           >
-            <option>All</option>
-            <option>None</option>
-            <option>Selected</option>
+            <option value="All">{tr("All")}</option>
+            <option value="None">{tr("None")}</option>
+            <option value="Selected">{tr("Selected")}</option>
           </select>
         </label>
         <label>
-          Response visibility
+          {tr("Response visibility")}
           <select
             value={a.visibility}
             onChange={(e) => {
@@ -170,9 +227,9 @@ function AccessForm({
               });
             }}
           >
-            <option>Metadata only</option>
-            <option>Masked content</option>
-            <option>Original content</option>
+            <option value="Metadata only">{tr("Metadata only")}</option>
+            <option value="Masked content">{tr("Masked content")}</option>
+            <option value="Original content">{tr("Original content")}</option>
           </select>
         </label>
       </div>
@@ -189,13 +246,8 @@ function AccessForm({
             {w.name} · @{w.owner.username}
           </label>
         ))}
-      {a.visibility === "Original content" && (
-        <p className="warning">
-          Original responses may expose files and credentials echoed by targets.
-        </p>
-      )}
       <details>
-        <summary>Advanced permissions</summary>
+        <summary>{tr("Advanced permissions")}</summary>
         <label className="check">
           <input
             type="checkbox"
@@ -204,10 +256,11 @@ function AccessForm({
               update({ ...a, restricted: !a.restricted });
             }}
           />
-          Require approval outside trusted destinations
+          {tr("Require approval outside trusted destinations")}
         </label>
         {a.restricted && (
           <textarea
+            id="mcp-origins"
             placeholder="https://dev.example.com"
             value={destinations}
             onChange={(e) => {
@@ -220,9 +273,9 @@ function AccessForm({
             <label key={k}>
               {
                 [
-                  "MCP calls / minute",
-                  "HTTP requests / minute",
-                  "Activity entries",
+                  tr("MCP calls / minute"),
+                  tr("HTTP requests / minute"),
+                  tr("Activity entries"),
                 ][i]
               }
               <input
@@ -239,7 +292,9 @@ function AccessForm({
           ))}
         </div>
         <small>
-          Zero means unlimited for either rate. Each redirect and retry counts.
+          {tr(
+            "Zero means unlimited for either rate. Each redirect and retry counts.",
+          )}
         </small>
         {groups.map((g) => {
           const items =
@@ -253,7 +308,7 @@ function AccessForm({
           return (
             <details key={g}>
               <summary>
-                {g} · {on.length}/{ids.length}
+                {labelText(g)} · {on.length}/{ids.length}
               </summary>
               <button
                 type="button"
@@ -267,7 +322,8 @@ function AccessForm({
                   });
                 }}
               >
-                {on.length === ids.length ? "Clear" : "Select"} category
+                {on.length === ids.length ? tr("Clear") : tr("Select")}
+                {" " + tr("category")}
               </button>
               {items.map(([k, v]) => (
                 <label className="check" key={k}>
@@ -280,7 +336,7 @@ function AccessForm({
                   />
                   <span>
                     {k}
-                    <small>{v}</small>
+                    <small>{labelText(v)}</small>
                   </span>
                 </label>
               ))}
@@ -288,23 +344,7 @@ function AccessForm({
           );
         })}
       </details>
-      {error && <p role="alert">{error}</p>}
-      <footer>
-        {initial.enabled && (
-          <button
-            type="button"
-            onClick={() => {
-              submit(false);
-            }}
-          >
-            Disable MCP
-          </button>
-        )}
-        <button className="primary">
-          {initial.enabled ? "Apply access" : "Enable MCP"}
-        </button>
-      </footer>
-    </form>
+    </div>
   );
 }
 class BridgeState {
@@ -332,27 +372,48 @@ class BridgeState {
 export function Mcp({
   session,
   workspaces = [],
+  target,
+  draft,
+  onOpen,
+  onClose,
 }: {
+  target?: HTMLElement | null;
+  draft?: Ref<McpDraft>;
+  onOpen?: () => void;
+  onClose?: () => void;
   session?: Session;
   workspaces?: Workspace[];
 }) {
-  const [tab, show] = useState<Tab | null>(null);
+  const [selectedAgent, setRegistration] = useState(""),
+    [revision, refresh] = useState(0);
+  const [current, show] = useState<Tab | null>(null);
+  const tab = current ?? (target ? "Access" : null);
   const [list, setList] = useState<Agent[]>([]);
   const [controller] = useState(() => new BridgeState());
   const { store } = controller;
   const [approval, ask] = useState<Review | null>(null);
   const [running, set] = useState(false);
-  const [error, warn] = useState("");
+
   const [query, filter] = useState("");
   const [busy, block] = useState(false);
   function persist() {
-    controller.save(warn);
+    controller.save(toast);
   }
   function activate(access: Access) {
     controller.runtime?.stop();
     set(false);
     controller.configure(access);
-    if (!session || !access.enabled) return;
+    const profiles = Object.fromEntries(
+      ["codex", "claude", "antigravity"].map((k) => [
+        k,
+        effectiveAccess(access, store.overrides?.[k]),
+      ]),
+    );
+    if (
+      !session ||
+      !(access.enabled || Object.values(profiles).some((a) => a.enabled))
+    )
+      return;
     const runtime = new Runtime(
       session,
       access,
@@ -376,27 +437,42 @@ export function Mcp({
             return { message, remember, finish };
           });
         }),
-      (origin) => {
-        if (!store.access.origins.includes(origin))
+      (origin, name) => {
+        if (name) {
+          const overrides = (store.overrides ??= {});
+          const target = (overrides[name] ??= {});
+          target.origins = [
+            ...new Set([...(target.origins ?? store.access.origins), origin]),
+          ];
+          profiles[name]?.origins.push(origin);
+        } else if (!store.access.origins.includes(origin))
           store.access.origins.push(origin);
         persist();
       },
       (entry) => {
         store.activity.unshift(entry);
-        store.activity.splice(store.access.retention);
+        let count = 0;
+        const limit = entry.registration
+          ? (profiles[entry.registration]?.retention ?? access.retention)
+          : access.retention;
+        store.activity = store.activity.filter(
+          (item) =>
+            item.registration !== entry.registration || ++count <= limit,
+        );
         persist();
         setList((items) => items.slice());
       },
     );
     controller.attach(runtime);
     void runtime
-      .start()
+      .start(profiles)
       .then(() => {
         if (controller.runtime === runtime) set(true);
       })
       .catch((e: unknown) => {
-        warn(String(e));
+        problem(String(e), tr("MCP action failed"));
         show("Access");
+        onOpen?.();
       });
   }
   const locked = session?.locked;
@@ -416,11 +492,14 @@ export function Mcp({
           ["Update available", "Missing"].includes(a.state) &&
           store.skip !== a.installed,
       );
-      if (update && session && !locked) show("Agents");
-      if (session && !locked && store.access.enabled) activate(store.access);
+      if (update && session && !locked) {
+        show("Agents");
+        onOpen?.();
+      }
+      if (session && !locked) activate(store.access);
     };
     void load().catch((e: unknown) => {
-      warn(String(e));
+      problem(String(e), tr("MCP action failed"));
     });
     return () => {
       disposed = true;
@@ -448,11 +527,8 @@ export function Mcp({
       }
       const agents = await inspect();
       setList(agents);
-      warn(
-        action === "inspect"
-          ? ""
-          : "Registration saved. Restart the agent session.",
-      );
+      if (action !== "inspect")
+        toast(tr("Restart the agent session to apply registration changes."));
       if (
         action === "remove" &&
         !agents.some((a) => ["Installed", "Update available"].includes(a.state))
@@ -461,17 +537,278 @@ export function Mcp({
         persist();
       }
     } catch (e) {
-      warn(String(e));
+      problem(String(e), tr("MCP action failed"));
     } finally {
       block(false);
     }
   }
   const open = (next: Tab | null) => {
     show(next);
-    warn("");
+    if (!next) onClose?.();
   };
   const updates = list.filter(
     (a) => a.state === "Update available" || a.state === "Missing",
+  );
+  const panel = (
+    <div className="mcp-panel">
+      {!session && (
+        <div className="line">
+          <h2>{tr("Local MCP")}</h2>
+          <small>
+            {running ? labelText(store.access.mode) : tr("Disabled")}
+          </small>
+          <button
+            onClick={() => {
+              open(null);
+            }}
+          >
+            {tr("Close")}
+          </button>
+        </div>
+      )}
+      <div className="mcp-nav">
+        {(["Access", "Agents", "Activity"] as const)
+          .filter((k) => session || k === "Agents")
+          .map((k) => (
+            <button
+              key={k}
+              aria-pressed={tab === k}
+              onClick={() => {
+                open(k);
+              }}
+            >
+              {labelText(k)}
+            </button>
+          ))}
+      </div>
+      {session && (
+        <div hidden={tab !== "Access"}>
+          <select
+            aria-label={tr("Agent")}
+            value={selectedAgent}
+            onChange={(e) => {
+              setRegistration(e.target.value);
+            }}
+          >
+            <option value="">{tr("All agents")}</option>
+            {list.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+          {selectedAgent && (
+            <div className="actions">
+              {[
+                "*",
+                ...Object.keys(store.overrides?.[selectedAgent] ?? {}).filter(
+                  (k) => k !== "tools",
+                ),
+                ...Object.keys(
+                  store.overrides?.[selectedAgent]?.tools ?? {},
+                ).map((k) => "tools." + k),
+              ].map((k) => (
+                <button
+                  key={k}
+                  onClick={() => {
+                    const v = store.overrides?.[selectedAgent];
+                    if (!v) return;
+                    if (k === "*") delete store.overrides?.[selectedAgent];
+                    else if (k.startsWith("tools."))
+                      delete v.tools?.[k.slice(6)];
+                    else Reflect.deleteProperty(v, k);
+                    activate(store.access);
+                    persist();
+                    refresh((n) => n + 1);
+                  }}
+                >
+                  {tr("Inherit")} · {k === "*" ? tr("All") : k}
+                </button>
+              ))}
+            </div>
+          )}
+          <AccessForm
+            draft={draft}
+            key={
+              selectedAgent + String(store.access.enabled) + String(revision)
+            }
+            reveal={() => {
+              show("Access");
+              const details = document.querySelector<HTMLDetailsElement>(
+                ".mcp-access details",
+              );
+              if (details) details.open = true;
+            }}
+            initial={
+              selectedAgent
+                ? effectiveAccess(
+                    store.access,
+                    store.overrides?.[selectedAgent],
+                  )
+                : store.access
+            }
+            workspaces={workspaces}
+            save={(access) => {
+              if (selectedAgent) {
+                const overrides = (store.overrides ??= {});
+                overrides[selectedAgent] = changedAccess(
+                  store.access,
+                  access,
+                  overrides[selectedAgent],
+                );
+                activate(store.access);
+              } else activate(access);
+              refresh((n) => n + 1);
+              persist();
+            }}
+          />
+        </div>
+      )}
+      {tab === "Agents" && (
+        <>
+          {updates.length > 0 && (
+            <section>
+              <strong>{tr("Bridge update available")}</strong>
+              <button
+                onClick={() => {
+                  open(null);
+                }}
+              >
+                {tr("Remind me later")}
+              </button>{" "}
+              {session && (
+                <button
+                  onClick={() => {
+                    controller.skip(updates[0]?.installed ?? "");
+                    persist();
+                    open(null);
+                  }}
+                >
+                  {tr("Skip this version")}
+                </button>
+              )}
+            </section>
+          )}
+          {list[0]?.sandbox && <p>{tr("Development profile")}</p>}
+          {list.map((agent) => (
+            <section key={agent.name}>
+              <strong>{hosts.get(agent.name)}</strong> ·{" "}
+              {labelText(agent.state)}
+              <small>
+                {agent.detected
+                  ? tr("Profile or executable detected")
+                  : tr("Client not detected")}{" "}
+                · {agent.file}
+              </small>
+              <div className="mcp-nav">
+                {["Absent", "Update available", "Missing"].includes(
+                  agent.state,
+                ) && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void register(
+                        agent,
+                        agent.state === "Absent" ? "install" : "update",
+                      )
+                    }
+                  >
+                    {agent.state === "Absent" ? tr("Install") : tr("Update")}
+                  </button>
+                )}
+                {[
+                  "Installed",
+                  "Disabled",
+                  "Missing",
+                  "Update available",
+                ].includes(agent.state) && (
+                  <button
+                    disabled={busy}
+                    onClick={() => void register(agent, "remove")}
+                  >
+                    {tr("Remove")}
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() => void register(agent, "inspect")}
+                >
+                  {tr("Check again")}
+                </button>
+              </div>
+              {agent.manual && (
+                <details>
+                  <summary>{tr("Manual configuration")}</summary>
+                  <p>
+                    {agent.binary} → {agent.installed}
+                  </p>
+                  <pre>{agent.manual}</pre>
+                </details>
+              )}
+            </section>
+          ))}
+        </>
+      )}
+      {tab === "Activity" && (
+        <>
+          <input
+            placeholder={tr("Filter by agent, method, workspace or outcome")}
+            value={query}
+            onChange={(e) => {
+              filter(e.target.value);
+            }}
+          />
+          {store.activity.length === 0 && <p>{tr("No activity recorded.")}</p>}
+          {store.activity.map((entry, i) => {
+            const ws = workspaces.find((w) => w.id === entry.workspace);
+            if (
+              !JSON.stringify([entry, ws?.name])
+                .toLowerCase()
+                .includes(query.toLowerCase())
+            )
+              return null;
+            return (
+              <section key={i}>
+                <strong>{entry.tool}</strong> · {labelText(entry.outcome)} ·{" "}
+                {formatNumber(entry.elapsed)} ms
+                <small>
+                  {new Date(entry.time).toLocaleString(locale())} ·{" "}
+                  {entry.agent || tr("Local agent")} ·{" "}
+                  {ws?.name ?? entry.workspace} · {labelText(entry.approval)}
+                </small>
+                <code>{entry.resource}</code>
+                {entry.run && session && ws && (
+                  <button
+                    onClick={() => {
+                      void (async () => {
+                        const history = await local<
+                          { id: string; mcp?: string }[]
+                        >("history", null, ws.id);
+                        const hit = history.find((h) => h.mcp === entry.run);
+                        if (!hit) throw Error("History unavailable.");
+                        const record = await local<HistoryEntry>(
+                          "read",
+                          null,
+                          ws.id,
+                          hit.id,
+                        );
+                        session.open(ws.id);
+                        session.active?.inspect(record);
+                        open(null);
+                      })().catch((e: unknown) => {
+                        problem(String(e), tr("MCP action failed"));
+                      });
+                    }}
+                  >
+                    {tr("Open history")}
+                  </button>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
+    </div>
   );
   return (
     <>
@@ -480,219 +817,28 @@ export function Mcp({
         aria-pressed={running}
         onClick={() => {
           open(session ? "Access" : "Agents");
+          onOpen?.();
         }}
       >
-        MCP{running ? " · " + store.access.mode : ""}
+        MCP
+        {running
+          ? " · " + labelText(store.access.mode)
+          : session
+            ? " " + tr("· Off")
+            : ""}
       </button>
-      {tab && (
-        <Modal
-          close={() => {
-            open(null);
-          }}
-        >
-          <div className="mcp-panel">
-            <div className="line">
-              <h2>Local MCP</h2>
-              <small>{running ? store.access.mode : "Disabled"}</small>
-              <button
-                onClick={() => {
-                  open(null);
-                }}
-              >
-                Close
-              </button>
-            </div>
-            <div className="mcp-nav">
-              {(["Access", "Agents", "Activity"] as const)
-                .filter((k) => session || k === "Agents")
-                .map((k) => (
-                  <button
-                    key={k}
-                    aria-pressed={tab === k}
-                    onClick={() => {
-                      open(k);
-                    }}
-                  >
-                    {k}
-                  </button>
-                ))}
-            </div>
-            {!platform.access && session && (
-              <p className="warning">
-                Memory only. Secure storage is unavailable.
-              </p>
-            )}
-            {error && <p role="alert">{error}</p>}
-            {tab === "Access" && (
-              <AccessForm
-                initial={store.access}
-                workspaces={workspaces}
-                save={(access) => {
-                  activate(access);
-                  persist();
-                  open(null);
-                }}
-              />
-            )}
-            {tab === "Agents" && (
-              <>
-                {updates.length > 0 && (
-                  <section>
-                    <strong>Bridge update available</strong>
-                    <p>
-                      Review the installed agents below. Existing permissions
-                      are retained.
-                    </p>
-                    <button
-                      onClick={() => {
-                        open(null);
-                      }}
-                    >
-                      Remind me later
-                    </button>{" "}
-                    {session && (
-                      <button
-                        onClick={() => {
-                          controller.skip(updates[0]?.installed ?? "");
-                          persist();
-                          open(null);
-                        }}
-                      >
-                        Skip this version
-                      </button>
-                    )}
-                  </section>
-                )}
-                {list[0]?.sandbox && (
-                  <p>
-                    Development profile · Registrations are isolated from your
-                    normal agents.
-                  </p>
-                )}
-                {list.map((agent) => (
-                  <section key={agent.name}>
-                    <strong>{hosts.get(agent.name)}</strong> · {agent.state}
-                    <small>
-                      {agent.detected
-                        ? "Profile or executable detected"
-                        : "Client not detected"}{" "}
-                      · {agent.file}
-                    </small>
-                    <div className="mcp-nav">
-                      {["Absent", "Update available", "Missing"].includes(
-                        agent.state,
-                      ) && (
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            void register(
-                              agent,
-                              agent.state === "Absent" ? "install" : "update",
-                            )
-                          }
-                        >
-                          {agent.state === "Absent" ? "Install" : "Update"}
-                        </button>
-                      )}
-                      {[
-                        "Installed",
-                        "Disabled",
-                        "Missing",
-                        "Update available",
-                      ].includes(agent.state) && (
-                        <button
-                          disabled={busy}
-                          onClick={() => void register(agent, "remove")}
-                        >
-                          Remove
-                        </button>
-                      )}
-                      <button
-                        disabled={busy}
-                        onClick={() => void register(agent, "inspect")}
-                      >
-                        Check again
-                      </button>
-                    </div>
-                    {agent.manual && (
-                      <details>
-                        <summary>Manual configuration</summary>
-                        <p>
-                          Install copies the companion from {agent.binary} to{" "}
-                          {agent.installed}. For manual registration use the
-                          source path or copy it to the indicated destination.
-                        </p>
-                        <pre>{agent.manual}</pre>
-                      </details>
-                    )}
-                  </section>
-                ))}
-              </>
-            )}
-            {tab === "Activity" && (
-              <>
-                <input
-                  placeholder="Filter by agent, method, workspace or outcome"
-                  value={query}
-                  onChange={(e) => {
-                    filter(e.target.value);
-                  }}
-                />
-                {store.activity.length === 0 && <p>No activity recorded.</p>}
-                {store.activity.map((entry, i) => {
-                  const ws = workspaces.find((w) => w.id === entry.workspace);
-                  if (
-                    !JSON.stringify([entry, ws?.name])
-                      .toLowerCase()
-                      .includes(query.toLowerCase())
-                  )
-                    return null;
-                  return (
-                    <section key={i}>
-                      <strong>{entry.tool}</strong> · {entry.outcome} ·{" "}
-                      {entry.elapsed} ms
-                      <small>
-                        {new Date(entry.time).toLocaleString()} ·{" "}
-                        {entry.agent || "Local agent"} ·{" "}
-                        {ws?.name ?? entry.workspace} · {entry.approval}
-                      </small>
-                      <code>{entry.resource}</code>
-                      {entry.run && session && ws && (
-                        <button
-                          onClick={() => {
-                            void (async () => {
-                              const history = await local<
-                                { id: string; mcp?: string }[]
-                              >("history", null, ws.id);
-                              const hit = history.find(
-                                (h) => h.mcp === entry.run,
-                              );
-                              if (!hit) throw Error("History unavailable.");
-                              const record = await local<HistoryEntry>(
-                                "read",
-                                null,
-                                ws.id,
-                                hit.id,
-                              );
-                              session.open(ws.id);
-                              session.active?.inspect(record);
-                              open(null);
-                            })().catch((e: unknown) => {
-                              warn(String(e));
-                            });
-                          }}
-                        >
-                          Open history
-                        </button>
-                      )}
-                    </section>
-                  );
-                })}
-              </>
-            )}
-          </div>
-        </Modal>
-      )}
+      {target
+        ? createPortal(panel, target)
+        : !session &&
+          tab && (
+            <Modal
+              close={() => {
+                open(null);
+              }}
+            >
+              {panel}
+            </Modal>
+          )}
       {registration && (
         <Modal
           close={() => {
@@ -700,8 +846,16 @@ export function Mcp({
           }}
         >
           <div className="mcp-panel">
-            <h2>Review {hosts.get(registration.agent.name)} registration</h2>
-            <p>Confirm {registration.action} in this agent profile.</p>
+            <h2>
+              {tr("Review") + " "}
+              {hosts.get(registration.agent.name)}
+              {" " + tr("registration")}
+            </h2>
+            <p>
+              {tr("Confirm") + " "}
+              {labelText(registration.action)}
+              {" " + tr("in this agent profile.")}
+            </p>
             <pre>{registration.agent.file}</pre>
             {registration.action !== "remove" && (
               <pre>{registration.agent.manual}</pre>
@@ -712,7 +866,7 @@ export function Mcp({
                   confirm(null);
                 }}
               >
-                Cancel
+                {tr("Cancel")}
               </button>
               <button
                 className="primary"
@@ -720,7 +874,8 @@ export function Mcp({
                   void register(registration.agent, registration.action, true)
                 }
               >
-                Confirm {registration.action}
+                {tr("Confirm") + " "}
+                {labelText(registration.action)}
               </button>
             </footer>
           </div>
@@ -733,7 +888,7 @@ export function Mcp({
           }}
         >
           <div className="mcp-panel">
-            <h2>Review MCP action</h2>
+            <h2>{tr("Review MCP action")}</h2>
             <pre>{approval.message}</pre>
             <footer>
               <button
@@ -741,7 +896,7 @@ export function Mcp({
                   approval.finish(0);
                 }}
               >
-                Reject
+                {tr("Reject")}
               </button>
               {approval.remember && (
                 <button
@@ -749,7 +904,7 @@ export function Mcp({
                     approval.finish(2);
                   }}
                 >
-                  Remember destination
+                  {tr("Remember destination")}
                 </button>
               )}
               <button
@@ -758,7 +913,7 @@ export function Mcp({
                   approval.finish(1);
                 }}
               >
-                Allow once
+                {tr("Allow once")}
               </button>
             </footer>
           </div>

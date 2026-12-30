@@ -1,4 +1,4 @@
-import { challenge, mask } from "../oauth.js";
+import { challenge, mask, tokenAddress } from "../oauth.js";
 import "./rest.test.js";
 import "./mcp.test.js";
 import assert from "node:assert/strict";
@@ -27,6 +27,15 @@ void test("throttles repeated failures without blocking a second account", () =>
   assert.ok(limiter.enter("bob"));
 });
 
+void test("query placement preserves bare keys and repeats, replacing encoded token keys", () => {
+  assert.equal(
+    tokenAddress(
+      "https://example.org/p?a=%20&bare&%61ccess_token=old&a=1&access_token=x",
+      "new+=",
+    ),
+    "https://example.org/p?a=%20&bare&a=1&access_token=new%2B%3D",
+  );
+});
 void test("PKCE RFC 7636 appendix B and reflected OAuth secrets", () => {
   assert.equal(
     challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
@@ -60,8 +69,16 @@ void test("production rejects insecure exposure, invalid secrets, fixtures and u
     TGAM_RESPONSE_MIB: "20",
   };
   assert.equal(validate(env).pathname, "/dev");
+  assert.equal(
+    validate({
+      ...env,
+      TGAM_MODE: "proxy",
+      TGAM_PUBLIC_URL: "http://internal.example.org",
+    }).protocol,
+    "http:",
+  );
   for (const value of [
-    { TGAM_MODE: "proxy" },
+    { TGAM_MODE: "proxy", TGAM_PUBLIC_URL: "ftp://example.org" },
     { TGAM_BIND_ADDRESS: "0.0.0.0" },
     { TGAM_DB_PASSWORD: "" },
     { TGAM_DB_PASSWORD: "wrong" },

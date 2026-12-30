@@ -1,0 +1,666 @@
+dialog:has(.settings) {
+  width: min(900px, 96vw);
+  padding: 0;
+  max-height: 94dvh;
+  overflow: hidden;
+}
+.settings {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(680px, 92dvh);
+  font-size: 13px;
+  [hidden] {
+    display: none !important;
+  }
+  .settings-top,
+  > footer {
+    display: flex;
+    align-items: center;
+    grid-column: 1/-1;
+    padding: 14px 18px;
+    margin: 0;
+    gap: 9px;
+  }
+  .settings-top {
+    border-bottom: 1px solid var(--ui-line);
+    h2 {
+      flex: 0 0 175px;
+    }
+  }
+  > footer {
+    border-top: 1px solid var(--ui-line);
+  }
+  .settings-search {
+    display: flex;
+    align-items: center;
+    position: relative;
+    flex: 1;
+    max-width: 440px;
+    svg {
+      position: absolute;
+      left: 10px;
+      color: var(--ui-muted);
+    }
+    input {
+      padding-left: 36px;
+    }
+  }
+  h2 {
+    font-size: 17px;
+  }
+  h3,
+  .skin-options > .line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 10px;
+    padding: 0 0 9px;
+    border-bottom: 1px solid var(--ui-line);
+    font-size: 13px;
+    font-weight: 600;
+    gap: 8px;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font-size: 13px;
+  }
+  button {
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+  input,
+  select,
+  textarea {
+    margin: 0;
+    border-radius: 6px;
+    border: 1px solid var(--ui-border);
+    min-width: 0;
+    padding: 7px 9px;
+  }
+  input[type="number"] {
+    width: 86px;
+  }
+  input[type="checkbox"] {
+    min-width: 14px;
+    height: 14px;
+    padding: 0;
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--ui-bg);
+    padding: 9px 8px;
+    border-right: 1px solid var(--ui-line);
+    overflow: auto;
+    button {
+      justify-content: flex-start;
+      gap: 8px;
+      white-space: normal;
+      text-align: left;
+      overflow-wrap: anywhere;
+      svg {
+        flex: none;
+      }
+      padding: 5px 7px;
+      color: var(--ui-detail);
+      border-color: transparent;
+      background: transparent;
+    }
+    button:hover {
+      background: var(--ui-hover);
+    }
+    [aria-current="page"] {
+      background: var(--ui-selected);
+      box-shadow: inset 2px 0 var(--ui-link);
+      color: var(--ui-text);
+      svg {
+        color: var(--ui-link);
+      }
+    }
+    > small {
+      margin: 5px 7px 0;
+    }
+    button {
+      flex-shrink: 0;
+    }
+  }
+  .settings-pane {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    padding: 18px 20px;
+    scrollbar-width: thin;
+    scroll-padding: 18px;
+    fieldset {
+      min-width: 0;
+    }
+  }
+  [data-category] {
+    margin-bottom: 20px;
+  }
+  [data-category]:not(
+    :has(
+      section:not([hidden], .filtered),
+      section.filtered > label:not([hidden])
+    )
+  ),
+  section.filtered:not(:has(> label:not([hidden]))),
+  .settings-pane:has(
+      section:not([hidden], .filtered),
+      section.filtered > label:not([hidden])
+    )
+    .no-settings {
+    display: none;
+  }
+  section {
+    margin: 17px 0 22px;
+  }
+  label {
+    margin: 0;
+  }
+  label.check {
+    padding: 7px 0;
+  }
+  label:has(textarea) {
+    margin-top: 10px;
+    textarea {
+      margin-top: 5px;
+    }
+  }
+  .setting-row,
+  .preference-line > label:not(.check),
+  .settings-pane section > label:has(> select) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 0;
+    select,
+    input:not([type="number"]) {
+      width: min(205px, 100%);
+    }
+  }
+  .preference-line,
+  .bindings > div,
+  .record {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    > label,
+    > span {
+      flex: 1;
+      min-width: 110px;
+    }
+    small {
+      overflow-wrap: anywhere;
+    }
+  }
+  .font-sample {
+    border-radius: 6px;
+    border: 1px solid var(--ui-line);
+    color: var(--ui-link);
+    padding: 12px;
+    margin: 5px 0;
+    background: var(--ui-inset);
+    overflow-wrap: anywhere;
+  }
+  .settings-pane .line {
+    flex-wrap: wrap;
+    label {
+      flex: 1;
+      input {
+        margin-top: 5px;
+        width: 100%;
+      }
+    }
+  }
+  .line + .danger {
+    margin-top: 12px;
+  }
+  .line span small {
+    display: block;
+  }
+  .record {
+    position: sticky;
+    top: -18px;
+    background: var(--ui-panel);
+    padding: 10px 0;
+    z-index: 1;
+    input {
+      flex: 1 1 180px;
+    }
+  }
+  .bindings > div,
+  [data-category="My overrides"] section > .line {
+    padding: 9px 0;
+    border-bottom: 1px solid var(--ui-line);
+    overflow-wrap: anywhere;
+  }
+  .bindings {
+    margin-bottom: 12px;
+  }
+  .setting-scope {
+    background: var(--ui-inset);
+    border-radius: 7px;
+    padding: 3px;
+    display: flex;
+    flex-wrap: wrap;
+    button {
+      background: none;
+      border: none;
+      font-size: 12px;
+      color: var(--ui-muted);
+      min-height: 26px;
+    }
+    button[aria-pressed="true"] {
+      color: var(--ui-text);
+      background: var(--ui-selected);
+    }
+  }
+  .use-account {
+    color: var(--ui-link);
+    border: none;
+    background: transparent;
+  }
+  .skin-options .skin-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+    max-height: 189px;
+  }
+  .no-settings {
+    color: var(--ui-muted);
+    text-align: center;
+    margin: 30px 0;
+  }
+}
+@media (max-width: 660px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    .settings-top h2 {
+      flex-basis: auto;
+    }
+    nav {
+      flex-flow: row wrap;
+      padding: 6px 8px;
+      gap: 2px;
+      border-right: 0;
+      border-bottom: 1px solid var(--ui-line);
+      button {
+        padding: 5px 7px;
+        font-size: 12px;
+        svg {
+          display: none;
+        }
+      }
+      max-height: 25dvh;
+      > small {
+        display: none;
+      }
+    }
+    .settings-pane {
+      padding: 14px;
+    }
+    .skin-options .skin-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      button {
+        padding-inline: 6px;
+        font-size: 12px;
+      }
+    }
+  }
+}
+
+.settings .font-picker {
+  position: relative;
+  width: min(205px, 100%);
+  input[role="combobox"] {
+    width: 100%;
+    padding-right: 23px;
+  }
+  &::after {
+    content: "▾";
+    position: absolute;
+    right: 9px;
+    top: 7px;
+    pointer-events: none;
+  }
+  [role="listbox"] {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    background: var(--ui-inset);
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    z-index: 3;
+    max-height: 190px;
+    overflow: auto;
+    box-shadow: 0 8px 16px #0003;
+    padding: 4px;
+  }
+  [role="option"] {
+    display: block;
+    padding: 7px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    &[aria-selected="true"],
+    &:hover {
+      background: var(--ui-selected);
+    }
+  }
+}
+.settings .workspace-overrides {
+  select {
+    max-width: 100%;
+    margin-bottom: 10px;
+  }
+  .line span {
+    overflow-wrap: anywhere;
+    flex: 1;
+    min-width: 120px;
+  }
+}
+
+.settings .package-manager {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+  p {
+    margin: 0;
+  }
+  .line {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  input,
+  select {
+    max-width: 100%;
+  }
+  input:not([type]) {
+    flex: 1;
+  }
+  small {
+    color: var(--ui-muted);
+  }
+  summary {
+    cursor: pointer;
+  }
+  [role="alert"] {
+    color: var(--ui-error);
+  }
+}
+
+.origin-policy {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 18px;
+  label {
+    display: grid;
+    gap: 4px;
+  }
+  button {
+    justify-self: start;
+  }
+  small {
+    overflow-wrap: anywhere;
+  }
+}
+
+// A stacked label contributes to the row height, but the action belongs
+// on the same baseline as the field itself.
+.settings .settings-pane {
+  :is(.line, .actions, .member-add):has(
+      > label:not(.check) > :is(input:not([type="checkbox"]), select, textarea)
+    ):has(> button) {
+    align-items: flex-end;
+    > label {
+      min-width: min(160px, 100%);
+      > :is(input, select, textarea) {
+        margin-top: 5px;
+        width: 100%;
+      }
+    }
+    > button,
+    > label > :is(input, select) {
+      min-height: 36px;
+    }
+  }
+  :is(
+      [data-category="Workspace overview"],
+      [data-category="Members"],
+      [data-category="Packages"]
+    )
+    .setting-row
+    select {
+    width: min(355px, 100%);
+  }
+  .workspace-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 20px 0 12px;
+    strong {
+      flex: 1;
+      overflow-wrap: anywhere;
+    }
+  }
+  [data-category="Workspace overview"] {
+    p {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    dl {
+      margin: 14px 0;
+    }
+  }
+  .access {
+    > fieldset {
+      border-top: 0;
+      padding: 0;
+      margin: 0;
+    }
+    .member-add {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      > label {
+        flex: 1 1 140px;
+      }
+      > label:first-child {
+        flex-grow: 2;
+      }
+      > * {
+        margin-top: 0;
+      }
+    }
+    .member {
+      border-top: 1px solid var(--ui-line);
+      padding-top: 12px;
+      span {
+        flex: 1;
+        min-width: 120px;
+        overflow-wrap: anywhere;
+      }
+    }
+    details {
+      padding: 12px;
+      border: 1px solid var(--ui-line);
+      border-radius: 6px;
+      overflow: auto;
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      > label {
+        margin-top: 10px;
+      }
+    }
+    .service-policy {
+      > label:not(.check) {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      > button {
+        margin-top: 12px;
+      }
+    }
+    .secure-permissions {
+      width: 100%;
+      margin-top: 10px;
+      text-align: center;
+      th {
+        font-weight: 500;
+        padding: 6px;
+      }
+      th:first-child {
+        text-align: left;
+      }
+      input {
+        margin: auto;
+      }
+    }
+  }
+}
+
+.settings .settings-pane .access {
+  .member-picker {
+    position: relative;
+    flex: 2 1 210px;
+    min-width: 0;
+    input {
+      width: 100%;
+      margin-top: 5px;
+      min-height: 36px;
+    }
+    [role="listbox"] {
+      position: absolute;
+      top: 100%;
+      z-index: 2;
+      width: 100%;
+      border: 1px solid var(--ui-border);
+      background: var(--ui-panel);
+      border-radius: 6px;
+      box-shadow: 0 5px 14px #0003;
+      padding: 4px;
+      max-height: 175px;
+      overflow-y: auto;
+      button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        background: none;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        border: none;
+        small {
+          display: block;
+        }
+      }
+      button:hover,
+      [aria-selected="true"] {
+        background: var(--ui-selected);
+      }
+    }
+  }
+  .administration {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    border: 0;
+    padding: 0;
+    details {
+      overflow-wrap: anywhere;
+      summary small {
+        float: right;
+        font-weight: 400;
+      }
+    }
+    dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 8px 15px;
+    }
+    dd {
+      margin: 0;
+      min-width: 0;
+    }
+    dt {
+      color: var(--ui-muted);
+    }
+    .admin-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 10px;
+      margin: 12px 0;
+      > label {
+        flex: 1 1 185px;
+        min-width: 0;
+        input,
+        select {
+          display: block;
+          width: 100%;
+          margin-top: 5px;
+          min-height: 36px;
+        }
+      }
+      > button {
+        min-height: 36px;
+      }
+    }
+    .actions {
+      margin-top: 10px;
+    }
+    input[type="search"] {
+      width: 100%;
+      flex: 1;
+    }
+    .provider-fields > * + *,
+    .registration-settings > * + *,
+    .service-policy > label {
+      margin-top: 10px;
+    }
+    .registration-settings > label.check {
+      margin-top: 0;
+    }
+  }
+}
+.settings .settings-pane .access .administration {
+  .smtp-test {
+    flex-basis: 100%;
+    padding-top: 12px;
+    border-top: 1px solid var(--ui-line);
+  }
+  .admin-form > .actions {
+    margin: 0;
+    align-items: flex-end;
+    button {
+      min-height: 36px;
+    }
+  }
+  .admin-form > label {
+    margin-top: 0;
+  }
+  form > label.check {
+    margin: 0;
+  }
+  .setting-row {
+    margin: 0;
+  }
+}

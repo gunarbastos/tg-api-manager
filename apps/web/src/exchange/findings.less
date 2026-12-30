@@ -1,0 +1,114 @@
+.studio {
+  .swagger-findings,
+  .field-finding {
+    flex: none;
+    line-height: 1.45;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    padding: 5px 12px;
+    max-height: min(32vh, 310px);
+    overflow: auto;
+    border-bottom: 1px solid var(--ui-line);
+  }
+  .swagger-findings {
+    summary {
+      cursor: pointer;
+      padding-block: 2px;
+      font-weight: 600;
+    }
+    details details {
+      padding-inline-start: 8px;
+    }
+    article {
+      padding: 6px 10px;
+      margin-block: 6px;
+      border-inline-start: 3px solid var(--ui-accent);
+      background: var(--ui-selected);
+    }
+    article button {
+      margin: 4px 5px 0 0;
+    }
+    code {
+      white-space: pre-wrap;
+    }
+  }
+  .swagger-findings article[data-level="warning"],
+  .field-finding {
+    border-inline-start: 3px solid #c28723;
+  }
+  .swagger-findings article[data-level="error"],
+  .field-finding[data-level="error"] {
+    border-inline-start: 3px solid #db5656;
+  }
+  .export-details .swagger-findings {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .crumb .review-control + :is(.setup-api, .preview-api) {
+    margin-left: 4px;
+  }
+  .review-control {
+    margin-left: auto;
+    .review-trigger {
+      svg {
+        color: currentColor;
+      }
+      white-space: nowrap;
+      &:has(+ :popover-open) {
+        background: var(--ui-hover);
+      }
+      &[data-level="warning"] {
+        color: var(--ui-warning);
+      }
+      &[data-level="error"] {
+        color: var(--ui-error);
+      }
+      &[data-level="neutral"] {
+        color: var(--ui-muted);
+      }
+    }
+  }
+  .swagger-findings.review-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(460px, calc(100vw - 16px));
+    max-height: min(540px, calc(100dvh - var(--review-top) - 8px));
+    top: var(--review-top);
+    right: clamp(8px, var(--review-right), calc(100vw - 468px));
+    color: var(--ui-text);
+    background: var(--ui-panel);
+    border: 1px solid var(--ui-border);
+    box-shadow: 0 14px 40px #0004;
+    border-radius: 10px;
+    padding: 0 12px 8px;
+    overscroll-behavior: contain;
+    .review-heading {
+      position: sticky;
+      top: 0;
+      background: inherit;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 600;
+      padding-block: 6px;
+      border-bottom: 1px solid var(--ui-line);
+      margin-bottom: 6px;
+    }
+    article {
+      background: var(--ui-raised);
+      strong {
+        display: block;
+        font: inherit;
+        font-weight: 600;
+      }
+      code {
+        color: var(--ui-muted);
+      }
+      button {
+        display: inline-flex;
+      }
+    }
+  }
+}

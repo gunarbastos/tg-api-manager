@@ -54,7 +54,7 @@ void test("MCP plans retain identities, invalid wire text and revision guards ac
   const request = { ...newItem("request"), id: "q", revision: 4, position: 1 };
   request.request.method = "QUERY";
   request.request.body = "  {bad json\n";
-  const snapshot = { version: 6, links: [], items: [request] };
+  const snapshot = { version: 6, items: [request] };
   const edit = {
     op: "update",
     id: "q",
@@ -126,4 +126,81 @@ void test("MCP masks nested credentials before slicing, preserves references and
     body: plain,
     token: "{{personal}}",
   });
+});
+
+void test("structured Swagger patches preserve unrelated values, identities and field permissions", () => {
+  const item = { ...newItem("request"), id: "q", revision: 1, position: 0 };
+  item.settings.book = {
+    docs: "Private",
+    publish: { responses: '{"404":{"description":"Absent"}}' },
+    schemas: [{ id: "keep", name: "Product", source: "{}" }],
+    examples: [
+      {
+        id: "demo",
+        name: "example",
+        description: "",
+        publication: "None",
+        output: { body: "{}", reason: "OK", status: 200, headers: [] },
+      },
+    ],
+  };
+  const swagger = {
+    schemas: { Product: { type: "object" } },
+    parameters: [{ in: "path", name: "id", type: "integer" }],
+    examples: { demo: "Response Only" },
+    responses: { 200: { description: "Found" } },
+    description: "Public",
+  };
+  const changed = patch(item, { swagger });
+  const book = changed.settings.book;
+  assert.equal(book?.schemas?.[0]?.id, "keep");
+  assert.equal(book.examples?.[0]?.publication, "Response Only");
+  assert.equal(book.publish?.params?.[0]?.required, true);
+  assert.equal(book.docs, "Private");
+  assert.deepEqual(JSON.parse(book.publish.responses ?? ""), {
+    200: { description: "Found" },
+    404: { description: "Absent" },
+  });
+  const removed = patch(changed, {
+    swagger: {
+      parameters: [{ in: "path", name: "id", remove: true }],
+      schemas: { Product: null },
+    },
+  });
+  assert.deepEqual(removed.settings.book?.publish?.params, []);
+  assert.deepEqual(removed.settings.book.schemas, []);
+  assert.equal(item.settings.book.examples?.[0]?.publication, "None");
+  assert.throws(() => patch(item, { swagger: { examples: { demo: "Full" } } }));
+  assert.throws(() => patch(item, { swagger: { summary: masked } }));
+  assert.throws(() => patch(item, { swagger, settings: { book: {} } }));
+  const a = defaults();
+  for (const k of ["documentation", "examples"]) {
+    assert.throws(
+      () =>
+        batch(
+          { ...a, methods: a.methods.filter((v) => v !== k) },
+          { items: [item], version: 1 },
+          {
+            version: 1,
+            changes: [
+              { id: "q", revision: 1, op: "update", patch: { swagger } },
+            ],
+          },
+        ),
+      new RegExp(k),
+    );
+  }
+});
+
+void test("MCP masks secure rows independently of names, value syntax and plaintext conversion drafts", () => {
+  for (const secure of [true, false]) {
+    const row = {
+      secure,
+      secureId: "identity",
+      key: "ordinary",
+      value: "{{private}}",
+      raw: "private",
+    };
+    assert.deepEqual(safe(row), { ...row, value: masked, raw: masked });
+  }
 });

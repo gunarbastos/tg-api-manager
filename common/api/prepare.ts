@@ -1,5 +1,9 @@
 import {
   field,
+  messageFields,
+  type MessageSecurity,
+  signed,
+  type SignedMode,
   type Field,
   type Definition,
   type Entry,
@@ -7,6 +11,7 @@ import {
   type Method,
 } from "./rest.js";
 
+import { vaultKey } from "./vault-references.js";
 function decode(s: string) {
   try {
     return decodeURIComponent(s.replaceAll("+", " "));
@@ -109,9 +114,62 @@ export function effective(chain: (Entry | Item)[]) {
   }
   return { headers, auth };
 }
+export function soapHeaders(
+  d: Definition,
+  overridden: (key: string) => boolean,
+  resolve = (s: string) => s,
+) {
+  const generated: [string, string][] = [];
+  if (d.mode !== "SOAP" || !d.soap) return generated;
+  const { version, action } = d.soap;
+  if (!overridden("content-type")) {
+    const value = version === "1.2" ? resolve(action) : "";
+    generated.push([
+      "Content-Type",
+      version === "1.1"
+        ? "text/xml; charset=utf-8"
+        : "application/soap+xml; charset=utf-8" +
+          (value ? '; action="' + quote(value) + '"' : ""),
+    ]);
+  }
+  if (version === "1.1" && !overridden("soapaction"))
+    generated.push(["SOAPAction", '"' + quote(resolve(action)) + '"']);
+  return generated;
+}
 export class PreparationError extends Error {}
-import { buildPayload } from "./payload.js";
+import { buildPayload, quote } from "./payload.js";
+interface Signing {
+  mode: SignedMode;
+  options: Record<string, unknown>;
+}
 export interface Prepared {
+  transport?: Definition["transport"] & {
+    origins?: string[];
+    forwardCredentials?: boolean;
+    forwardFiles?: boolean;
+    capture?: boolean;
+    previewKiB?: number;
+    wire?: boolean;
+    omit?: string[];
+    timeout?: number;
+  };
+  messageSecurity?: MessageSecurity;
+  messageAction?: string;
+  soapAuto?: boolean;
+  fileAuth?: {
+    mode: "aws" | "digest" | "hawk" | "edgegrid";
+    algorithm: string;
+    payload: string;
+    signature: string;
+    message: string;
+    canonical?: string;
+    key?: string;
+    content?: string;
+    limit?: number;
+  };
+  signing?: Signing;
+  negotiate?: Signing;
+  oauthOverride?: { placement?: "query" | "header"; prefix?: string };
   payload?: ReturnType<typeof buildPayload>;
   address: string;
   method: Method;
@@ -127,15 +185,39 @@ export function prepare(
   literal = false,
   used?: (key: string, value: string) => void,
   credentialUsed?: (v: string) => void,
+  windowsSession = false,
+  temporary: Field[] = [],
 ): Prepared {
   const d = item.request;
+  const transport = d.transport;
+  if (transport?.literal)
+    return {
+      address: d.base,
+      method: d.method,
+      body: "",
+      headers: [],
+      transport,
+    };
   const values = new Map<string, string>();
+  const definitions = new Map<string, Field>();
   for (const f of [
     ...parents.flatMap((p) => p.settings.variables),
+    ...item.settings.variables,
     ...variables,
-    ...personal,
   ])
-    if (f.enabled && f.key) values.set(f.key, f.value);
+    if (f.enabled && f.key) {
+      values.set(f.key, f.value);
+      definitions.set(f.key, f);
+    }
+  for (const f of personal)
+    if (f.enabled && f.key) {
+      values.set(f.key, f.value);
+      if (f.secure) definitions.set(f.key, f);
+    }
+  // Script-local overrides participate in ordinary lookup only.
+  const local = new Map(
+    temporary.filter((f) => f.enabled).map((f) => [f.key, f.value]),
+  );
   // Bound expansion while replacing. A small template can repeat a large value.
   let remaining = 2097152;
   function charge(size: number) {
@@ -145,11 +227,41 @@ export function prepare(
   }
   const substitute = (s: string, escape = false) => {
     charge(s.length);
+    if (transport?.verbatim) return s;
     return s.replace(/\{\{([^{}]+)\}\}/g, (_: string, name: string) => {
-      const v = values.get(name.trim());
-      if (v === undefined)
-        throw new PreparationError("Missing variable: " + name);
-      used?.(name.trim(), v);
+      function resolve(ref: string): string {
+        const key = vaultKey(ref, definitions);
+        if (key === undefined)
+          throw new PreparationError("Unresolved Vault reference.");
+        const value = ref.startsWith("vault#")
+          ? definitions.get(key)?.value
+          : ((key === ref ? local.get(key) : undefined) ?? values.get(key));
+        if (
+          value === undefined &&
+          transport?.missing &&
+          !ref.startsWith("vault")
+        )
+          return _;
+        if (value === undefined)
+          throw new PreparationError("Missing variable: " + ref);
+        used?.(key, value);
+        return value;
+      }
+      const ref = name.trim();
+      const original = resolve(ref);
+      const v =
+        (definitions.get(ref)?.secure && !local.has(ref)) ||
+        ref.startsWith("vault:") ||
+        ref.startsWith("vault#")
+          ? original
+          : original.replace(
+              /\{\{(vault(?:\??:|#)[^{}]+)\}\}/g,
+              (_, key: string) => {
+                const replacement = resolve(key.trim());
+                charge(replacement.length);
+                return replacement;
+              },
+            );
       const value = escape ? encodeURIComponent(v.toWellFormed()) : v;
       charge(Math.max(0, value.length - _.length));
       return value;
@@ -163,8 +275,79 @@ export function prepare(
     substitute(row.key),
     substitute(row.value),
   ]);
-  const a = auth?.config;
-  if (a?.mode === "OAuth 2.0") {
+  if (
+    d.mode === "GraphQL" &&
+    !pairs.some(([key]) => key.toLowerCase() === "content-type") &&
+    ![...parents, item].some((e) =>
+      e.settings.headers.some(
+        (h) =>
+          h.enabled && h.suppress && h.key.toLowerCase() === "content-type",
+      ),
+    )
+  )
+    pairs.push(["Content-Type", "application/json"]);
+  const beforeSoap = pairs.length;
+  pairs.push(
+    ...soapHeaders(
+      d,
+      (key) =>
+        pairs.some(([name]) => name.toLowerCase() === key) ||
+        [...parents, item].some((e) =>
+          e.settings.headers.some(
+            (h) => h.enabled && h.suppress && h.key.toLowerCase() === key,
+          ),
+        ),
+      substitute,
+    ),
+  );
+  const a =
+    transport?.collision === "manual" &&
+    pairs.some(([k]) => k.toLowerCase() === "authorization") &&
+    auth?.config.mode !== "API key"
+      ? undefined
+      : auth?.config;
+  const omit = [...parents, item]
+    .flatMap((x) => x.settings.headers)
+    .filter(
+      (h) =>
+        h.enabled &&
+        h.suppress &&
+        !pairs.some(([k]) => k.toLowerCase() === h.key.toLowerCase()),
+    )
+    .map((h) => h.key.toLowerCase())
+    .filter((k) =>
+      [
+        "host",
+        "content-length",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+        "transfer-encoding",
+      ].includes(k),
+    );
+  const extra: Pick<Prepared, "signing" | "transport"> =
+    transport || omit.length ? { transport: { ...transport, omit } } : {};
+  if (a && signed(a.mode)) {
+    let options: unknown;
+    try {
+      options =
+        a.mode === "NTLM" && windowsSession
+          ? { current: true }
+          : (JSON.parse(a.value, (_key: string, value: unknown) =>
+              typeof value === "string" ? substitute(value) : value,
+            ) as unknown);
+    } catch (e) {
+      if (e instanceof PreparationError) throw e;
+      throw new PreparationError("Invalid authentication settings.");
+    }
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new PreparationError("Invalid authentication settings.");
+    extra.signing = {
+      mode: a.mode,
+      options: options as Record<string, unknown>,
+    };
+  }
+  if (a?.mode === "OAuth 2.0" || extra.signing) {
     for (let i = pairs.length - 1; i >= 0; i--)
       if (pairs[i]?.[0].toLowerCase() === "authorization") pairs.splice(i, 1);
   } else if (a && a.mode !== "No Auth" && a.mode !== "Inherit") {
@@ -174,19 +357,24 @@ export function prepare(
       throw new PreparationError("Complete the authorization fields.");
     credentialUsed?.(value);
     if (a.mode === "API key" && a.query) {
-      const keep = params.filter((p) => parts(p).key !== key);
-      params.splice(
-        0,
-        params.length,
-        ...keep,
-        encodeURIComponent(key.toWellFormed()) +
-          "=" +
-          encodeURIComponent(value.toWellFormed()),
+      const keep = params.filter(
+        (p) => transport?.collision === "both" || parts(p).key !== key,
       );
+      if (transport?.collision !== "manual" || keep.length === params.length)
+        params.splice(
+          0,
+          params.length,
+          ...keep,
+          encodeURIComponent(key.toWellFormed()) +
+            "=" +
+            encodeURIComponent(value.toWellFormed()),
+        );
     } else {
-      for (let i = pairs.length - 1; i >= 0; i--)
-        if (pairs[i]?.[0].toLowerCase() === key.toLowerCase())
-          pairs.splice(i, 1);
+      const manual = pairs.some(([k]) => k.toLowerCase() === key.toLowerCase());
+      if (!transport?.collision || transport.collision === "generated")
+        for (let i = pairs.length - 1; i >= 0; i--)
+          if (pairs[i]?.[0].toLowerCase() === key.toLowerCase())
+            pairs.splice(i, 1);
       let credential = value;
       if (a.mode === "Basic") {
         const bytes = new TextEncoder().encode(substitute(a.key) + ":" + value);
@@ -196,11 +384,31 @@ export function prepare(
       }
       if (a.mode === "Bearer token") credential = "Bearer " + value;
       credentialUsed?.(credential);
-      pairs.push([key, credential]);
+      if (!manual || transport?.collision !== "manual")
+        pairs.push([key, credential]);
     }
   }
-  const address =
+  let address =
     resolveBase(d, substitute) + (params.length ? "?" + params.join("&") : "");
+  const parsed = URL.parse(address);
+  if (parsed && (parsed.username || parsed.password)) {
+    if (
+      (!a || a.mode === "No Auth" || a.mode === "Inherit") &&
+      !pairs.some(([key]) => key.toLowerCase() === "authorization")
+    ) {
+      const secret = decode(parsed.password.replaceAll("+", "%2B"));
+      const bytes = new TextEncoder().encode(
+        decode(parsed.username.replaceAll("+", "%2B")) + ":" + secret,
+      );
+      const value =
+        "Basic " +
+        btoa(Array.from(bytes, (c) => String.fromCharCode(c)).join(""));
+      if (secret) credentialUsed?.(secret);
+      credentialUsed?.(value);
+      pairs.push(["Authorization", value]);
+    }
+    address = address.replace(/^(https?:\/\/)[^/?#]*@/i, "$1");
+  }
   let body = "";
   if (d.mode === "Multipart" || d.mode === "Binary") {
     const suppress = [...parents, item].some((x) =>
@@ -211,6 +419,7 @@ export function prepare(
     );
     try {
       return {
+        ...extra,
         address,
         method: d.method,
         headers: pairs,
@@ -245,7 +454,36 @@ export function prepare(
     }
     body = literal ? text : substitute(text);
   }
-  return { address, method: d.method, headers: pairs, body };
+  const result: Prepared = {
+    ...extra,
+    address,
+    method: d.method,
+    headers: pairs,
+    body,
+  };
+  if (d.mode === "SOAP") {
+    if (d.soap?.attachments?.length)
+      result.soapAuto = pairs
+        .slice(beforeSoap)
+        .some(([k]) => k === "Content-Type");
+    if (d.soap?.addressing) result.messageAction = substitute(d.soap.action);
+    const policy = [...parents, item].findLast(
+      (x) => x.settings.messageSecurity,
+    )?.settings.messageSecurity;
+    if (policy?.mode === "Enabled" && !transport?.skipSecurity) {
+      const resolved = { ...policy };
+      for (const field of messageFields) {
+        const template = policy[field];
+        if (template) {
+          const value = substitute(template);
+          resolved[field] = value;
+          if (field !== "username") credentialUsed?.(value);
+        }
+      }
+      result.messageSecurity = resolved;
+    }
+  }
+  return result;
 }
 
 // Only values referenced by the active template belong in the preparation call.
@@ -263,6 +501,20 @@ export function referencedTemporary(
   }
   const d = item.request;
   scan(d.base);
+  if (d.mode === "SOAP") {
+    if (d.soap?.addressing) scan(d.soap.action);
+    const policy = [...parents, item].findLast(
+      (x) => x.settings.messageSecurity,
+    )?.settings.messageSecurity;
+    if (policy?.mode === "Enabled")
+      for (const field of messageFields) scan(policy[field] ?? "");
+  }
+  for (const [, value] of soapHeaders(d, (key) =>
+    [...parents, item].some((x) =>
+      x.settings.headers.some((h) => h.enabled && h.key.toLowerCase() === key),
+    ),
+  ))
+    scan(value);
   for (const path of d.paths ?? []) scan(path.value);
   for (const row of d.params) if (row.enabled) scan(encoded(row));
   const { headers, auth } = effective([...parents, item]);
@@ -270,7 +522,13 @@ export function referencedTemporary(
     scan(row.key);
     scan(row.value);
   }
-  const a = auth?.config;
+  const a =
+    d.transport?.collision === "manual" &&
+    headers.some(({ row }) => row.key.toLowerCase() === "authorization") &&
+    auth?.config.mode !== "API key"
+      ? undefined
+      : auth?.config;
+  if (a && signed(a.mode)) scan(a.value);
   if (a && ["Basic", "API key", "Bearer token"].includes(a.mode)) {
     if (a.mode !== "Bearer token") scan(a.key);
     scan(a.value);

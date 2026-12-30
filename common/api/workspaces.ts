@@ -59,7 +59,7 @@ export interface Workspace extends WorkspaceAppearance {
   name: string;
   description: string;
   owner: User;
-  role: "owner" | "member";
+  role: WorkspaceRole;
 }
 
 export interface WorkspaceList {
@@ -70,4 +70,22 @@ export interface WorkspaceResponse {
 }
 export interface ApiError {
   error: string;
+}
+
+export const assignedRoles = ["manager", "member", "guest"] as const;
+export type AssignedRole = (typeof assignedRoles)[number];
+export type WorkspaceRole = "owner" | AssignedRole;
+export const operations = ["use", "reveal", "replace", "export"] as const;
+export type Operation = (typeof operations)[number];
+export type Permissions = Record<AssignedRole, Operation[]>;
+export const defaultPermissions: Permissions = {
+  manager: ["use", "reveal", "replace"],
+  member: ["use", "reveal", "replace"],
+  guest: [],
+};
+export function canAssign(actor: WorkspaceRole, role: WorkspaceRole) {
+  return (
+    role !== "owner" &&
+    (actor === "owner" || (actor === "manager" && role !== "manager"))
+  );
 }

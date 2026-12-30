@@ -1,0 +1,59 @@
+body {
+  margin: 0;
+}
+.swagger-ui .tgam-edit {
+  display: block;
+  margin: 10px 15px 0 auto;
+}
+.swagger-ui .opblock-summary-method {
+  background: #596677;
+}
+.dark {
+  color-scheme: dark;
+  background: #131518;
+}
+.dark .swagger-ui {
+  filter: invert(1) hue-rotate(180deg);
+  background: #e7e9ec;
+}
+.dark .swagger-ui :is(img, .highlight-code, .opblock-summary-method) {
+  filter: invert(1) hue-rotate(180deg);
+}
+.swagger-ui .info {
+  margin: 22px 0;
+}
+.swagger-ui .info .title {
+  font-size: 24px;
+}
+.swagger-ui .scheme-container {
+  padding: 12px 0;
+  margin: 0;
+}
+.dark .swagger-ui .scheme-container {
+  background: #dbdee2;
+}
+.swagger-ui .opblock.opblock-query .opblock-summary-method {
+  background: #037d83;
+}
+.swagger-ui .opblock.opblock-query {
+  border-color: #1ca6ac;
+  background: rgba(33, 180, 180, 0.1);
+}
+.dark .swagger-ui :is(input, select, textarea) {
+  color-scheme: light;
+}
+/* The preview filter inverts these colors. Keep native button faces out of
+   schema headings, including nested properties and inline model views. */
+.dark
+  .swagger-ui
+  :is(.json-schema-2020-12-accordion, .json-schema-2020-12-expand-deep-button) {
+  background: transparent;
+  color: #505050;
+}
+.dark .swagger-ui .json-schema-2020-12-expand-deep-button:hover {
+  text-decoration: underline;
+}
+.dark .swagger-ui .json-schema-2020-12-accordion:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

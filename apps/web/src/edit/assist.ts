@@ -1,3 +1,6 @@
+import { labelText, tr, scriptLocale, locale, type Message } from "../i18n";
+import { members } from "./members";
+export { members };
 import {
   snippetCompletion,
   type CompletionContext,
@@ -5,9 +8,8 @@ import {
 } from "@codemirror/autocomplete";
 import { lineage, type Phase } from "../../../../common/api/rest";
 import type { Client, Tab } from "../client";
-import { options } from "./options";
 
-export function variables(c: Client, t: Tab) {
+export function variables(c: Client, t: Tab, language = locale()) {
   const result: {
     key: string;
     scope: string;
@@ -15,26 +17,28 @@ export function variables(c: Client, t: Tab) {
     id: string;
     value: string;
     disabled: boolean;
+    secureId?: string;
   }[] = [];
   const tree = c.library.entries;
-  for (const [key, v] of c.sessions.get(c.environment) ?? [])
+  const environment = c.environmentFor(t.item);
+  for (const [key, v] of c.sessions.get(environment) ?? [])
     result.push({
       key,
       scope: "session",
-      label: "Session",
+      label: tr("Session", language),
       id: "",
       value: JSON.stringify(v),
       disabled: false,
     });
   for (const p of c.library.personal.filter(
-    (p) => !p.environment || p.environment === c.environment,
+    (p) => !p.environment || p.environment === environment,
   ))
     result.push({
       key: p.key,
       scope: "personal",
-      label: "Personal override",
+      label: tr("Personal override", language),
       id: "",
-      value: "Private",
+      value: tr("Private", language),
       disabled: false,
     });
   const parent = t.item.parent;
@@ -43,8 +47,10 @@ export function variables(c: Client, t: Tab) {
       ? lineage(tree, parent).reverse()
       : [];
   for (const e of [
-    tree.find((x) => x.id === c.environment),
-    ...(t.item.kind === "folder" || t.item.kind === "collection"
+    tree.find((x) => x.id === environment),
+    ...(t.item.kind === "request" ||
+    t.item.kind === "folder" ||
+    t.item.kind === "collection"
       ? [t.item]
       : []),
     ...owners,
@@ -55,50 +61,56 @@ export function variables(c: Client, t: Tab) {
         result.push({
           key: f.key,
           scope: e.kind,
-          label: e.kind + " · " + e.name,
+          label:
+            (f.secure ? tr("Secure", language) + " · " : "") +
+            labelText(e.kind, language) +
+            " · " +
+            e.name,
+          ...(f.secure ? { secureId: f.secureId ?? "private" } : {}),
           id: e.id,
-          value: f.value.slice(0, 256),
+          value: e.personal
+            ? tr("Private", language)
+            : f.secure
+              ? tr("Secure", language)
+              : f.value.slice(0, 256),
           disabled: !f.enabled,
         });
   }
-  return result;
+  const libraries = [
+    t.item,
+    ...owners,
+    tree.find((e) => e.kind === "workspace"),
+  ].flatMap((owner) =>
+    (owner?.settings.libraries ?? []).map((lib) => ({
+      name: lib.name,
+      id: owner?.id ?? "",
+      kind: owner?.kind,
+      owner: owner?.name ?? "",
+    })),
+  );
+  const effective = new Set<string>();
+  for (const row of result.slice()) {
+    if (
+      row.disabled ||
+      row.scope === "session" ||
+      row.scope === "personal" ||
+      effective.has(row.key)
+    )
+      continue;
+    effective.add(row.key);
+    if (row.secureId) result.push({ ...row, key: "vault:" + row.key });
+  }
+  return Object.assign(result, { libraries });
 }
 export type Variables = ReturnType<typeof variables>;
-const rows =
-  "get(name) getAll(name) has(name) entries() set(name,value) append(name,value) delete(name) clear() enable(name) disable(name) setAt(index,value) deleteAt(index) enableAt(index) disableAt(index)";
-const temp = "get(key) has(key) entries() set(key,value) delete(key)";
-const shared =
-  temp + " name id getJson(key) setJson(key,value) enable(key) disable(key)";
-export const members: Record<string, string> = {
-  tgam: "request response error execution run local session variables workspace collection folder folders environment resolve(text) expect(value) assert(condition,message?) test(name,callback)",
-  "tgam.execution":
-    "phase id location workspace workspaceId collection collectionId request requestId folders folderIds environment environmentId attempt",
-  "tgam.request":
-    "method url path base timeout verifyTLS headers params auth body outcome pass(reason?) fail(reason?) retry(reason?)",
-  "tgam.request.body":
-    "mode raw json() setRaw(text,options?) setText(text,options?) setXml(text,options?) setJson(value,options?) setForm(entries,options?) setHex(hex) hex file multipart form clear()",
-  "tgam.request.auth":
-    "mode source none() reset() bearer(token) basic(user,password) apiKey(name,value,where?) oauth(name)",
-  "tgam.request.body.multipart":
-    "rows() addText(key,value) move(from,to) remove(index) update(index,patch)",
-  "tgam.request.body.form": rows,
-  "tgam.request.headers": rows,
-  "tgam.request.params": rows,
-  "tgam.response":
-    "status statusText ok url elapsed bytes body headers json() clone() hex(offset?,length?) truncated incomplete",
-  "tgam.response.headers": "get(name) getAll(name) has(name) entries()",
-  "tgam.error": "type code message elapsed",
-  "tgam.test": "pass(name,message?) fail(name,message?)",
-  "tgam.local": temp,
-  "tgam.session": temp,
-  "tgam.variables": "get(key) has(key) source(key)",
-  "tgam.workspace": shared,
-  "tgam.folder": shared + " parent",
-  "tgam.collection": shared,
-  "tgam.environment": shared,
-  console:
-    "debug(...args) log(...args) info(...args) warn(...args) error(...args)",
-};
+export function matchesReference(vars: Variables, name: string | undefined) {
+  const id = /^vault#([0-9a-f-]{36}):/i.exec(name ?? "")?.[1];
+  return vars.filter((v) =>
+    id
+      ? v.secureId === id && v.key.startsWith("vault:")
+      : !name?.startsWith("vault?:") && v.key === name,
+  );
+}
 const snippets: Record<string, string> = {
   "Set header": 'tgam.request.headers.set("X-Trace", "example");',
   "Set query parameter": 'tgam.request.params.set("limit", 10);',
@@ -121,34 +133,31 @@ export function help(path: string) {
   if (!Object.hasOwn(members, obj)) return "";
   const sig = members[obj]?.split(" ").find((s) => s.split("(")[0] === key);
   if (!sig) return "";
-  const pt = options.language === "pt-BR";
+  const language = scriptLocale();
   const kind =
     path.startsWith("tgam.response") || /request\.(pass|fail|retry)/.test(path)
-      ? pt
-        ? "Após a resposta"
-        : "Post-response"
+      ? "Post-response"
       : path.startsWith("tgam.request")
-        ? pt
-          ? "Alterações apenas antes do envio"
-          : "Changes only in pre-request"
-        : pt
-          ? "Ambas as fases"
-          : "Both phases";
-  const desc: Record<string, string[]> = {
-    setJson: ["Serialize a JSON value", "Serializa um valor JSON"],
-    setRaw: [
-      "Preserve source, use resolve: false for literal braces",
-      "Preserva o texto, use resolve: false para chaves literais",
-    ],
-    json: ["Parse JSON or throw", "Interpreta JSON ou lança um erro"],
-    get: ["Read an enabled value", "Lê um valor ativo"],
-    set: ["Set or replace a value", "Define ou substitui um valor"],
-    retry: ["Request one retry", "Solicita uma nova tentativa"],
-    hex: ["Hexadecimal preview", "Prévia hexadecimal"],
-    test: ["Run a named test", "Executa um teste nomeado"],
+        ? "Changes only in pre-request"
+        : "Both phases";
+  const desc: Record<string, Message> = {
+    setJson: "Serialize a JSON value",
+    setRaw: "Preserve source, use resolve: false for literal braces",
+    json: "Parse JSON or throw",
+    get: "Read an enabled value",
+    set: "Set or replace a value",
+    retry: "Request one retry",
+    hex: "Hexadecimal preview",
+    test: "Run a named test",
   };
+  const text = desc[key ?? ""];
   return (
-    obj + "." + sig + " · " + kind + " " + (desc[key ?? ""]?.[pt ? 1 : 0] ?? "")
+    obj +
+    "." +
+    sig +
+    " · " +
+    tr(kind, language) +
+    (text ? " " + tr(text, language) : "")
   );
 }
 export function suggestions(
@@ -161,6 +170,23 @@ export function suggestions(
     Math.max(0, context.pos - 8192),
     context.pos,
   );
+  const importing = /\btgam\.library\(\s*(["'])([^"']*)$/.exec(left);
+  if (importing) {
+    const seen = new Set<string>();
+    const options: Completion[] = [];
+    for (const { name, owner } of vars.libraries) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const apply = JSON.stringify(name).slice(1, -1);
+      options.push({
+        label: name,
+        detail: owner,
+        type: "module",
+        apply: importing[1] === "'" ? apply.replaceAll("'", "\\'") : apply,
+      });
+    }
+    return { from: context.pos - (importing[2]?.length ?? 0), options };
+  }
   const token = /\{\{([^{}]*)$/.exec(left);
   const scope = phase
     ? /tgam\.(session|local|variables|environment|folder|collection|workspace)\??\.\w+\(["']([^"']*)$/.exec(
@@ -181,7 +207,9 @@ export function suggestions(
         .filter(
           (v) =>
             !v.disabled &&
-            (!scope || scope[1] === "variables" || scope[1] === v.scope) &&
+            (!scope ||
+              (!v.key.startsWith("vault:") &&
+                (scope[1] === "variables" || scope[1] === v.scope))) &&
             !seen.has(v.key) &&
             seen.add(v.key),
         )
@@ -294,9 +322,12 @@ export function suggestions(
         )
         .map(([label, s]) =>
           snippetCompletion(s, {
-            label,
+            label: labelText(label, scriptLocale()),
             type: "snippet",
-            detail: phase,
+            detail: tr(
+              phase === "pre" ? "Pre-request" : "Post-response",
+              scriptLocale(),
+            ),
             info: s,
           }),
         ),

@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: [
       "apps/desktop/src-tauri/target/**",
       "dist/**",
+      "common/api/validators.js",
       "apps/web/public/swagger/**",
       "apps/web/public/docs/**",
       "release/**",

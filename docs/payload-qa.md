@@ -76,12 +76,13 @@ in both. Repeat the transfer checks on each. The inspector should report
 
 1. Import the supplied Postman sample. Review two tags and two file slots.
    Check that the original paths do not select anything. Import the legacy
-   Native sample separately. Inspect raw source, review conversion and
-   explicitly convert to Multipart. Inspect the retained original and Save.
-2. Export the collection as Native 1.1. Inspect the JSON for slot definitions
-   and the absence of local bindings, paths from the picker and credentials.
-   Reimport to review identity matches. Confirm that 1.0 refuses new payloads
-   and Requestly refuses QUERY. Keep the original method.
+   Native sample separately. Check the conversion warnings and
+   resulting editable body. Save it and verify the reopened content.
+2. Confirm that **TGAM Native JSON** is the only native export choice. Export
+   the collection and inspect the JSON for version 1.3, slot definitions and
+   the absence of local bindings, paths from the picker and credentials.
+   Reimport to review identity matches. Confirm that Requestly retains QUERY with a warning.
+   Keep the original method.
 3. Import **preview.tgam.json** and open Swagger UI preview on **Payload
    publication**. Try each POST operation. Pick filter.bin afresh and
    confirm the destination. Inspect Binary returns eight bytes. Inspect

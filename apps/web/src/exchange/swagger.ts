@@ -13,11 +13,53 @@ interface PreviewWindow extends Window {
   };
 }
 const page = window as unknown as PreviewWindow;
+interface FocusOperation {
+  method: string;
+  path: string;
+}
+function linkOperations(focus?: FocusOperation) {
+  const update = () => {
+    for (const block of document.querySelectorAll(".opblock")) {
+      const path = block
+        .querySelector(".opblock-summary-path")
+        ?.getAttribute("data-path");
+      const method = block
+        .querySelector(".opblock-summary-method")
+        ?.textContent.trim()
+        .toLowerCase();
+      if (!method || !path) continue;
+      if (focus?.method === method && focus.path === path) {
+        focus = undefined;
+        if (!block.classList.contains("is-open"))
+          block.querySelector<HTMLElement>(".opblock-summary-control")?.click();
+        requestAnimationFrame(() => {
+          block.scrollIntoView({ block: "start" });
+        });
+      }
+      const body = block.querySelector(".opblock-body");
+      if (!body || body.querySelector(".tgam-edit")) continue;
+      const edit = document.createElement("button");
+      edit.className = "btn tgam-edit";
+      edit.textContent = "Edit request";
+      edit.onclick = () => {
+        parent.postMessage({ edit: { path, method } }, "*");
+      };
+      body.prepend(edit);
+    }
+  };
+  new MutationObserver(update).observe(document.body, {
+    subtree: true,
+    childList: true,
+  });
+  update();
+}
 function render(
   spec: NonNullable<PreviewWindow["publication"]>,
   embedded: boolean,
+  focus?: FocusOperation,
 ) {
   if (embedded) parent.postMessage({ started: true }, "*");
+  if (embedded) linkOperations(focus);
   const assets = (spec as Record<string, unknown>)["x-tgam-managed-images"];
   Reflect.deleteProperty(spec, "x-tgam-managed-images");
   if (assets && typeof assets === "object") {
@@ -204,9 +246,14 @@ else
     "message",
     (
       e: MessageEvent<{
+        focus?: FocusOperation;
+        dark?: boolean;
         spec?: NonNullable<PreviewWindow["publication"]>;
       } | null>,
     ) => {
-      if (e.source === parent && e.data?.spec) render(e.data.spec, true);
+      if (e.source === parent && e.data?.spec) {
+        document.documentElement.classList.toggle("dark", !!e.data.dark);
+        render(e.data.spec, true, e.data.focus);
+      }
     },
   );

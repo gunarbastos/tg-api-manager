@@ -11,7 +11,7 @@ dc()(
  while IFS='=' read -r name _; do
    if [[ $name =~ ^(TGAM_[A-Z_]+|PG_ADMIN_PASSWORD|COMPOSE_PROJECT_NAME)$ ]];then unset "$name";fi
  done < .env
- unset TGAM_ALLOW_PUBLIC TGAM_PRIVATE_TARGETS TGAM_OIDC_PRIVATE_TARGETS TGAM_REQUEST_MIB TGAM_RESPONSE_MIB TGAM_TEMP_MIB
+ unset TGAM_ALLOW_PUBLIC TGAM_TARGET_EXCEPTIONS TGAM_PRIVATE_TARGETS TGAM_OIDC_PRIVATE_TARGETS TGAM_REQUEST_MIB TGAM_RESPONSE_MIB TGAM_TEMP_MIB
  docker compose --env-file .env -f compose.yaml "$@"
 )
 load_images(){
@@ -30,7 +30,7 @@ configure(){
  [[ $url =~ ^https?://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9_/-]*)?$ ]] || die "Invalid URL"
  case $mode in
  local) [[ $bind == 127.0.0.1 && $url =~ ^http://(localhost|127\.0\.0\.1):$port(/|$) ]] || die "Local HTTP requires loopback and matching port";;
- proxy|direct) [[ $url == https://* ]] || die "HTTPS URL required";;
+ proxy|direct) :;;
  *) die "Invalid mode";;
  esac
  printf 'TGAM_MODE=%s\nTGAM_PORT=%s\nTGAM_BIND_ADDRESS=%s\nTGAM_PUBLIC_URL=%s\n' "$mode" "$port" "$bind" "$url" >> "$scratch/config"
@@ -121,6 +121,17 @@ case "$action" in
  doctor) docker compose version;dc config -q;docker image inspect "$(cat IMAGE)" --format '{{.Id}}';df -h .;dc ps;dc exec -T api node dist/api/apps/api/src/healthcheck.js;;
  logs) dc logs --tail 150;;
  setup-key) dc exec -T api cat /var/lib/tgam/setup-key;;
+ workspace-export)
+ [[ ${2:-} =~ ^[0-9a-f-]{36}$ ]] || die "Supply the workspace UUID"
+ key
+ dest="backups/workspace-$2-$(date -u +%Y%m%dT%H%M%SZ).enc"
+ private node dist/api/apps/api/src/production.js workspace-export "$2" < "$scratch/password" > "$scratch/archive"
+ mv "$scratch/archive" "$dest"
+ echo "$dest";;
+ workspace-import)
+ [[ -f ${2:-} && -f ${3:-} ]] || die "Supply the encrypted workspace and a verified JSON account map"
+ key
+ cat "$scratch/password" "$2" | private node dist/api/apps/api/src/production.js workspace-import "$(cat "$3")";;
  recover-admin)
  read -rp "Administrator username " username
  confirm "Clear second factor and revoke sessions for $username?"
@@ -168,5 +179,5 @@ case "$action" in
   cp -a "previous/$item" .
  done
  restore previous/pre-upgrade.enc;;
- *) echo "Usage: ./tgam init|configure|start|stop|restart|status|logs|setup-key|doctor|recover-admin|backup [--plain]|restore FILE|upgrade ARCHIVE|rollback";;
+ *) echo "Usage: ./tgam init|configure|start|stop|restart|status|logs|setup-key|doctor|recover-admin|workspace-export UUID|workspace-import FILE MAP|backup [--plain]|restore FILE|upgrade ARCHIVE|rollback";;
 esac

@@ -11,3 +11,4 @@ const destination = fileURLToPath(
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
 await cp(source, destination, { recursive: true });
+await cp("common/api/validators.js", "dist/api/common/api/validators.js");
