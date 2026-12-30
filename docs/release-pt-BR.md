@@ -1,6 +1,6 @@
 # Histórico de alterações do TG API Manager
 
-## 2.0.0 · Em preparação
+## 2.0.0 · 30 de dezembro de 2026
 
 Além de REST, o TGAM agora oferece suporte a SOAP. Com o **Conector local**, você pode parear uma aba do navegador com o TGAM Desktop para enviar requisições da sua máquina, usar arquivos locais e acessar APIs pela VPN.
 
